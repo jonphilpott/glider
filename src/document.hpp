@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "engine.hpp"
+#include "listener.hpp"
 #include "patch.hpp"
 #include "script.hpp"
 
@@ -44,6 +45,19 @@ public:
     std::unique_ptr<Box> make_box(const std::string& type_name);
     // The Scheme boxes in the library folder.
     std::vector<std::string> script_names() const;
+    // What a kind of box does, for the "add box" menu.
+    std::string about_type(const std::string& type);
+
+    // ---- the listener panel (commands.cpp) ----
+    // Run a line that can see and change `where`. Afterwards, `where` may have been
+    // replaced by a new copy, so look it up again.
+    Entry evaluate(Patch& where, const std::string& source);
+
+    // ---- code inside patches (commands.cpp) ----
+    // A patch file can hold Scheme, inside its listener boxes. Just opening a file
+    // must never run it, so those boxes wait until the user says so.
+    bool code_waiting();
+    void allow_code();
 
     // ---- the library of reusable patches ----
     // Edits to library patches update every open copy at once, but only reach the
@@ -70,6 +84,18 @@ private:
     Scripts scripts;
     Engine engine;
     bool stale = true;  // does the engine need rebuilding?
+    double last_time = 0;
+
+    Kept panel_session;        // the names defined in the listener panel
+    bool code_allowed = true;  // may listener boxes run?
+    struct Sending {
+        Patch* patch;
+        int box, key;
+        Value value;
+    };
+    void apply(Patch& where, SCM change, std::vector<Sending>& sendings);
+    void rouse_listeners();
+    void introduce_boxes();
 
     // Library patches in use, by name: our version, and what is on the disk.
     std::map<std::string, std::string> library, on_disk;

@@ -2,5 +2,6 @@
 /build/
 /glider
 
-# Remembers this machine's light/dark choice.
+# Remember this machine's light/dark choice and interface size.
 /.glider-dark
+/.glider-scale

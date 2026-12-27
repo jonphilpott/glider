@@ -14,6 +14,8 @@ public:
     void rebuild(Patch& root);
     // Bring the patch up to date with the real time `now`, in seconds.
     void step(double now);
+    // Send a value to one input, as though down a wire. It arrives at the next step.
+    void send(Patch& p, int box, int in_key, const Value& v);
 
 private:
     // One connection between two ordinary boxes. Patch, in and out boxes have

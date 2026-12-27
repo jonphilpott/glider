@@ -174,6 +174,14 @@ void Engine::rebuild(Patch& root) {
         it = nodes.count(it->first) ? std::next(it) : wakes.erase(it);
 }
 
+void Engine::send(Patch& p, int box, int in_key, const Value& v) {
+    // Follow an imaginary wire, so that sending to a patch box reaches what's inside.
+    std::vector<Edge> edges;
+    std::set<std::pair<Box*, int>> seen;
+    resolve(p, Wire{0, 0, box, in_key}, edges, 0, seen);
+    for (const Edge& e : edges) later.push_back({e.to, e.in_key, v, v.is_bang()});
+}
+
 void Engine::step(double now) {
     if (!started) {
         started = true;

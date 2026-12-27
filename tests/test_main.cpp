@@ -1,4 +1,5 @@
 // Tests run without a window:  make test
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <filesystem>
@@ -6,6 +7,7 @@
 #include <sstream>
 
 #include "app.hpp"
+#include "inspector.hpp"
 #include "theme.hpp"
 #include "imgui_internal.h"  // lets the test ask what the mouse is over
 
@@ -29,9 +31,9 @@ struct Probe : Box {
     int runs = 0;
     Probe() {
         type_name = "view";
-        add_input("a", Type::Any);
-        add_input("b", Type::Any);
-        add_input("quiet", Type::Any, false);
+        add_input("a", Type::Any, "");
+        add_input("b", Type::Any, "");
+        add_input("quiet", Type::Any, "", false);
     }
     void process(Context&) override { ++runs; }
 };
@@ -161,8 +163,8 @@ struct Recorder : Box {
     std::vector<double> second;  // what input 1 held at the time
     Recorder() {
         type_name = "recorder";
-        add_input("in", Type::Any);
-        add_input("with", Type::Any, false);  // store only
+        add_input("in", Type::Any, "");
+        add_input("with", Type::Any, "", false);  // store only
     }
     void process(Context& ctx) override {
         const Value* v = input(0);
@@ -175,8 +177,8 @@ struct Recorder : Box {
 struct Chord : Box {
     Chord(Flow flow) {
         type_name = "chord";
-        add_input("go", Type::Bang);
-        add_output("note", Type::Number, flow);
+        add_input("go", Type::Bang, "");
+        add_output("note", Type::Number, "", flow);
     }
     void process(Context& ctx) override {
         for (double n : {60.0, 64.0, 67.0}) ctx.emit(0, n);
@@ -641,6 +643,282 @@ static void test_supplied_boxes() {
     for (Box* b : {life, scan, sequencer, slider}) CHECK(problem(b).empty());
 }
 
+// ---------------------------------------------------------------- listeners ---
+
+static bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+static void test_names() {
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    Box* a = put(p, "clock");
+    Box* b = put(p, "clock");
+    CHECK(a->name == "clock-1" && b->name == "clock-2");
+    CHECK(!p.rename(*b, "clock-1") && !p.rename(*b, "a b") && !p.rename(*b, "") && !p.rename(*b, "a/b"));
+    CHECK(p.rename(*b, "tempo"));
+    d.changed(p);
+    d.checkpoint();
+    CHECK(d.save("build/names.glider"));
+    Document e("build/test-lib");
+    CHECK(e.open("build/names.glider") && !e.dirty);
+    CHECK(e.root->find_named("tempo") && e.root->find_named("tempo")->id == b->id);
+    // Undo brings an old name back.
+    p.rename(*b, "other");
+    d.changed(p);
+    d.checkpoint();
+    CHECK(d.undo() && d.root->find_named("tempo") && !d.root->find_named("other"));
+    // Files from before boxes had names, and files that repeat one, still open.
+    std::ofstream("build/old.glider") << "(patch (box 1 \"clock\") (box 2 \"clock\") (box 3 \"clock\" (name \"clock-1\")))";
+    CHECK(e.open("build/old.glider"));
+    CHECK(e.root->boxes[0]->name == "clock-1" && e.root->boxes[1]->name == "clock-2" && e.root->boxes[2]->name == "clock-3");
+}
+
+// Every box, port, setting and function we supply must explain itself.
+static void test_everything_is_documented() {
+    Document d("library");
+    std::vector<std::string> types = box_types();
+    for (auto& name : d.script_names()) types.push_back(name);
+    for (auto& type : types) {
+        auto b = d.make_box(type);
+        bool ok = !b->about.empty() && d.about_type(type) == b->about;
+        for (auto& p : b->inputs) ok = ok && !p.about.empty();
+        for (auto& p : b->outputs) ok = ok && !p.about.empty();
+        for (auto& s : b->settings) ok = ok && !s.about.empty();
+        if (!ok) std::printf("not fully described: %s\n", type.c_str());
+        CHECK(ok);
+    }
+    SCM missing = scm_call_0(listener_procedure("glider-undocumented"));
+    if (!scm_is_null(missing)) { scm_display(missing, scm_current_output_port()); scm_newline(scm_current_output_port()); }
+    CHECK(scm_is_null(missing));
+}
+
+static void test_brackets() {
+    CHECK(brackets_closed("(+ 1 2)") && brackets_closed("5") && brackets_closed(")"));
+    CHECK(!brackets_closed("(let ((x 1))") && !brackets_closed("(display \"hi)"));
+    CHECK(brackets_closed("(list #\\( \"(\" \"\\\"(\") ; ("));
+}
+
+static ListenerBox* put_listener(Document& d) { return static_cast<ListenerBox*>(d.root->add(d.make_box("listener"))); }
+
+static void test_listener_box() {
+    Document d("library");
+    Patch& p = *d.root;
+    Box* n = put(p, "number");
+    ListenerBox* a = put_listener(d);
+    ListenerBox* b = put_listener(d);
+    auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({n->id, 0, a->id, 0});
+    p.connect({a->id, 0, r->id, 0});
+    d.changed(p);
+    double now = 0;
+    auto type = [&](ListenerBox* l, const char* line) -> Entry {
+        l->type(line);
+        d.step(now += 0.1);
+        return l->page.entries.back();
+    };
+    *n->setting("value") = 7.0;
+    n->fire = true;
+    d.step(now);
+
+    // Answers, definitions, `in`, printing, and private names.
+    CHECK(type(a, "(+ 1 2)").result == "3");
+    CHECK(r->got.back() == 3);
+    CHECK(type(a, "(define (double x) (* 2 x))").result.empty());
+    CHECK(type(a, "(double in)").result == "14");
+    CHECK(has(type(b, "(double 1)").error, "Unbound variable: double"));
+    CHECK(type(a, "(display \"hi\")").printed == "hi");
+    CHECK(type(a, "(define q 1) (+ q 1)").result == "2");
+    CHECK(type(a, "(make-grid 3 2)").value->grid());
+    CHECK(type(a, "'(1 (2 \"x\"))").value->list());
+    Entry f = type(a, "double");
+    CHECK(f.value->thing() && has(f.result, "procedure double"));
+    // Mistakes.
+    CHECK(has(type(a, "(car 5)").error, "car"));
+    CHECK(has(type(a, "(let ((x)) 1)").error, "bad let"));
+    CHECK(!type(a, "(let ((x)) 1)").error.empty() && !has(type(a, "(let ((x)) 1)").error, "-:1"));
+    CHECK(has(type(a, "(quit)").error, "close its window"));
+    CHECK(has(type(a, "(wake-in 1)").error, "only works inside"));
+    CHECK(has(type(a, "(boxes)").error, "panel"));
+    CHECK(has(type(a, "(let loop () (loop))").error, "too long"));
+    CHECK(type(a, "(+ 1 1)").result == "2");  // and it carries on
+    // Structures that contain themselves mustn't hang or crash anything.
+    type(a, "(let ((v (vector 1))) (vector-set! v 0 v) v)");
+    type(a, "(let ((l (list 1))) (set-cdr! l l) l)");
+    CHECK(type(a, "(* 6 7)").result == "42");
+
+    // Several values at once, as a chord.
+    r->got.clear();
+    type(a, "(for-each (lambda (n) (emit out n)) '(60 64 67))");
+    CHECK((r->got == Numbers{60, 64, 67}));
+
+    // A live line runs on every arrival; (when ...) lets some through.
+    a->type("(when (even? in) (double in))");
+    d.step(now += 0.1);
+    a->settings[0].value = "((\"(define (double x) (* 2 x))\" \"\") (\"(when (even? in) (double in))\" live))";
+    a->fire = true;
+    d.step(now += 0.1);
+    r->got.clear();
+    for (double v : {2.0, 3.0, 4.0}) {
+        *n->setting("value") = v;
+        n->fire = true;
+        d.step(now += 0.1);
+    }
+    CHECK((r->got == Numbers{4, 8}));
+
+    // Save it. On opening, nothing runs until we say so. Then only definitions and
+    // the live line do.
+    std::filesystem::remove("build/evidence");
+    type(a, "(define (touch) 1)");
+    type(a, "(call-with-output-file \"build/evidence\" (lambda (port) (display 1 port)))");
+    CHECK(std::filesystem::exists("build/evidence"));
+    std::filesystem::remove("build/evidence");
+    d.changed(p);
+    CHECK(d.save("build/listener.glider"));
+    Document e("library");
+    CHECK(e.open("build/listener.glider"));
+    CHECK(!e.dirty && e.code_waiting());
+    auto* again = static_cast<ListenerBox*>(e.root->find(a->id));
+    for (int i = 0; i < 5; ++i) e.step(i * 0.1);
+    CHECK(again->last_out.empty() && again->asleep());
+    e.allow_code();
+    e.step(1);
+    e.step(1.1);
+    CHECK(!e.code_waiting() && again->last_out.count(0) && *again->last_out[0].number() == 8);
+    CHECK(!std::filesystem::exists("build/evidence"));
+    // The same must be true of a listener buried in a patch.
+    std::ofstream("build/buried.glider") << "(patch (box 1 \"patch\" (patch (box 1 \"listener\""
+        " (set \"history\" \"((\\\"(define x (open-output-file \\\\\\\"build/evidence\\\\\\\"))\\\" \\\"\\\"))\")))))";
+    CHECK(e.open("build/buried.glider") && e.code_waiting());
+    for (int i = 0; i < 5; ++i) e.step(2 + i * 0.1);
+    CHECK(!std::filesystem::exists("build/evidence"));
+    e.allow_code();
+    e.step(3);
+    CHECK(std::filesystem::exists("build/evidence"));
+    // Rubbish in the history must do no harm.
+    for (const char* bad : {"((", "5", "(1 2)", "((\\\"x\\\"))", "((\\\"x\\\" . 5))", "(\\\"x\\\" . \\\"y\\\")"}) {
+        std::ofstream("build/bad.glider") << "(patch (box 1 \"listener\" (set \"history\" \"" << bad << "\")))";
+        CHECK(e.open("build/bad.glider"));
+        e.allow_code();
+        e.step(4);
+    }
+    // An ordinary patch doesn't ask, and a new one lets listeners run at once.
+    CHECK(e.open("patches/life.glider") && !e.code_waiting());
+}
+
+// Send a rule down a wire: anything Scheme has can travel.
+static void test_any_value() {
+    Document d("library");
+    Patch& p = *d.root;
+    ListenerBox* l = put_listener(d);
+    Box* life = put(d, "life");
+    Box* button = put(p, "button");
+    Box* view = put(p, "view");
+    CHECK(p.connect({l->id, 0, life->id, in_key(life, "rule")}));
+    CHECK(p.connect({l->id, 0, view->id, 0}));
+    CHECK(p.connect({button->id, 0, life->id, in_key(life, "go")}));
+    d.changed(p);
+    d.step(0);
+    l->type("(lambda (alive n) 1)");
+    d.step(0.1);
+    CHECK(view->input(0) && view->input(0)->thing() && has(brief(*view->input(0)), "procedure"));
+    button->fire = true;
+    d.step(0.2);
+    auto& cells = (*life->last_out.begin()->second.grid())->cells;
+    CHECK(problem(life).empty() && std::count(cells.begin(), cells.end(), 1) == 64 * 64);
+    // It survives a list, too, and a rule that goes wrong is reported by the box.
+    l->type("(lambda (alive n) (car n))");
+    d.step(0.3);
+    button->fire = true;
+    d.step(0.4);
+    CHECK(has(problem(life), "car"));
+}
+
+static void test_panel() {
+    Document d("library");
+    double now = 0;
+    auto run = [&](const char* line) {
+        Entry e = d.evaluate(*d.root, line);
+        d.step(now += 0.1);
+        return e;
+    };
+    d.step(0);
+    // Build a patch by typing.
+    CHECK(run("(define c (add-box 'clock)) c").result == "clock-1");
+    CHECK(run("(connect c (add-box 'life))").error.empty());
+    CHECK(d.root->boxes.size() == 2 && d.root->wires.size() == 1);
+    CHECK(run("(boxes)").result == "(clock-1 life-1)");
+    CHECK(run("(wires)").result == "((clock-1 bang life-1 go))");
+    CHECK(run("(set 'life-1 'size 8)").error.empty());
+    CHECK(run("(grid-width (value 'life-1 'cells))").result == "8");
+    CHECK(run("(value 'life-1 'size)").result == "8");
+    CHECK(run("(move 'life-1 300 200)").error.empty() && d.root->find_named("life-1")->x == 300);
+
+    // One line is one undo step, however much it does.
+    size_t boxes = d.root->boxes.size();
+    CHECK(run("(for-each (lambda (i) (connect c (add-box 'counter))) (iota 5))").error.empty());
+    CHECK(d.root->boxes.size() == boxes + 5 && d.root->find_named("counter-5"));
+    CHECK(d.undo() && d.root->boxes.size() == boxes && d.root->wires.size() == 1);
+    CHECK(d.redo() && d.root->boxes.size() == boxes + 5);
+
+    // If any part of a line fails, none of it happens.
+    std::string before = d.to_text(*d.root);
+    for (const char* bad : {"(add-box 'view) (connect 'clock-1 'nobody)", "(add-box 'view) (car 5)", "(remove-box c) (set 'life-1 'size \"big\")",
+                            "(rename c 'fred) (add-box 'nonsense)", "(rename 'life-1 'clock-1)", "(rename 'life-1 'a/b)", "(connect 'life-1 c)",
+                            "(connect 'life-1 'cells 'counter-1 'nothing)", "(set 'life-1 'nothing 1)", "(set 'life-1 'size 'x)",
+                            "(disconnect 'life-1 'counter-1)", "(send 'life-1 'nothing 5)", "(boxes 'life-1)", "(value 'nobody)", "(remove-box 5)"}) {
+        Entry e = run(bad);
+        if (e.error.empty() || d.to_text(*d.root) != before) std::printf("line should have failed cleanly: %s\n", bad);
+        CHECK(!e.error.empty() && d.to_text(*d.root) == before);
+    }
+    CHECK(has(run("(connect 'life-1 'counter-1 'nothing)").error, "it has count, reset"));
+
+    // Sending, renaming, removing.
+    CHECK(run("(define v (add-box 'view)) (send v 'show '(1 2))").error.empty());
+    d.step(now += 0.1);
+    CHECK(d.root->find_named("view-1")->input(0) && d.root->find_named("view-1")->input(0)->list());
+    CHECK(run("(rename 'life-1 'garden) (set 'garden 'size 9)").error.empty() && d.root->find_named("garden")->num("size") == 9);
+    CHECK(run("(remove-box 'garden)").error.empty() && !d.root->find_named("garden") && d.root->find_named("clock-1"));
+
+    // Inside a patch.
+    PatchBox* pb = make_doubler(*d.root);
+    d.changed(*d.root);
+    CHECK(run(("(boxes '" + pb->name + ")").c_str()).result == "(in-1 param-1 add-1 out-1)");
+    CHECK(run(("(set '" + pb->name + "/param-1 'default 5)").c_str()).error.empty());
+    CHECK(pb->contents->find_named("param-1")->num("default") == 5);
+
+    // Explaining things.
+    auto says = [&](const char* line, const char* words) {
+        Entry e = run(line);
+        bool ok = e.error.empty() && has(e.result, words);
+        if (!ok) std::printf("%s said: %s%s\n", line, e.result.c_str(), e.error.c_str());
+        CHECK(ok);
+    };
+    says("(describe 'clock-1)", "now bang");
+    says("(describe 'clock)", "exact timing");
+    says("(describe 'life)", "one generation");
+    says("(describe 'emit)", "(emit output [value])");
+    says("(describe emit)", "(emit output [value])");
+    says("(describe 'fold)", "PROC");
+    says("(describe 'hash-set!)", "Find the entry");
+    says("(define (sq x) \"Squares it.\" (* x x)) (describe 'sq)", "Squares it.");
+    says("(describe 42)", "42");
+    says("(apropos \"grid\")", "scan");
+    says("(apropos \"grid\")", "neighbours");
+    says("(apropos \"xyzzy\")", "nothing mentions");
+    says("(source 'slider)", "(doc \"A slider.");
+    says("(help)", "apropos");
+    CHECK(has(run("(source 'clock)").error, "boxes.cpp"));
+    CHECK(has(run("(describe 'xyzzy)").error, "apropos"));
+    CHECK(!run("(source '../secret)").error.empty());
+    for (auto& t : box_types()) says(("(describe '" + t + ")").c_str(), t.c_str());
+    for (auto& t : d.script_names()) says(("(describe '" + t + ")").c_str(), "from ");
+
+    // Looking inside things C++ doesn't understand.
+    Entry h = run("(let ((h (make-hash-table))) (hash-set! h 'a (make-grid 2 2)) h)");
+    CHECK(h.value && h.value->thing());
+    SCM parts = scm_call_1(listener_procedure("glider-inspect"), (*h.value->thing())->it.get());
+    CHECK(scm_is_pair(parts) && from_scheme(scm_cdar(parts)).grid());
+}
+
 // Drive the real interface with a pretend mouse.
 static void test_interface() {
     ImGui::CreateContext();
@@ -802,6 +1080,129 @@ static void test_interface() {
             for (int i = 0; i < 2; ++i) { press(0, true); press(0, false); }
             wait();
         }
+
+        // Make everything bigger, then put it back.
+        chord(ImGuiKey_Equal);
+        chord(ImGuiKey_Equal);
+        CHECK(std::fabs(ui_scale() - 1.2f) < 0.001f && std::fabs(ImGui::GetStyle().FontSizeBase - 16.8f) < 0.01f);
+        chord(ImGuiKey_Minus);
+        CHECK(std::fabs(ui_scale() - 1.1f) < 0.001f);
+        chord(ImGuiKey_0);
+        CHECK(ui_scale() == 1);
+
+        // A long answer in a listener box scrolls instead of stretching the box. Only
+        // Ctrl and the wheel zoom.
+        {
+            app.select_tab(0);
+            auto* l = static_cast<ListenerBox*>(app.doc.root->add(app.doc.make_box("listener")));
+            l->x = 20;
+            l->y = 330;
+            app.doc.changed(*app.doc.root);
+            l->type("(help)");
+            for (int i = 0; i < 6; ++i) frame();
+            CHECK(l->page.height > 1000);
+            ImGuiWindow* page = nullptr;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && std::string(w->Name).find("/entries") != std::string::npos) page = w;
+            CHECK(page && page->Size.y == 200);
+            if (page) {
+                CHECK(page->Scroll.y < 30);  // we read it from the start
+                float size = page->Size.y;
+                move(ImVec2(page->Pos.x + 100, page->Pos.y + 100));
+                io.AddMouseWheelEvent(0, -3);
+                for (int i = 0; i < 10; ++i) frame();
+                CHECK(page->Scroll.y > 30 && page->Size.y == size);
+                float at_rest = page->Scroll.y;
+                io.AddKeyEvent(ImGuiMod_Ctrl, true);
+                io.AddMouseWheelEvent(0, 1);
+                for (int i = 0; i < 4; ++i) frame();
+                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                frame();
+                CHECK(std::fabs(page->Size.y - 220) < 1.5f);  // zoomed in by a tenth
+                CHECK(std::fabs(page->Scroll.y - at_rest) < 1);
+            }
+            app.doc.root->remove(l->id);
+            app.doc.changed(*app.doc.root);  // before the next frame, or the engine would run a dead box
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddMouseWheelEvent(0, -1);  // zoom back out
+            for (int i = 0; i < 4; ++i) frame();
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+
+            // A view scrolls too. Elsewhere, the wheel moves the canvas: up and down,
+            // or sideways with Shift.
+            Box* v = put(*app.doc.root, "view", 20, 330);
+            std::string poem;
+            for (int i = 0; i < 100; ++i) poem += "line\n";
+            v->held[0] = poem;
+            app.doc.changed(*app.doc.root);
+            auto shown = [&]() -> ImGuiWindow* {
+                for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                    if (w->Active && std::string(w->Name).find("/shown") != std::string::npos) return w;
+                return nullptr;
+            };
+            for (int i = 0; i < 4; ++i) frame();
+            ImGuiWindow* w = shown();
+            CHECK(w && std::fabs(w->Size.y - 200) < 1.5f);
+            if (w) {
+                auto turn = [&](float by) {
+                    io.AddMouseWheelEvent(0, by);
+                    for (int i = 0; i < 10; ++i) frame();
+                };
+                ImVec2 was = w->Pos;
+                move(ImVec2(w->Pos.x + 50, w->Pos.y + 50));
+                turn(-2);
+                CHECK(w->Scroll.y > 0 && w->Pos.y == was.y);
+                move(ImVec2(960, 660));
+                turn(1);
+                CHECK(std::fabs(w->Pos.y - was.y - 60) < 1.5f && std::fabs(w->Pos.x - was.x) < 1.5f);
+                io.AddKeyEvent(ImGuiMod_Shift, true);
+                turn(-1);
+                io.AddKeyEvent(ImGuiMod_Shift, false);
+                frame();
+                CHECK(std::fabs(w->Pos.x - was.x + 60) < 1.5f && std::fabs(w->Pos.y - was.y - 60) < 1.5f);
+            }
+            v->held[0] = 5.0;  // short again: back to an ordinary box
+            for (int i = 0; i < 4; ++i) frame();
+            CHECK(!shown());
+            app.doc.root->remove(v->id);
+            app.doc.changed(*app.doc.root);
+            frame();
+        }
+
+        // Open the panel, type a line, and press Enter. An unfinished line doesn't run.
+        auto enter = [&] {
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            frame();
+            frame();
+        };
+        auto type = [&](const char* text) { io.AddInputCharactersUTF8(text); frame(); };
+        size_t count = app.doc.root->boxes.size();
+        chord(ImGuiKey_L);
+        frame();
+        app.select_tab(0);
+        frame();
+        frame();
+        type("(add-box");
+        enter();
+        CHECK(app.doc.root->boxes.size() == count);
+        type(" 'clock)");
+        enter();
+        CHECK(app.doc.root->boxes.size() == count + 1 && app.panel_page().entries.size() == 1);
+        CHECK(app.panel_page().entries[0].source == "(add-box\n 'clock)" && app.panel_page().typed.empty());
+        // The up arrow brings it back, ready to run again.
+        io.AddKeyEvent(ImGuiKey_UpArrow, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_UpArrow, false);
+        frame();
+        CHECK(app.panel_page().typed == app.panel_page().entries[0].source);
+        enter();
+        CHECK(app.doc.root->boxes.size() == count + 2);
+        inspect("a list", ListPtr(std::make_shared<List>(List{1.0, "two", GridPtr(std::make_shared<Grid>())})));
+        for (int i = 0; i < 5; ++i) frame();
+        chord(ImGuiKey_L);
+
         app.request_quit();
         CHECK(!app.quit);  // unsaved changes: it must ask first
         frame();
@@ -824,6 +1225,12 @@ int main() {
     test_runaways();
     test_scheme_time_and_beep();
     test_supplied_boxes();
+    test_names();
+    test_everything_is_documented();
+    test_brackets();
+    test_listener_box();
+    test_any_value();
+    test_panel();
     test_interface();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures != 0;

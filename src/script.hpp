@@ -51,8 +51,35 @@ private:
 // Start Guile (safe to call repeatedly) and fetch one of glider.scm's procedures.
 void start_scheme();
 SCM scheme_procedure(const char* name);
+SCM listener_procedure(const char* name);  // the same, from listener.scm
 SCM to_scheme_text(const std::string& s);
 std::string from_scheme_text(SCM s);
+
+// Values cross between the two languages in a few plain shapes; these match
+// value->plain and plain->value in glider.scm.
+SCM to_scheme(const Value& v);
+Value from_scheme(SCM s);
+// Is it the very same value? Lists, grids and things are compared by identity, which
+// is quick, and enough because they never change once sent.
+bool same_value(const Value& a, const Value& b);
+
+// A Scheme value that C++ can't look inside.
+struct Thing {
+    explicit Thing(SCM s) : it(s) {}
+    Kept it;
+    mutable std::string text;  // how it prints, worked out the first time it's needed.
+                               // ("mutable": may change even in a const Thing.)
+};
+std::string thing_text(const Thing& t);
+
+// Anything that runs Scheme must have one of these alive while it does: after `ms`
+// milliseconds the Scheme code is stopped with an error.
+struct TimeLimit {
+    explicit TimeLimit(int ms);
+    ~TimeLimit();
+};
+const int run_limit = 1000;    // for a box to do its work
+const int load_limit = 10000;  // for compiling a file
 
 // What one .scm file says. Shared by every box made from it.
 struct Script {
@@ -60,6 +87,7 @@ struct Script {
     std::string error;       // why the latest version of the file won't load, or ""
     Kept definition;         // the last version that DID load, if there was one
     int version = 0;         // goes up each time a new version loads
+    std::string about;
     std::vector<Port> inputs, outputs;
     struct Knob {
         Setting setting;
@@ -130,10 +158,13 @@ public:
     // Create a box, or nullptr if there is no such file.
     std::unique_ptr<Box> make(const std::string& name);
     std::vector<std::string> names() const;
+    // What a kind of box does, in a few words. Reads the file but doesn't run it.
+    std::string about(const std::string& name);
     // Re-read any files that have changed. True if there were any.
     bool refresh();
 
 private:
     std::string folder;
     std::map<std::string, std::shared_ptr<Script>> loaded;
+    std::map<std::string, std::pair<long long, std::string>> abouts;  // file time, words
 };

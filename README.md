@@ -8,6 +8,7 @@ boxes you write yourself in a few lines of Scheme.
     sudo apt install g++ make libsdl3-dev guile-3.0-dev
     make
     ./glider patches/life.glider     # Life and a sequencer, playing notes
+    ./glider patches/listener.glider # change Life's rule by typing
     ./glider patches/demo.glider
     make test
 
@@ -17,23 +18,66 @@ Run it from this folder, as patch paths are relative to where you start it.
 
 - Add a box: double-click or right-click empty space, type a name, press Enter.
 - Connect: drag from one port to another. Outputs are at the bottom.
-- Move the view: drag empty space, or drag with the middle button. Wheel zooms.
+- Move the view: drag empty space, drag with the middle button, or turn the wheel (with
+  Shift for sideways).
+- Zoom the canvas: Ctrl and the wheel.
+- Long text in a `listener` or `view` scrolls when the mouse is over it.
 - Delete: select a box or wire, press Delete.
 - Open a patch box: double-click its title.
-- Box menu (right-click a box): delete, save to library, detach, show on parent,
-  restart (Scheme boxes).
+- Box menu (right-click a box): rename, inspect its values, delete, save to library,
+  detach, show on parent, restart (Scheme boxes), clear (listeners).
+- Rest the mouse on a port or a box's title to see what it's for and its latest value.
 - Ctrl+N, Ctrl+O, Ctrl+S: new, open, save.
 - Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y): undo, redo.
+- Ctrl and + or -, or the + and - buttons: make the whole interface bigger or smaller
+  (remembered). Ctrl+0: normal size.
+- Ctrl+L, or the Listener button: show or hide the listener panel.
 - Ctrl+D, or the Dark button: switch between light and dark (remembered).
 
 ## Boxes so far
 
 - `button`, `number`, `clock`, `counter`, `add`, `noise`, `view`
+- `listener`: type Scheme into it (see below)
 - `beep`: plays a MIDI note number (60 is middle C)
 - `patch`: a box made of boxes
 - `in`, `out`, `param`: used inside a patch to make its ports and settings
 - Written in Scheme, in `library/`: `life`, `scan` (plays a grid), `sequencer`,
   `slider`
+
+## Typing Scheme while it runs
+
+There are two places to type. In both, Enter runs the line, or starts a new one if a
+bracket is still open. Shift+Enter always starts a new line. The up arrow brings back
+earlier ones. Click a result to look inside it.
+
+**Listener boxes** go anywhere on the canvas. Each has its own private definitions.
+
+- `in` is the latest value to arrive. The result of a line goes to the output, or use
+  `(emit out value)`, which can send several things at once, such as a chord.
+- Lines run once. Click the ring beside one to make it **live**: it then runs whenever
+  something arrives. `(when test value)` sends nothing if the test fails.
+- What you type is saved with the patch. Opening a patch never runs its Scheme: you're
+  asked first, and then only definitions and live lines run, not the rest of the history.
+- Any Scheme value can go down a wire, even a procedure. Connect a listener to the
+  `rule` input of `life` and type `(lambda (alive n) (if (= n 2) 1 0))`.
+
+**The listener panel** (Ctrl+L) can see and change the patch on show:
+
+```scheme
+(boxes)                                 ; (clock-1 life-1)
+(value 'life-1 'cells)                  ; the latest grid
+(set 'life-1 'size 32)
+(connect 'clock-1 (add-box 'counter) 'reset)  ; or just (connect 'from 'to)
+(send 'life-1 'go)
+```
+
+Also `wires`, `disconnect`, `remove-box`, `rename` and `move`. A box inside a patch is
+`'patch-1/life-2`. Changes are made when the line finishes, as one undo step. If any of
+them can't be made, none are.
+
+**Everything explains itself**, in both places: `(help)`, `(describe 'life)`,
+`(describe 'life-1)`, `(describe 'emit)`, `(apropos "grid")`, `(source 'life)`. Your own
+boxes join in if you describe them, as below. Guile's own functions are covered too.
 
 ## Writing a box in Scheme
 
@@ -41,9 +85,10 @@ Save this as `library/transpose.scm`, and `transpose` appears in the "add box" m
 
 ```scheme
 (box
-  (in note number)
-  (in amount number 12)          ; 12 until something is connected
-  (out result number)
+  (doc "Moves a note up or down.")
+  (in note number "the note to move")
+  (in amount number 12 "how far, in semitones")    ; 12 until something is connected
+  (out result number "the moved note")
   (on note (emit result (+ note amount))))
 ```
 
@@ -53,11 +98,15 @@ the last working version carries on.
 
 **What goes inside `(box ...)`**
 
+- `(doc "words")`: what the box does. Inputs, outputs and settings can also end with a
+  description. (For a `text` input, give a start value first, so it's clear which is
+  which.)
 - `(in name type)` or `(in name type start-value)`: an input. Its name is a variable
   holding the latest value (`#f` if nothing has arrived and there's no start value).
 - `(out name type)`: an output. Add `event` or `value` on the end to declare which it
   sends (see below); otherwise it follows whatever ran the box.
-- Types: `any`, `bang`, `number`, `text`, `list`, `grid`.
+- Types: `any`, `bang`, `number`, `text`, `list`, `grid`. Use `any` for everything else,
+  such as procedures.
 - `(setting name start-value)`: a number or text, editable on the box and saved with
   the patch. Add `hidden` to save it without showing it.
 - `(state name start-value)`: a private variable. It survives edits to the file, but
@@ -96,7 +145,8 @@ Every name must be different: an input and an output can't both be `cells`.
 - Port names are saved in patch files, so reordering ports is safe, but renaming one
   drops its wires.
 - Scheme boxes are ordinary programs and can do anything you can. Only put `.scm` files
-  you trust in `library/`. Opening a patch can only run boxes that are in there.
+  you trust in `library/`. Opening a patch only runs boxes that are in there. Scheme in
+  its listener boxes waits until you press Run.
 
 ## How patches behave
 
@@ -127,11 +177,13 @@ Every name must be different: an input and an output can't both be `cells`.
 3. `src/boxes.cpp` - the built-in boxes; add your own here
 4. `src/engine.cpp` - which box runs when: waves, events and time
 5. `scheme/glider.scm`, `src/script.cpp` - the two halves of Scheme boxes
-6. `src/patch.cpp` - patches inside patches
-7. `src/document.cpp` - files, the library and undo
-8. `src/canvas.cpp`, `src/app.cpp` - drawing and the mouse
-9. `src/sound.cpp` - the crude beep, played at exact times
-10. `src/theme.cpp` - all colours and fonts; the look follows the BuddhaBox
+6. `scheme/listener.scm`, `src/listener.cpp` - typing Scheme, and explaining things
+7. `src/patch.cpp` - patches inside patches
+8. `src/document.cpp` - files, the library and undo
+9. `src/commands.cpp` - how the listener panel changes the patch
+10. `src/canvas.cpp`, `src/app.cpp`, `src/inspector.cpp` - drawing and the mouse
+11. `src/sound.cpp` - the crude beep, played at exact times
+12. `src/theme.cpp` - all colours and fonts; the look follows the BuddhaBox
    patch editor
 
 ## Plan
@@ -139,9 +191,11 @@ Every name must be different: an input and an output can't both be `cells`.
 1. Canvas, box API, patches, saving (done)
 2. Events, exact timing, undo, forgiving loading (done)
 3. Scheme boxes with Guile, plus one crude beep (done)
-4. Drawing (below)
-5. Markdown sticky notes
-6. Proper sound, then whatever takes our fancy (camera, MIDI)
+4. Listeners, self-documentation, any Scheme value on a wire (done)
+5. Proper sound, built from the DSP parts in the partials library. A `signal` wire type
+   carries audio, separately from `any`, and Scheme never runs on the audio thread.
+6. Drawing (below)
+7. Markdown sticky notes, then whatever takes our fancy (camera, MIDI)
 
 We began with s7 and changed to Guile 3.0: it was four times faster at Life written in
 plain Scheme, and s7 couldn't interrupt some endless loops.

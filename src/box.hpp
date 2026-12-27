@@ -35,12 +35,14 @@ struct Port {
     bool triggers;    // true: a value arriving here runs the box.
                       // false: "store only" - remember it for next time.
     Flow flow = Flow::Auto;  // only meaningful for outputs
+    std::string about;       // what it's for, in a few words
 };
 
 // A setting is a named number or text that is saved with the patch.
 struct Setting {
     std::string name;
     Value value;
+    std::string about;
 };
 
 // What a box is handed when it runs: how it reads inputs and sends outputs.
@@ -68,8 +70,12 @@ public:
     // ---- identity and layout (saved in the patch file) ----
     int id = 0;              // unique within its patch
     std::string type_name;   // e.g. "clock"
+    std::string name;        // e.g. "clock-1", unique within its patch. Wires use the
+                             // id, so a box can be renamed freely.
     float x = 0, y = 0;      // position on the canvas
 
+    std::string about;       // what this kind of box does. Not saved: it describes the
+                             // type, so it comes from the code.
     std::vector<Port> inputs;
     std::vector<Port> outputs;
     std::vector<Setting> settings;
@@ -98,13 +104,17 @@ public:
     virtual Patch* inner() { return nullptr; }
 
     // ---- small helpers for box authors ----
-    void add_input(const std::string& name, Type t, bool triggers = true) {
-        inputs.push_back({(int)inputs.size(), name, t, triggers});
+    // Every box, port and setting must say what it is for. The hover help, the
+    // "add box" menu and (describe ...) all show these, and a test checks for them.
+    void add_input(const std::string& name, Type t, const std::string& about, bool triggers = true) {
+        inputs.push_back({(int)inputs.size(), name, t, triggers, Flow::Auto, about});
     }
-    void add_output(const std::string& name, Type t, Flow flow = Flow::Auto) {
-        outputs.push_back({(int)outputs.size(), name, t, true, flow});
+    void add_output(const std::string& name, Type t, const std::string& about, Flow flow = Flow::Auto) {
+        outputs.push_back({(int)outputs.size(), name, t, true, flow, about});
     }
-    void add_setting(const std::string& name, Value v) { settings.push_back({name, std::move(v)}); }
+    void add_setting(const std::string& name, Value v, const std::string& about = "") {
+        settings.push_back({name, std::move(v), about});
+    }
 
     const Value* input(int key) const {
         auto it = held.find(key);
@@ -157,3 +167,5 @@ std::unique_ptr<Box> make_box(const std::string& type_name);
 const std::vector<std::string>& box_types();
 // Draw any value in a way that suits its type (used by the "view" box).
 void draw_value(const Value& v, float zoom);
+// The same in a few words, on one line.
+std::string brief(const Value& v);

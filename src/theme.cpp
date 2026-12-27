@@ -1,5 +1,6 @@
 #include "theme.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <initializer_list>
 
@@ -13,11 +14,17 @@ const Theme dark = {IM_COL32(0, 0, 0, 255),       IM_COL32(238, 238, 238, 255), 
                     IM_COL32(112, 112, 112, 255), IM_COL32(45, 45, 45, 255),    IM_COL32(20, 20, 22, 255)};
 
 bool dark_now = false;
+float scale_now = 1;
 
 }  // namespace
 
 const Theme& theme() { return dark_now ? dark : light; }
 bool is_dark() { return dark_now; }
+float ui_scale() { return scale_now; }
+void set_ui_scale(float scale) {
+    scale_now = std::clamp(scale, 0.5f, 4.0f);
+    set_dark(dark_now);  // rebuild the style at the new size
+}
 
 Fonts& fonts() {
     static Fonts f;
@@ -30,7 +37,11 @@ void set_dark(bool on) {
     auto v = [](ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); };
 
     ImGuiStyle& s = ImGui::GetStyle();
-    s.FontSizeBase = 14;
+    s = ImGuiStyle();         // start afresh, as ScaleAllSizes multiplies what is there
+    s.ScaleAllSizes(scale_now);
+    s.FontSizeBase = 14 * scale_now;
+    // ImGui puts the old size back at the end of the frame, so say that it's to stay.
+    s._NextFrameFontSizeBase = s.FontSizeBase;
     s.FrameRounding = 0;
     s.PopupRounding = 0;
     s.TabRounding = 0;
@@ -64,6 +75,10 @@ void set_dark(bool on) {
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = v(t.paper);
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.5f, 0.5f, 0.5f, 0.35f);
     c[ImGuiCol_NavCursor] = v(t.ink3);
+    c[ImGuiCol_ScrollbarBg] = none;
+    c[ImGuiCol_ScrollbarGrab] = c[ImGuiCol_ResizeGrip] = v(t.line);
+    c[ImGuiCol_ScrollbarGrabHovered] = c[ImGuiCol_ResizeGripHovered] = v(t.ink3);
+    c[ImGuiCol_ScrollbarGrabActive] = c[ImGuiCol_ResizeGripActive] = v(t.ink);
 }
 
 void load_fonts() {
@@ -85,6 +100,8 @@ void load_fonts() {
                      "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"});
     f.italic = first({"/usr/share/fonts/opentype/urw-base35/P052-Italic.otf",
                       "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf"});
+    f.mono = first({"/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"});
 }
 
 void underline(float width) {

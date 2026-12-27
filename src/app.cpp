@@ -1,6 +1,9 @@
 #include "app.hpp"
 
+#include <algorithm>
+
 #include "imgui_stdlib.h"
+#include "inspector.hpp"
 #include "theme.hpp"
 
 // Anything that would throw work away goes through here first.
@@ -52,17 +55,64 @@ void App::open_tab(std::vector<int> route) {
     select = (int)views.size() - 1;
 }
 
+// Make everything bigger or smaller, keeping what's on each canvas in place.
+void App::resize_interface(float scale) {
+    float before = ui_scale();
+    set_ui_scale(scale);
+    for (View& v : views) {
+        v.pan.x *= ui_scale() / before;
+        v.pan.y *= ui_scale() / before;
+    }
+}
+
+void App::toggle_panel() {
+    show_panel = !show_panel;
+    panel.focus = show_panel;
+}
+
+// A place to type Scheme that can see and change the patch on show.
+void App::draw_panel() {
+    // 1. The rule along the top, which can be dragged to change the height.
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float width = ImGui::GetContentRegionAvail().x;
+    ImGui::InvisibleButton("split", ImVec2(width, 7 * ui_scale()));
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    if (ImGui::IsItemActive()) {
+        float most = ImGui::GetWindowHeight() / ui_scale() - 200;
+        panel_height = std::clamp(panel_height - ImGui::GetIO().MouseDelta.y / ui_scale(), 80.0f, std::max(80.0f, most));
+    }
+    ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x + width, at.y), theme().ink);
+
+    // 2. The page itself.
+    ImGui::BeginChild("listener", ImVec2(0, 0));
+    if (panel.entries.empty()) {
+        ImGui::PushFont(fonts().italic, 0);
+        ImGui::TextDisabled("This listener can see and change the patch. Try (boxes), or (help).");
+        ImGui::PopFont();
+    }
+    // Leave room underneath for whatever is being typed.
+    ImVec2 room = ImGui::GetContentRegionAvail();
+    int lines = 1 + (int)std::count(panel.typed.begin(), panel.typed.end(), '\n');
+    float typing = ImGui::GetTextLineHeight() * std::min(lines, 20) + 16 * ui_scale();
+    Asked asked = draw_transcript(panel, room.x - 8 * ui_scale(), std::max(20.0f, room.y - typing), ui_scale(), false);
+    ImGui::EndChild();
+
+    if (asked.line.empty()) return;
+    if (Patch* p = follow(*doc.root, views[current].route)) panel.entries.push_back(doc.evaluate(*p, asked.line));
+}
+
 // The top bar: mark, serif title, pill buttons, the file name, and an ink rule.
 void App::draw_header() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImVec2 at = ImGui::GetCursorScreenPos();
-    draw_glider(draw, ImVec2(at.x + 4, at.y + 2), 24, theme().ink);
-    ImGui::Dummy(ImVec2(32, 28));
+    const float s = ui_scale();
+    draw_glider(draw, ImVec2(at.x + 4 * s, at.y + 2 * s), 24 * s, theme().ink);
+    ImGui::Dummy(ImVec2(32 * s, 28 * s));
     ImGui::SameLine();
-    ImGui::PushFont(fonts().serif, 22);
+    ImGui::PushFont(fonts().serif, 22 * s);
     ImGui::TextUnformatted("Glider");
     ImGui::PopFont();
-    ImGui::SameLine(0, 24);
+    ImGui::SameLine(0, 24 * s);
     if (pill("New")) start(Action::New);
     ImGui::SameLine();
     if (pill("Open...")) start(Action::Open);
@@ -80,12 +130,24 @@ void App::draw_header() {
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (pill(is_dark() ? "Light" : "Dark")) set_dark(!is_dark());
+    ImGui::SameLine();
+    if (pill("-")) resize_interface(ui_scale() - 0.1f);
+    ImGui::SameLine();
+    if (pill("+")) resize_interface(ui_scale() + 0.1f);
+    ImGui::SameLine();
+    if (pill("Listener")) toggle_panel();
+    if (doc.code_waiting()) {
+        ImGui::SameLine(0, 24 * s);
+        ImGui::TextUnformatted("This patch contains Scheme. If you trust it:");
+        ImGui::SameLine();
+        if (pill("Run")) doc.allow_code();
+    }
 
-    ImGui::SameLine(0, 24);
+    ImGui::SameLine(0, 24 * s);
     ImGui::PushFont(fonts().italic, 0);
     ImGui::TextDisabled("%s%s", doc.path.empty() ? "untitled" : doc.path.c_str(), doc.dirty ? "  (unsaved)" : "");
     if (!doc.error.empty()) {
-        ImGui::SameLine(0, 24);
+        ImGui::SameLine(0, 24 * s);
         ImGui::Text("Problem: %s", doc.error.c_str());
     }
     ImGui::PopFont();
@@ -105,6 +167,17 @@ void App::frame(double now) {
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) start(Action::Open);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal)) start(Action::New);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal)) set_dark(!is_dark());
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_L, ImGuiInputFlags_RouteGlobal)) toggle_panel();
+    // "+" is on the "=" key, so accept it with or without Shift.
+    const ImGuiInputFlags repeat = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
+    float bigger = 0;
+    for (ImGuiKeyChord k : {ImGuiMod_Ctrl | ImGuiKey_Equal, ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Equal,
+                            ImGuiMod_Ctrl | ImGuiKey_KeypadAdd})
+        if (ImGui::Shortcut(k, repeat)) bigger = 0.1f;
+    for (ImGuiKeyChord k : {ImGuiMod_Ctrl | ImGuiKey_Minus, ImGuiMod_Ctrl | ImGuiKey_KeypadSubtract})
+        if (ImGui::Shortcut(k, repeat)) bigger = -0.1f;
+    if (bigger != 0) resize_interface(ui_scale() + bigger);
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_0, ImGuiInputFlags_RouteGlobal)) resize_interface(1);
     // While typing, Ctrl+Z belongs to the text field.
     if (!ImGui::GetIO().WantTextInput) {
         const ImGuiInputFlags held = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
@@ -146,7 +219,7 @@ void App::frame(double now) {
             if (ImGui::BeginTabItem(label.c_str(), i == 0 ? nullptr : &keep, flags)) {
                 current = (int)i;
                 if (Patch* p = follow(*doc.root, view.route)) {
-                    ImGui::BeginChild("canvas", ImVec2(0, 0), ImGuiChildFlags_None,
+                    ImGui::BeginChild("canvas", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0), ImGuiChildFlags_None,
                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
                     opened = draw_canvas(doc, *p, view);
                     if (opened) opened_from = view.route;
@@ -160,6 +233,7 @@ void App::frame(double now) {
         if (close > 0) views.erase(views.begin() + close);
         ImGui::EndTabBar();
     }
+    if (show_panel) draw_panel();
     if (opened) {
         opened_from.push_back(opened);
         open_tab(opened_from);
@@ -187,7 +261,7 @@ void App::frame(double now) {
     }
     if (ImGui::BeginPopupModal("File", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted(saving ? "Save patch as:" : "Open patch:");
-        ImGui::SetNextItemWidth(400);
+        ImGui::SetNextItemWidth(400 * ui_scale());
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool ok = ImGui::InputText("##path", &path_text, ImGuiInputTextFlags_EnterReturnsTrue);
         ok |= ImGui::Button(saving ? "Save" : "Open");
@@ -206,6 +280,7 @@ void App::frame(double now) {
     }
 
     ImGui::End();
+    draw_inspector();
 
     // One undo step per action: wait until the mouse is up and no field is being
     // edited, so a whole drag or a whole word counts as one.

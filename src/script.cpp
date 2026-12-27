@@ -84,23 +84,18 @@ private:
     }
 };
 
-// Allow whatever runs while this exists only so long.
-struct TimeLimit {
-    explicit TimeLimit(int ms) { deadline = milliseconds() + ms; }
-    ~TimeLimit() { deadline = 0; }
-};
-static const int run_limit = 1000;    // for a box to do its work
-static const int load_limit = 10000;  // for compiling a file
+TimeLimit::TimeLimit(int ms) { deadline = milliseconds() + ms; }
+TimeLimit::~TimeLimit() { deadline = 0; }
 
 // ---------------------------------------------------------------- starting ---
 
-// glider.scm is compiled to build/scheme/glider.go by the Makefile. Find it
+// The files in scheme/ are compiled into build/scheme/ by the Makefile. Find them
 // relative to the program, so it doesn't matter where we were started from.
-static std::string compiled_half() {
+static std::string compiled_half(const std::string& name) {
     std::error_code ec;
     fs::path here = fs::read_symlink("/proc/self/exe", ec).parent_path();  // Linux: "which program am I?"
-    for (fs::path p : {here / "build/scheme/glider.go", here / "scheme/glider.go", fs::path("build/scheme/glider.go")})
-        if (fs::exists(p, ec)) return p.string();
+    for (fs::path folder : {here / "build/scheme", here / "scheme", fs::path("build/scheme")})
+        if (fs::exists(folder / name, ec)) return (folder / name).string();
     return "";
 }
 
@@ -116,18 +111,20 @@ void start_scheme() {
     started = true;
     scm_init_guile();
 
-    std::string file = compiled_half();
-    if (file.empty()) {
-        std::fprintf(stderr, "cannot find build/scheme/glider.go; run make\n");
-        std::exit(1);
-    }
-    SCM path = to_scheme_text(file), why = SCM_BOOL_F;
-    scm_c_catch(SCM_BOOL_T, load_half, &path, load_failed, &why, nullptr, nullptr);
-    if (scm_is_true(why)) {
-        std::fprintf(stderr, "cannot load %s: ", file.c_str());
-        scm_display(why, scm_current_error_port());
-        std::fprintf(stderr, "\n");
-        std::exit(1);
+    for (const char* name : {"glider.go", "listener.go"}) {  // listener needs glider
+        std::string file = compiled_half(name);
+        if (file.empty()) {
+            std::fprintf(stderr, "cannot find build/scheme/%s; run make\n", name);
+            std::exit(1);
+        }
+        SCM path = to_scheme_text(file), why = SCM_BOOL_F;
+        scm_c_catch(SCM_BOOL_T, load_half, &path, load_failed, &why, nullptr, nullptr);
+        if (scm_is_true(why)) {
+            std::fprintf(stderr, "cannot load %s: ", file.c_str());
+            scm_display(why, scm_current_error_port());
+            std::fprintf(stderr, "\n");
+            std::exit(1);
+        }
     }
 
     SCM stopper = scm_gc_protect_object(scm_c_make_gsubr("glider-stop!", 0, 0, 0, (void*)stop_if_late));
@@ -135,6 +132,7 @@ void start_scheme() {
 }
 
 SCM scheme_procedure(const char* name) { return scm_c_public_ref("glider", name); }
+SCM listener_procedure(const char* name) { return scm_c_public_ref("glider listener", name); }
 
 // ------------------------------------------------------- translating values ---
 
@@ -157,8 +155,7 @@ static SCM bang_symbol() {
     return bang;
 }
 
-// These two match value->plain and plain->value in glider.scm.
-static SCM to_scheme(const Value& v) {
+SCM to_scheme(const Value& v) {
     if (auto* n = v.number()) return scm_from_double(*n);
     if (auto* t = v.text()) return to_scheme_text(*t);
     if (auto* l = v.list()) {
@@ -175,10 +172,11 @@ static SCM to_scheme(const Value& v) {
         if (!grid.cells.empty()) std::copy(grid.cells.begin(), grid.cells.end(), (uint8_t*)SCM_BYTEVECTOR_CONTENTS(cells));
         return scm_vector(scm_list_3(scm_from_int(grid.width), scm_from_int(grid.height), cells));
     }
+    if (auto* t = v.thing()) return (*t)->it.get();
     return bang_symbol();
 }
 
-static Value from_scheme(SCM s) {
+Value from_scheme(SCM s) {
     if (scm_is_real(s)) return scm_to_double(s);
     if (scm_is_string(s)) return from_scheme_text(s);
     if (scm_is_pair(s) || scm_is_null(s)) {
@@ -195,14 +193,23 @@ static Value from_scheme(SCM s) {
         grid->cells.assign(bytes, bytes + SCM_BYTEVECTOR_LENGTH(cells));
         return GridPtr(std::move(grid));
     }
-    return Bang{};
+    if (scm_is_symbol(s)) return Bang{};  // the only symbol value->plain lets through
+    return ThingPtr(std::make_shared<Thing>(s));
 }
 
-// Cheap test for "Scheme has already seen this". Lists and grids never change once
-// sent, so it's enough to ask whether it is the very same one.
-static bool same_value(const Value& a, const Value& b) {
+std::string thing_text(const Thing& t) {
+    if (t.text.empty()) {
+        static SCM show = listener_procedure("glider-show");
+        TimeLimit limit(run_limit);
+        t.text = from_scheme_text(scm_call_1(show, t.it.get()));
+    }
+    return t.text;
+}
+
+bool same_value(const Value& a, const Value& b) {
     if (a.list() && b.list()) return *a.list() == *b.list();
     if (a.grid() && b.grid()) return *a.grid() == *b.grid();
+    if (a.thing() && b.thing()) return *a.thing() == *b.thing();
     return same_setting(a, b) || (a.is_bang() && b.is_bang());
 }
 
@@ -252,7 +259,8 @@ static void load(Script& script) {
     for (SCM l = item(d, 1); scm_is_pair(l); l = scm_cdr(l)) {
         std::string name = from_scheme_text(nth(scm_car(l), 0));
         script.inputs.push_back({port_key(name), name, type_called(symbol_name(nth(scm_car(l), 1))),
-                                 (bool)scm_is_true(nth(scm_car(l), 2))});
+                                 (bool)scm_is_true(nth(scm_car(l), 2)), Flow::Auto,
+                                 from_scheme_text(nth(scm_car(l), 3))});
     }
     script.outputs.clear();
     for (SCM l = item(d, 2); scm_is_pair(l); l = scm_cdr(l)) {
@@ -262,17 +270,18 @@ static void load(Script& script) {
         Flow f = flow == "event" || (flow == "auto" && type == Type::Bang) ? Flow::Event
                  : flow == "value"                                         ? Flow::Value
                                                                            : Flow::Auto;
-        script.outputs.push_back({port_key(name), name, type, true, f});
+        script.outputs.push_back({port_key(name), name, type, true, f, from_scheme_text(nth(scm_car(l), 3))});
     }
     script.knobs.clear();
     for (SCM l = item(d, 3); scm_is_pair(l); l = scm_cdr(l)) {
         SCM s = scm_car(l);
         Value start = from_scheme(nth(s, 1));
         if (!start.number() && !start.text()) start = 0.0;
-        script.knobs.push_back({{from_scheme_text(nth(s, 0)), start}, (bool)scm_is_true(nth(s, 2))});
+        script.knobs.push_back({{from_scheme_text(nth(s, 0)), start, from_scheme_text(nth(s, 3))}, (bool)scm_is_true(nth(s, 2))});
     }
     script.has_face = scm_is_true(item(d, 4));
     script.has_mouse = scm_is_true(item(d, 5));
+    script.about = from_scheme_text(item(d, 6));
 }
 
 // Has the file been written since we last read it? Notes the new stamp if so.
@@ -319,6 +328,19 @@ std::vector<std::string> Scripts::names() const {
     return names;
 }
 
+std::string Scripts::about(const std::string& name) {
+    // The menu asks every frame, so only look again if the file has changed.
+    std::error_code ec;
+    long long stamp = fs::last_write_time(folder + "/" + name + ".scm", ec).time_since_epoch().count();
+    auto& known = abouts[name];
+    if (known.first != stamp) {
+        static SCM reader = listener_procedure("glider-about");
+        TimeLimit limit(run_limit);
+        known = {stamp, from_scheme_text(scm_call_1(reader, to_scheme_text(name)))};
+    }
+    return known.second;
+}
+
 bool Scripts::refresh() {
     bool any = false;
     for (auto& entry : loaded)
@@ -342,6 +364,7 @@ void ScriptBox::update() {
     version = script->version;
 
     // 1. New ports and settings. Settings keep their value if the name survives.
+    about = script->about;
     inputs = script->inputs;
     outputs = script->outputs;
     std::vector<Setting> old = std::move(settings);

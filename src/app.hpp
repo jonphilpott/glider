@@ -13,6 +13,9 @@ public:
     Document doc;
     bool quit = false;
 
+    void toggle_panel();
+    void select_tab(int i) { select = i; }
+    const Transcript& panel_page() const { return panel; }
     void frame(double now);  // run the patch and draw everything once
     void request_quit();     // asks first if there are unsaved changes
 
@@ -34,4 +37,11 @@ private:
     void save();
     void save_as();
     void open_tab(std::vector<int> route);
+
+    // The listener panel along the bottom.
+    bool show_panel = false;
+    float panel_height = 240;    // before ui_scale
+    Transcript panel;
+    void draw_panel();
+    void resize_interface(float scale);
 };

@@ -1,11 +1,13 @@
 // main.cpp - open a window and run the frame loop.
 //
-//   ./glider [--dark] [patch.glider]
+//   ./glider [--dark] [--scale 1.5] [patch.glider]
 //   ./glider --screenshot picture.png [patch.glider]   (draw, save, exit)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -19,9 +21,11 @@
 int main(int argc, char** argv) {
     std::string open, screenshot;
     bool force_dark = false;
+    float scale = 0;  // 0 means "whatever was used last time"
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--screenshot" && i + 1 < argc) screenshot = argv[++i];
         else if (std::string(argv[i]) == "--dark") force_dark = true;
+        else if (std::string(argv[i]) == "--scale" && i + 1 < argc) scale = (float)std::atof(argv[++i]);
         else open = argv[i];
     }
 
@@ -63,6 +67,15 @@ int main(int argc, char** argv) {
         bool saved_dark = std::filesystem::exists(marker);
         set_dark(saved_dark || force_dark);
         bool was_dark = is_dark();
+
+        // The interface size is remembered as a number in a file. The first time, go
+        // by the desktop's own setting. (Pixel density is the part of it that SDL
+        // has already allowed for.)
+        std::string size_file = home + ".glider-scale";
+        if (scale <= 0) std::ifstream(size_file) >> scale;
+        if (scale <= 0) scale = SDL_GetWindowDisplayScale(window) / std::max(1.0f, SDL_GetWindowPixelDensity(window));
+        set_ui_scale(scale > 0 ? scale : 1);
+        float was_scale = ui_scale();
         if (!open.empty()) app.doc.open(open);
 
         // 3. The frame loop: gather events, build the interface, draw it.
@@ -83,6 +96,11 @@ int main(int argc, char** argv) {
                 was_dark = is_dark();
                 if (was_dark) std::ofstream{marker};
                 else std::filesystem::remove(marker);
+            }
+
+            if (ui_scale() != was_scale) {
+                was_scale = ui_scale();
+                std::ofstream(size_file) << was_scale << "\n";
             }
 
             ImGuiIO& io = ImGui::GetIO();

@@ -16,23 +16,28 @@ GUILE_LIBS   := $(shell pkg-config --libs guile-3.0)
 CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -MMD -MP $(INCLUDES) $(SDL_CFLAGS) $(GUILE_CFLAGS)
 
 IMGUI = imgui imgui_draw imgui_tables imgui_widgets imgui_stdlib
-CORE  = theme boxes patch script engine document canvas app
+CORE  = theme boxes patch script engine document commands listener inspector canvas app
+SCHEME = build/scheme/glider.go build/scheme/listener.go
 
 CORE_OBJ  = $(CORE:%=build/%.o) $(IMGUI:%=build/%.o)
 MAIN_OBJ  = build/main.o build/sound.o build/imgui_impl_sdl3.o build/imgui_impl_sdlrenderer3.o
 
 # The part after the | is needed, but isn't something to link into the program.
-glider: $(CORE_OBJ) $(MAIN_OBJ) | build/scheme/glider.go
+glider: $(CORE_OBJ) $(MAIN_OBJ) | $(SCHEME)
 	$(CXX) $^ -o $@ $(SDL_LIBS) $(GUILE_LIBS) -lm
 
-build/tests: build/test_main.o $(CORE_OBJ) | build/scheme/glider.go
+build/tests: build/test_main.o $(CORE_OBJ) | $(SCHEME)
 	$(CXX) $^ -o $@ $(GUILE_LIBS) -lm
 
-# The Scheme half of Scheme boxes, compiled ahead of time so we start quickly.
+# The Scheme half, compiled ahead of time so we start quickly. listener.scm uses
+# glider.scm, so it is compiled second, and told where to find it.
+GUILD = GUILE_AUTO_COMPILE=0 guild compile -O2 -Wunbound-variable -Warity-mismatch
 build/scheme/glider.go: scheme/glider.scm
 	mkdir -p build/scheme
-	guild compile -O2 -Wunbound-variable -Warity-mismatch -o $@ $<
-all: glider build/scheme/glider.go
+	$(GUILD) -o $@ $<
+build/scheme/listener.go: scheme/listener.scm build/scheme/glider.go
+	GUILE_LOAD_COMPILED_PATH=build/scheme $(GUILD) -L scheme -o $@ $<
+all: glider $(SCHEME)
 
 build/%.o: src/%.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -47,7 +52,7 @@ build:
 run: all
 	./glider
 
-test: build/tests build/scheme/glider.go
+test: build/tests $(SCHEME)
 	./build/tests
 
 clean:

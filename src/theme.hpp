@@ -23,12 +23,18 @@ struct Fonts {
     ImFont* bold = nullptr;
     ImFont* serif = nullptr;
     ImFont* italic = nullptr;
+    ImFont* mono = nullptr;   // for Scheme, where lining things up matters
 };
 
 const Theme& theme();
 Fonts& fonts();
 bool is_dark();
 void set_dark(bool dark);  // also restyles Dear ImGui
+// How big everything is: 1 is normal, 2 is twice the size. This is separate from
+// zooming the canvas, which leaves the menus alone. Sizes given in pixels should be
+// multiplied by it.
+float ui_scale();
+void set_ui_scale(float scale);
 void load_fonts();         // call once, after ImGui::CreateContext()
 
 // Draw a hairline under the input box just submitted, `width` pixels wide.

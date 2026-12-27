@@ -7,6 +7,7 @@
 #include "box.hpp"
 #include "imgui.h"
 #include "imgui_stdlib.h"
+#include "listener.hpp"
 #include "patch.hpp"
 #include "theme.hpp"
 
@@ -56,8 +57,9 @@ bool text_widget(Box& box, const char* name, float zoom) {
 // Press it (or send it anything) and it says "go".
 struct ButtonBox : Box {
     ButtonBox() {
-        add_input("in", Type::Bang);
-        add_output("bang", Type::Bang, Flow::Event);
+        about = "Sends a bang when you press it, or when anything arrives.";
+        add_input("in", Type::Bang, "press the button");
+        add_output("bang", Type::Bang, "one for every press", Flow::Event);
     }
     void wake(Context& ctx) override { ctx.emit(0, Bang{}); }
     void process(Context& ctx) override { ctx.emit(0, Bang{}); }
@@ -73,9 +75,10 @@ struct ButtonBox : Box {
 
 struct NumberBox : Box {
     NumberBox() {
-        add_input("set", Type::Any);
-        add_output("value", Type::Number);
-        add_setting("value", 0.0);
+        about = "A number you can drag, or double-click to type.";
+        add_input("set", Type::Any, "a number replaces this one; anything else sends it again");
+        add_output("value", Type::Number, "the number, whenever it changes");
+        add_setting("value", 0.0, "the number");
         fire = true;  // announce our value when first created or loaded
     }
     void wake(Context& ctx) override { ctx.emit(0, num("value")); }
@@ -93,9 +96,10 @@ struct NumberBox : Box {
 struct ClockBox : Box {
     double next = -1;  // when the next tick is due, or -1 if stopped
     ClockBox() {
-        add_output("bang", Type::Bang, Flow::Event);
-        add_setting("seconds", 0.5);
-        add_setting("running", 1.0);
+        about = "Sends a bang at regular intervals, with exact timing.";
+        add_output("bang", Type::Bang, "one per tick", Flow::Event);
+        add_setting("seconds", 0.5, "the time between ticks");
+        add_setting("running", 1.0, "1 to run, 0 to stop");
         fire = true;  // start as soon as we are created or loaded
     }
     // Called when a tick is due, and also when someone edits our settings.
@@ -131,9 +135,10 @@ struct ClockBox : Box {
 struct CounterBox : Box {
     double count = 0;
     CounterBox() {
-        add_input("count", Type::Bang);
-        add_input("reset", Type::Bang);
-        add_output("n", Type::Number);
+        about = "Counts how many things have arrived.";
+        add_input("count", Type::Bang, "add one");
+        add_input("reset", Type::Bang, "back to 0");
+        add_output("n", Type::Number, "the count so far");
     }
     void process(Context& ctx) override {
         if (arrived.count(1)) count = 0;
@@ -150,9 +155,10 @@ struct CounterBox : Box {
 // both inputs change together.
 struct AddBox : Box {
     AddBox() {
-        add_input("a", Type::Number);
-        add_input("b", Type::Number);
-        add_output("sum", Type::Number);
+        about = "Adds two numbers.";
+        add_input("a", Type::Number, "the first number");
+        add_input("b", Type::Number, "the second number");
+        add_output("sum", Type::Number, "a + b");
     }
     void process(Context& ctx) override {
         double sum = 0;
@@ -167,10 +173,11 @@ struct AddBox : Box {
 struct NoiseBox : Box {
     std::mt19937 rng{std::random_device{}()};  // a good random number generator
     NoiseBox() {
-        add_input("go", Type::Bang);
-        add_output("grid", Type::Grid);
-        add_setting("size", 16.0);
-        add_setting("density", 0.4);
+        about = "Makes a square grid of random cells.";
+        add_input("go", Type::Bang, "make a new grid");
+        add_output("grid", Type::Grid, "the cells, each 0 or 1");
+        add_setting("size", 16.0, "cells along each side, up to 128");
+        add_setting("density", 0.4, "the share of cells that are alive, 0 to 1");
     }
     void process(Context& ctx) override {
         auto grid = std::make_shared<Grid>();
@@ -188,12 +195,33 @@ struct NoiseBox : Box {
 };
 
 struct ViewBox : Box {
-    ViewBox() { add_input("show", Type::Any); }
+    float height = 0;  // how tall the contents were when last drawn
+    ViewBox() {
+        about = "Shows whatever arrives.";
+        add_input("show", Type::Any, "anything at all");
+    }
     bool draw_face(float zoom) override {
-        if (const Value* v = input(0))
-            draw_value(*v, zoom);
-        else
+        const Value* v = input(0);
+        if (!v) {
             ImGui::TextDisabled("nothing yet");
+            return false;
+        }
+        // Anything tall scrolls, rather than stretching the box down the canvas. While
+        // it fits, it's drawn directly, so the box can still be dragged by it.
+        const bool scrolls = height > 200 * zoom;
+        if (scrolls) {
+            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
+            ImGui::BeginChild("shown", ImVec2(274 * zoom, 200 * zoom));
+        }
+        const float top = ImGui::GetCursorPosY();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
+        draw_value(*v, zoom);
+        ImGui::PopTextWrapPos();
+        height = ImGui::GetCursorPosY() - top;
+        if (scrolls) {
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        }
         return false;
     }
 };
@@ -203,9 +231,10 @@ void (*play_note)(const Note& note) = nullptr;
 // A crude beep, so that timing can be judged by ear. Proper sound comes later.
 struct BeepBox : Box {
     BeepBox() {
-        add_input("note", Type::Number);
-        add_setting("seconds", 0.3);
-        add_setting("volume", 0.3);
+        about = "Plays a plain beep. Proper sound comes later.";
+        add_input("note", Type::Number, "play this MIDI note: 60 is middle C");
+        add_setting("seconds", 0.3, "how long a note lasts");
+        add_setting("volume", 0.3, "0 to 1");
     }
     void process(Context& ctx) override {
         const Value* v = input(0);
@@ -224,16 +253,18 @@ struct BeepBox : Box {
 
 struct InBox : Box {
     InBox() {
-        add_output("from outside", Type::Any);
-        add_setting("name", "in");
+        about = "Inside a patch: makes an input on the patch box.";
+        add_output("from outside", Type::Any, "whatever reaches the patch box here");
+        add_setting("name", "in", "what to call the input");
     }
     bool draw_face(float zoom) override { return text_widget(*this, "name", zoom); }
 };
 
 struct OutBox : Box {
     OutBox() {
-        add_input("to outside", Type::Any);
-        add_setting("name", "out");
+        about = "Inside a patch: makes an output on the patch box.";
+        add_input("to outside", Type::Any, "sent out of the patch box here");
+        add_setting("name", "out", "what to call the output");
     }
     bool draw_face(float zoom) override { return text_widget(*this, "name", zoom); }
 };
@@ -242,9 +273,10 @@ struct OutBox : Box {
 // copy of a patch can be set up differently.
 struct ParamBox : Box {
     ParamBox() {
-        add_output("value", Type::Any);
-        add_setting("name", "param");
-        add_setting("default", 0.0);
+        about = "Inside a patch: makes a setting on the patch box, so each copy can differ.";
+        add_output("value", Type::Any, "the setting, whenever it changes");
+        add_setting("name", "param", "what to call the setting");
+        add_setting("default", 0.0, "its value until someone changes it");
         fire = true;
     }
     void wake(Context& ctx) override {
@@ -279,6 +311,7 @@ static const std::pair<const char*, std::unique_ptr<Box> (*)()> registry[] = {
     {"counter", create<CounterBox>}, {"add", create<AddBox>},     {"noise", create<NoiseBox>},
     {"view", create<ViewBox>},     {"patch", create<PatchBox>},   {"in", create<InBox>},
     {"out", create<OutBox>},       {"param", create<ParamBox>},   {"beep", create<BeepBox>},
+    {"listener", create<ListenerBox>},
 };
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {
@@ -325,6 +358,19 @@ void draw_grid(const Grid& grid, ImVec2 at, float width, float height) {
     }
 }
 
+std::string brief(const Value& v) {
+    char text[40];
+    if (v.is_bang()) return "bang";
+    if (auto* n = v.number()) {
+        std::snprintf(text, sizeof text, "%g", *n);
+        return text;
+    }
+    if (auto* s = v.text()) return "\"" + (s->size() > 60 ? s->substr(0, 60) + "..." : *s) + "\"";
+    if (auto* l = v.list()) return "list of " + std::to_string((*l)->size());
+    if (auto* g = v.grid()) return std::to_string((*g)->width) + "x" + std::to_string((*g)->height) + " grid";
+    return thing_text(**v.thing());
+}
+
 void draw_value(const Value& v, float zoom) {
     if (v.is_bang()) {
         ImGui::TextUnformatted("bang");
@@ -345,5 +391,9 @@ void draw_value(const Value& v, float zoom) {
         draw->AddRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), theme().line);
         draw_grid(grid, origin, size.x, size.y);
         ImGui::Dummy(size);  // tell ImGui how much room the picture took
+    } else if (auto* t = v.thing()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
+        ImGui::TextUnformatted(thing_text(**t).c_str());
+        ImGui::PopTextWrapPos();
     }
 }

@@ -15,6 +15,7 @@
 #include <map>
 
 #include "imgui_stdlib.h"
+#include "inspector.hpp"
 #include "theme.hpp"
 
 namespace {
@@ -28,8 +29,8 @@ struct PortHit {
     int box, key;
     bool output;
     ImVec2 pos;
-    std::string name;
-    Type type;
+    const Port* port;
+    const Value* now;  // the latest value there, or nullptr
 };
 
 ImVec2 operator+(ImVec2 a, ImVec2 b) { return ImVec2(a.x + b.x, a.y + b.y); }
@@ -78,6 +79,27 @@ bool near_curve(ImVec2 p, const ImVec2 c[4], float within) {
     return false;
 }
 
+// Explain something under the mouse: a bold heading, then a sentence.
+void explain(const std::string& heading, const std::string& quiet, const std::string& about, const Value* now) {
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(320 * ui_scale());
+    ImGui::PushFont(fonts().bold, 0);
+    ImGui::TextUnformatted(heading.c_str());
+    ImGui::PopFont();
+    if (!quiet.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", quiet.c_str());
+    }
+    if (!about.empty()) ImGui::TextUnformatted(about.c_str());
+    if (now) {
+        ImGui::Separator();
+        if (now->grid()) draw_value(*now, 0.6f * ui_scale());
+        else ImGui::TextUnformatted(brief(*now).c_str());
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+
 }  // namespace
 
 Patch* follow(Patch& root, const std::vector<int>& route) {
@@ -96,7 +118,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area = ImGui::GetContentRegionAvail();
     const ImVec2 mouse = io.MousePos;
-    const float z = view.zoom;
+    const float z = view.zoom * ui_scale();  // ImGui's own sizes already include ui_scale
     int open_request = 0;
     bool edited = false;  // did anything change that needs saving?
     Patch* edited_inside = nullptr;  // the same, for a patch box shown on this canvas
@@ -126,12 +148,13 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     // contents first on layer 1, then the background on layer 0.
     std::map<int, Rect> rects;
     std::vector<PortHit> ports;
+    const Box* title_hit = nullptr;  // the mouse has been resting on this box's title
 
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * z);
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * view.zoom);
     const ImGuiStyle style = ImGui::GetStyle();  // a copy, so we can scale from it
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, style.FramePadding * z);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.ItemSpacing * z);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, style.ItemInnerSpacing * z);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, style.FramePadding * view.zoom);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.ItemSpacing * view.zoom);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, style.ItemInnerSpacing * view.zoom);
 
     for (auto& owned : patch.boxes) {
         Box& box = *owned;
@@ -145,9 +168,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         ImGui::SetCursorScreenPos(top_left + pad);
         ImGui::BeginGroup();
         // Title in bold; a library patch adds its name in quiet italics.
-        float size = ImGui::GetStyle().FontSizeBase * z;
+        float size = ImGui::GetStyle().FontSizeBase * view.zoom;
         ImGui::PushFont(fonts().bold, size);
         ImGui::TextUnformatted(box.type_name.c_str());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) title_hit = &box;
         ImGui::PopFont();
         if (auto* pb = dynamic_cast<PatchBox*>(&box))
             if (!pb->library.empty()) {
@@ -201,7 +225,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         auto place = [&](const std::vector<Port>& list, bool output) {
             for (size_t i = 0; i < list.size(); ++i) {
                 ImVec2 pos(r.min.x + width * (i + 1) / (list.size() + 1), output ? r.max.y : r.min.y);
-                ports.push_back({box.id, list[i].key, output, pos, list[i].name, list[i].type});
+                auto& values = output ? box.last_out : box.held;
+                auto now = values.find(list[i].key);
+                ports.push_back({box.id, list[i].key, output, pos, &list[i], now == values.end() ? nullptr : &now->second});
                 // An open circle that fills under the mouse. A grey ring marks a
                 // "store only" input.
                 ImVec2 d = mouse - pos;
@@ -268,7 +294,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     for (auto& owned : patch.boxes)  // later boxes are drawn on top, so they win
         if (rects[owned->id].contains(mouse)) box_hit = owned->id;
 
-    if (hovered && port_hit) ImGui::SetTooltip("%s", port_hit->name.c_str());
+    if (hovered && port_hit)
+        explain(port_hit->port->name, type_name_of(port_hit->port->type), port_hit->port->about, port_hit->now);
+    else if (hovered && title_hit && view.drag == View::Drag::None)
+        explain(title_hit->name, title_hit->type_name, title_hit->about, nullptr);
 
     // --- 5. Mouse -----------------------------------------------------------
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -331,11 +360,18 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         view.drag = View::Drag::None;
     }
 
-    // Zoom with the wheel, keeping the point under the mouse where it is.
-    if (hovered && io.MouseWheel != 0 && !ImGui::IsAnyItemActive()) {
+    // Zoom with Ctrl and the wheel, keeping the point under the mouse where it is. ImGui
+    // never scrolls while Ctrl is down, so this works over a scrolling box as well.
+    if (io.KeyCtrl && io.MouseWheel != 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
         ImVec2 keep = to_patch(mouse);
         view.zoom = std::clamp(view.zoom * std::pow(1.1f, io.MouseWheel), 0.4f, 2.5f);
-        view.pan = mouse - origin - keep * view.zoom;
+        view.pan = mouse - origin - keep * (view.zoom * ui_scale());
+    } else if (hovered) {
+        // The wheel alone moves the canvas: up and down, or sideways with Shift or a
+        // sideways wheel. Over something that scrolls, `hovered` is false, because
+        // that is a window of its own, and ImGui scrolls it for us.
+        ImVec2 turn = io.KeyShift ? ImVec2(io.MouseWheel, 0) : ImVec2(io.MouseWheelH, io.MouseWheel);
+        view.pan = view.pan + turn * (60 * ui_scale());
     }
 
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !on_widget && !port_hit) {
@@ -354,6 +390,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         if (box_hit) {
             view.selected_box = view.menu_box = box_hit;
             view.library_name.clear();
+            if (Box* b = patch.find(box_hit)) view.new_name = b->name;
             ImGui::OpenPopup("box menu");
         } else {
             view.popup_at = to_patch(mouse);
@@ -383,10 +420,17 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         auto matches = [&](const std::string& name) { return name.find(view.filter) != std::string::npos; };
         std::string chosen;
         bool from_library = false;
+        // A name, with what it does in quiet text alongside.
+        auto offer = [&](const std::string& name) {
+            bool picked = ImGui::Selectable(name.c_str());
+            ImGui::SameLine(110 * ui_scale());
+            ImGui::TextDisabled("%s", doc.about_type(name).c_str());
+            return picked;
+        };
 
         for (const std::string& name : box_types())
             if (matches(name)) {
-                if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) chosen = name;
+                if (offer(name) || (enter && chosen.empty())) chosen = name;
             }
         // Scheme boxes and saved patches are both reusable parts you made yourself.
         std::vector<std::string> scripts = doc.script_names();
@@ -394,7 +438,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         for (const std::string& name : scripts)
             if (matches(name)) {
                 ImGui::PushID("scheme");
-                if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) chosen = name;
+                if (offer(name) || (enter && chosen.empty())) chosen = name;
                 ImGui::PopID();
             }
         std::vector<std::string> library = doc.library_names();
@@ -427,10 +471,30 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     if (ImGui::BeginPopup("box menu")) {
         Box* b = patch.find(view.menu_box);
         if (b) {
+            ImGui::SetNextItemWidth(150 * ui_scale());
+            bool named = ImGui::InputText("##name", &view.new_name, ImGuiInputTextFlags_EnterReturnsTrue);
+            underline(150 * ui_scale());
+            ImGui::SameLine();
+            if (ImGui::Button("rename") || named) {
+                if (patch.rename(*b, view.new_name)) edited = true;
+                else doc.error = "names can use letters, numbers, - and _, and must be different";
+                ImGui::CloseCurrentPopup();
+            }
+            // Everything it has sent or been sent, ready to be looked into.
+            for (const PortHit& p : ports)
+                if (p.box == b->id && p.now) {
+                    ImGui::PushID(p.output);
+                    if (ImGui::Selectable(("inspect " + p.port->name + ": " + brief(*p.now)).c_str()))
+                        inspect(b->name + " " + p.port->name, *p.now);
+                    ImGui::PopID();
+                }
+            ImGui::Separator();
+            if (auto* listener = dynamic_cast<ListenerBox*>(b))
+                if (ImGui::Selectable("clear")) listener->clear_history();
             if (auto* pb = dynamic_cast<PatchBox*>(b)) {
                 if (pb->missing.empty() && ImGui::Selectable("open")) open_request = pb->id;
                 if (pb->library.empty()) {
-                    ImGui::SetNextItemWidth(150);
+                    ImGui::SetNextItemWidth(150 * ui_scale());
                     bool enter = ImGui::InputTextWithHint("##lib", "library name", &view.library_name,
                                                           ImGuiInputTextFlags_EnterReturnsTrue);
                     ImGui::SameLine();

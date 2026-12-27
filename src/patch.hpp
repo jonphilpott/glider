@@ -25,7 +25,10 @@ struct Patch {
     PatchBox* owner = nullptr;   // the box that contains us; nullptr for the top patch
 
     Box* find(int id) const;
-    Box* add(std::unique_ptr<Box> box);  // gives it an id if it has none
+    Box* find_named(const std::string& name) const;
+    Box* add(std::unique_ptr<Box> box);  // gives it an id and a name if it has none
+    // Change a box's name. False if it isn't usable, or is already taken.
+    bool rename(Box& box, const std::string& name);
     void remove(int id);                 // also removes its wires
     bool connect(const Wire& w);         // false if the ports don't exist or types clash
     void disconnect(const Wire& w);
@@ -44,6 +47,10 @@ public:
     Patch* inner() override { return contents.get(); }
     bool draw_face(float zoom) override;
 };
+
+// Box names are typed in Scheme, as in (set 'life-1 'size 64), so they can use only
+// letters, numbers, - and _.
+bool valid_box_name(const std::string& name);
 
 // Stands in for a box whose type we don't know. It does nothing, but it keeps its
 // wires and details, so saving the patch again loses nothing.

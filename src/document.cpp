@@ -1,8 +1,8 @@
 // document.cpp - patch files are s-expressions, like this:
 //
 //   (patch
-//     (box 1 "clock" (at 40 40) (set "seconds" 0.5))
-//     (box 2 "view" (at 40 160))
+//     (box 1 "clock" (at 40 40) (name "clock-1") (set "seconds" 0.5))
+//     (box 2 "view" (at 40 160) (name "view-1"))
 //     (wire 1 0 2 0))
 //
 // Native ports are numbered; ports of Scheme boxes are written by name, as in
@@ -27,6 +27,7 @@ namespace fs = std::filesystem;
 
 Document::Document(std::string dir) : library_dir(std::move(dir)), scripts(library_dir) {
     start_scheme();
+    introduce_boxes();
     clear();
 }
 
@@ -38,6 +39,7 @@ void Document::clear() {
     on_disk.clear();
     dirty = false;
     stale = true;
+    code_allowed = true;  // there's nothing here but what the user is about to type
     start_history();
 }
 
@@ -45,8 +47,10 @@ void Document::step(double now) {
     if (scripts.refresh()) reload_scripts();
     if (stale) {
         engine.rebuild(*root);
+        if (code_allowed) rouse_listeners();  // any that are new
         stale = false;
     }
+    last_time = now;
     engine.step(now);
 }
 
@@ -82,7 +86,7 @@ static void write_patch(std::ostringstream& out, const Patch& p, const std::stri
     if (p.face_box) out << "\n" << indent << "  (face " << p.face_box << ")";
     for (auto& b : p.boxes) {
         out << "\n" << indent << "  (box " << b->id << " " << quote(b->type_name) << " (at " << number_text(b->x)
-            << " " << number_text(b->y) << ")";
+            << " " << number_text(b->y) << ") (name " << quote(b->name) << ")";
         for (auto& s : b->settings) {
             out << " (set " << quote(s.name) << " ";
             if (auto* n = s.value.number()) out << number_text(*n);
@@ -183,7 +187,7 @@ static void add_port_if_missing(Box& box, std::vector<Port>& ports, int key, con
     if (!ports_unknown(box)) return;
     for (const Port& p : ports)
         if (p.key == key) return;
-    ports.push_back({key, name, Type::Any, true});
+    ports.push_back({key, name, Type::Any, true, Flow::Auto, "unknown"});
 }
 
 // Two kinds of trouble are treated differently. Text that isn't a patch at all
@@ -241,6 +245,8 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
                 if (what == "at") {
                     box->x = (float)as_number(item(detail, 1));
                     box->y = (float)as_number(item(detail, 2));
+                } else if (what == "name") {
+                    box->name = as_text(item(detail, 1));  // add() replaces it if unusable
                 } else if (mystery) {
                     mystery->extras += " " + as_source(detail);  // keep it word for word
                 } else if (what == "set") {
@@ -390,6 +396,8 @@ bool Document::open(const std::string& file) {
     report_warnings();
     dirty = false;
     stale = true;
+    code_allowed = false;
+    code_allowed = !code_waiting();  // nothing to ask about if there's no code in it
     start_history();
     return true;
 }
@@ -479,6 +487,7 @@ static void keep_state(Patch& old, Patch& fresh) {
                 // Keep the old object (it has the state) with the new layout.
                 previous->x = slot->x;
                 previous->y = slot->y;
+                previous->name = slot->name;
                 // If a setting is now different, the box must act on it, just as
                 // if the user had typed it here. Otherwise it would SHOW the new
                 // value while still sending the old one.

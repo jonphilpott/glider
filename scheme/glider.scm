@@ -2,8 +2,10 @@
 ;;;
 ;;; This file has two audiences:
 ;;;   1. People writing boxes, who use `box`, `emit`, `wake-in`, `rect` and so on.
-;;;      The README lists them all.
+;;;      The README lists them all, and so does typing (help) in a listener.
 ;;;   2. src/script.cpp, which calls the `glider-...` procedures at the bottom.
+;;;
+;;; Its companion, listener.scm, is for typing Scheme while a patch runs.
 ;;;
 ;;; HOW THE TWO HALVES TALK. While a box is running, Scheme never calls into C++.
 ;;; It just makes a note of what the box wants ("emit this", "wake me then") and
@@ -16,6 +18,7 @@
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-9 gnu)       ; set-record-type-printer!
   #:use-module (ice-9 match)
   #:use-module (system base compile)
   #:use-module (system vm frame)
@@ -30,9 +33,30 @@
             clamp
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
+            ;; for listener.scm
+            document! documentation documented-names
+            attempt value->plain plain->value start-run! emitted output?
+            thing-value
             ;; for C++
             glider-read glider-write glider-load glider-new glider-carry
             glider-run glider-draw))
+
+;;; ---------------------------------------------------------- documentation ---
+;;; Everything explains itself: each definition below is preceded by a (document! ...)
+;;; saying how to use it, and that is what (describe 'emit) shows in a listener.
+;;; Keeping the words beside the code is the best way to stop them going stale. A
+;;; test fails if anything is left out.
+;;;
+;;; Guile has a feature like this built in (a string at the top of a procedure), but
+;;; it can't be used for plain variables like `ink`, or for macros like `box`.
+
+(define *documentation* (make-hash-table))   ; name -> (example . explanation)
+(define (document! name example explanation)
+  (hashq-set! *documentation* name (cons example explanation)))
+(define (documentation name) (hashq-ref *documentation* name))
+(define (documented-names)
+  (sort (hash-map->list (lambda (name _) name) *documentation*)
+        (lambda (a b) (string<? (symbol->string a) (symbol->string b)))))
 
 ;;; ------------------------------------------------------------------ grids ---
 ;;; A grid is a width, a height, and one long row of bytes (0 to 255).
@@ -44,8 +68,28 @@
   (height grid-height)
   (cells grid-cells))
 
+(document! 'make-grid
+  "(make-grid width height [value])"
+  "A new grid with every cell set to value, or 0.")
 (define* (make-grid width height #:optional (value 0))
   (%make-grid width height (make-bytevector (* width height) value)))
+
+(document! 'grid? "(grid? value)" "Is this a grid?")
+(document! 'grid-width "(grid-width grid)" "How many columns a grid has.")
+(document! 'grid-height "(grid-height grid)" "How many rows a grid has.")
+(document! 'grid-cells
+  "(grid-cells grid)"
+  "All the cells in one long row of bytes, top row first. The cell at x, y is number y * width + x.")
+(document! 'grid-ref
+  "(grid-ref grid x y)"
+  "The cell at column x, row y. The edges wrap round.")
+(document! 'grid-set!
+  "(grid-set! grid x y value)"
+  "Change the cell at column x, row y to a whole number from 0 to 255. The edges wrap round.")
+
+;; Print as #<grid 64x64>, not as thousands of numbers.
+(set-record-type-printer! grid
+  (lambda (g port) (format port "#<grid ~ax~a>" (grid-width g) (grid-height g))))
 
 ;; `define-inlinable` pastes the body in wherever it's used, which saves a
 ;; procedure call per cell. Worth it for something called a million times.
@@ -64,6 +108,9 @@
                         value)))
 
 ;; Make a new grid by asking (f x y) what goes in each cell.
+(document! 'grid-build
+  "(grid-build width height f)"
+  "A new grid. (f x y) is called for every cell, and says what goes in it.")
 (define-inlinable (grid-build width height f)
   (let ((cells (make-bytevector (* width height) 0)))
     (let row ((y 0))
@@ -75,6 +122,9 @@
         (row (+ y 1))))
     (%make-grid width height cells)))
 
+(document! 'neighbours
+  "(neighbours grid x y)"
+  "The sum of the eight cells around column x, row y, which must be inside the grid. The edges wrap round.")
 ;; The sum of the eight cells around (x, y), wrapping at the edges. Working out
 ;; the wrapped rows and columns once each is much quicker than eight grid-refs.
 (define (neighbours g x y)
@@ -89,10 +139,16 @@
        (cell here left) (cell here right)
        (cell below left) (cell below x) (cell below right))))
 
+(document! 'clamp
+  "(clamp value low high)"
+  "value, kept between low and high.")
 (define (clamp value low high) (max low (min high value)))
 
 ;;; ----------------------------------------------- what a running box can do ---
 
+(document! 'bang
+  "bang"
+  "A value that means nothing except \"go now\".")
 (define bang 'bang)
 
 (define *now* 0)
@@ -100,8 +156,17 @@
 (define *wake* #f)
 
 ;; The time this is meant to be happening, in seconds.
+(document! 'now
+  "(now)"
+  "The exact time, in seconds, that this is meant to be happening.")
 (define (now) *now*)
+(document! 'wake-at
+  "(wake-at time)"
+  "Inside a box: run its on-wake at this time, in seconds. See `now`.")
 (define (wake-at time) (set! *wake* (exact->inexact time)))
+(document! 'wake-in
+  "(wake-in seconds)"
+  "Inside a box: run its on-wake this many seconds from now.")
 (define (wake-in seconds) (wake-at (+ *now* seconds)))
 
 ;; What an output's name stands for inside a box.
@@ -113,6 +178,9 @@
   (type output-type))
 
 ;; Send a value. (emit out) on its own sends a bang.
+(document! 'emit
+  "(emit output [value])"
+  "Send a value out of a box. Without a value, sends a bang.")
 (define* (emit out #:optional (value bang))
   (unless (output? out)
     (error "emit: the first thing must be an output of this box, not" out))
@@ -129,20 +197,26 @@
         ((grid? v) 'grid)
         ((or (list? v) (vector? v)) 'list)
         ((eq? v bang) 'bang)
-        (else #f)))
+        (else 'any)))     ; a procedure, a symbol, #t...
 
 ;; C++ only understands a few plain shapes, so translate on the way in and out.
 ;; A grid travels as #(width height bytes).
+;;
+;; Anything else, such as a procedure, is wrapped up as a `thing`. C++ can't look
+;; inside one, but it can carry it down a wire and hand it back to Scheme unharmed.
+(define-record-type thing (make-thing value) thing? (value thing-value))
+
 (define (value->plain v)
   (cond ((real? v) (exact->inexact v))
         ((or (string? v) (eq? v bang)) v)
         ((grid? v) (vector (grid-width v) (grid-height v) (grid-cells v)))
         ((list? v) (map value->plain v))
         ((vector? v) (map value->plain (vector->list v)))
-        (else (error "this can't travel down a wire:" v))))
+        (else (make-thing v))))
 
 (define (plain->value p)
   (cond ((vector? p) (%make-grid (vector-ref p 0) (vector-ref p 1) (vector-ref p 2)))
+        ((thing? p) (thing-value p))
         ((pair? p) (map plain->value p))
         ;; Whole numbers become exact ones, so they can be used to count and to
         ;; index. Scheme insists on that: (vector-ref v 2.0) is an error.
@@ -154,6 +228,15 @@
 ;;; frame, and only asks for a new one when the box has done something.
 ;;; This is the seed of the bigger drawing API planned in the README.
 
+(document! 'ink
+  "ink"
+  "A colour for drawing: black, or white in dark mode.")
+(document! 'grey
+  "grey"
+  "A colour for drawing, quieter than ink.")
+(document! 'paper
+  "paper"
+  "A colour for drawing: that of the background.")
 (define ink 1)
 (define grey 2)
 (define paper 3)
@@ -164,6 +247,18 @@
 (define *face-width* 0)
 (define *face-height* 0)
 
+(document! 'fill
+  "(fill colour)"
+  "Fill in the shapes that follow with ink, grey or paper.")
+(document! 'no-fill
+  "(no-fill)"
+  "Leave the shapes that follow empty.")
+(document! 'stroke
+  "(stroke colour)"
+  "Outline the shapes that follow in ink, grey or paper.")
+(document! 'no-stroke
+  "(no-stroke)"
+  "Draw the shapes that follow without an outline.")
 (define (fill colour) (set! *fill* colour))
 (define (no-fill) (set! *fill* 0))
 (define (stroke colour) (set! *stroke* colour))
@@ -179,6 +274,21 @@
                                *fill* *stroke* extra)
                        *shapes*)))
 
+(document! 'line
+  "(line x1 y1 x2 y2)"
+  "Draw a line. x goes right and y goes down.")
+(document! 'rect
+  "(rect x y width height)"
+  "Draw a rectangle from its top left corner.")
+(document! 'circle
+  "(circle x y radius)"
+  "Draw a circle around the point x, y.")
+(document! 'text
+  "(text string x y)"
+  "Write some text with its top left corner at x, y.")
+(document! 'draw-grid
+  "(draw-grid grid x y width height)"
+  "Draw a grid, stretched to this size. Any cell above 0 is filled in.")
 (define (line x1 y1 x2 y2) (record! 0 x1 y1 x2 y2 #f))
 (define (rect x y width height) (record! 1 x y width height #f))
 (define (circle x y radius) (record! 2 x y radius 0 #f))
@@ -198,17 +308,21 @@
 ;;; carrying variables around with it like this is called a "closure".)
 
 (define-record-type definition
-  (make-definition inputs outputs settings face? mouse? maker)
+  (make-definition about inputs outputs settings face? mouse? maker)
   definition?
-  (inputs definition-inputs)       ; ((name type triggers?) ...)
-  (outputs definition-outputs)     ; ((name type flow) ...)
-  (settings definition-settings)   ; ((name default shown?) ...)
+  (about definition-about)         ; what the box is for, or ""
+  (inputs definition-inputs)       ; ((name type triggers? about) ...)
+  (outputs definition-outputs)     ; ((name type flow about) ...)
+  (settings definition-settings)   ; ((name default shown? about) ...)
   (face? definition-face?)
   (mouse? definition-mouse?)
   (maker definition-maker))
 
 (define %types '(any bang number text list grid))
 
+(document! 'box
+  "(box clause ...)"
+  "Defines a kind of box, in a file of its own in library/. The clauses are doc, in, out, setting, state, define, on, on-input, on-start, on-wake, on-press, on-drag, on-release and face; the README explains each. Try (source 'life) for an example.")
 (define-syntax box
   (lambda (whole)
     (define (complain message where) (syntax-violation 'box message where))
@@ -225,6 +339,7 @@
     ;; Give each item its position: (a b) -> ((0 . a) (1 . b))
     (define (number-from start syntaxes) (map cons (iota (length syntaxes) start) syntaxes))
     (define (name-string id) (symbol->string (syntax->datum id)))
+    (define (words? s) (string? (syntax->datum s)))   ; a string written in the file
 
     (syntax-case whole ()
       ((_ clause ...)
@@ -236,35 +351,52 @@
               ;; 1. Reject anything we don't recognise, with a helpful message.
               (checked (for-each
                   (lambda (c)
-                    (unless (memq (head c) '(in out setting state on on-input on-start on-wake
+                    (unless (memq (head c) '(doc in out setting state on on-input on-start on-wake
                                              on-press on-drag on-release face
                                              define define* define-syntax define-syntax-rule
                                              define-values define-inlinable define-record-type))
-                      (complain "expected (in ...), (out ...), (setting ...), (state ...), (on ...), (on-input ...), (on-start ...), (on-wake ...), (on-press ...), (on-drag ...), (on-release ...), (face ...) or (define ...)" c)))
+                      (complain "expected (doc ...), (in ...), (out ...), (setting ...), (state ...), (on ...), (on-input ...), (on-start ...), (on-wake ...), (on-press ...), (on-drag ...), (on-release ...), (face ...) or (define ...)" c)))
                   clauses))
 
-              ;; 2. Ports and settings, each taken apart into (name type extra).
+              ;; 2. Ports and settings, each taken apart into (name type extra about).
+              ;;    A lone string after an input's type is its description, except
+              ;;    for a text input, where it must be the start value.
               (ins (map (lambda (c)
+                          (define (input name type start about) (check-type type c) (list name type start about))
                           (syntax-case c ()
-                            ((_ name type) (identifier? #'name) (begin (check-type #'type c) (list #'name #'type #'#f)))
-                            ((_ name type start) (identifier? #'name) (begin (check-type #'type c) (list #'name #'type #'start)))
-                            (_ (complain "should look like (in name type) or (in name type start-value)" c))))
+                            ((_ name type) (identifier? #'name) (input #'name #'type #'#f #'""))
+                            ((_ name type about) (and (identifier? #'name) (words? #'about) (not (eq? (syntax->datum #'type) 'text)))
+                             (input #'name #'type #'#f #'about))
+                            ((_ name type start) (identifier? #'name) (input #'name #'type #'start #'""))
+                            ((_ name type start about) (and (identifier? #'name) (words? #'about))
+                             (input #'name #'type #'start #'about))
+                            (_ (complain "should look like (in name type), optionally with a start value and then a \"description\"" c))))
                         (all-of 'in)))
               (outs (map (lambda (c)
+                           (define (output name type flow about) (check-type type c) (list name type flow about))
+                           (define (flow? s) (memq (syntax->datum s) '(event value)))
                            (syntax-case c ()
-                             ((_ name type) (identifier? #'name) (begin (check-type #'type c) (list #'name #'type #'auto)))
-                             ((_ name type flow)
-                              (and (identifier? #'name) (memq (syntax->datum #'flow) '(event value)))
-                              (begin (check-type #'type c) (list #'name #'type #'flow)))
-                             (_ (complain "should look like (out name type), optionally with event or value on the end" c))))
+                             ((_ name type) (identifier? #'name) (output #'name #'type #'auto #'""))
+                             ((_ name type flow) (and (identifier? #'name) (flow? #'flow)) (output #'name #'type #'flow #'""))
+                             ((_ name type about) (and (identifier? #'name) (words? #'about)) (output #'name #'type #'auto #'about))
+                             ((_ name type flow about) (and (identifier? #'name) (flow? #'flow) (words? #'about))
+                              (output #'name #'type #'flow #'about))
+                             (_ (complain "should look like (out name type), optionally with event or value and then a \"description\"" c))))
                          (all-of 'out)))
               (settings (map (lambda (c)
+                               (define (hidden? s) (eq? (syntax->datum s) 'hidden))
                                (syntax-case c ()
-                                 ((_ name start) (identifier? #'name) (list #'name #'start #'#t))
-                                 ((_ name start word) (and (identifier? #'name) (eq? (syntax->datum #'word) 'hidden))
-                                  (list #'name #'start #'#f))
-                                 (_ (complain "should look like (setting name start-value), optionally with hidden on the end" c))))
+                                 ((_ name start) (identifier? #'name) (list #'name #'start #'#t #'""))
+                                 ((_ name start word) (and (identifier? #'name) (hidden? #'word)) (list #'name #'start #'#f #'""))
+                                 ((_ name start about) (and (identifier? #'name) (words? #'about)) (list #'name #'start #'#t #'about))
+                                 ((_ name start word about) (and (identifier? #'name) (hidden? #'word) (words? #'about))
+                                  (list #'name #'start #'#f #'about))
+                                 (_ (complain "should look like (setting name start-value), optionally with hidden and then a \"description\"" c))))
                              (all-of 'setting)))
+              (about (syntax-case (all-of 'doc) ()
+                       (() #'"")
+                       (((_ words)) (words? #'words) #'words)
+                       (_ (complain "there should be one (doc ...), holding one string" (car (all-of 'doc))))))
               (states (map (lambda (c)
                              (syntax-case c ()
                                ((_ name start) (identifier? #'name) #'name)
@@ -313,11 +445,12 @@
          ;; 6. Put it all together. #` starts a template, #, drops a value into it,
          ;;    and #,@ drops in a whole list of them.
          (with-syntax
-             ((((in-name in-type in-start) ...) ins)
-              ((in-info ...) (map (lambda (n i) #`(#,(name-string (car i)) #,(cadr i) #,(if (triggers? n) #'#t #'#f)))
+             ((((in-name in-type in-start in-about) ...) ins)
+              (about about)
+              ((in-info ...) (map (lambda (n i) #`(#,(name-string (car i)) #,(cadr i) #,(if (triggers? n) #'#t #'#f) #,(cadddr i)))
                                   (iota input-count) ins))
-              ((out-info ...) (map (lambda (o) #`(#,(name-string (car o)) #,(cadr o) #,(caddr o))) outs))
-              (((set-name set-start set-shown) ...) settings)
+              ((out-info ...) (map (lambda (o) #`(#,(name-string (car o)) #,(cadr o) #,(caddr o) #,(cadddr o))) outs))
+              (((set-name set-start set-shown set-about) ...) settings)
               ((set-string ...) (map (lambda (s) (name-string (car s))) settings))
               ((set-position ...) (iota (length settings)))
               ((watched-index ...) (map car watched))
@@ -351,9 +484,10 @@
                                 ((_ width height body ...) #'((set-face-size! width height) body ...))
                                 (_ (complain "should look like (face width height draw-something ...)" (car (all-of 'face))))))))
            #'(make-definition
+              about
               '(in-info ...)
               '(out-info ...)
-              (list (list set-string set-start set-shown) ...)
+              (list (list set-string set-start set-shown set-about) ...)
               has-face has-mouse
               (lambda (saved-settings)
                 (define in-name in-start) ...
@@ -402,6 +536,7 @@
          (case key
            ((glider-stop) "took too long, so it was stopped")
            ((glider-deep) "called itself too many times")
+           ((quit) "to leave Glider, close its window")
            (else (string-trim-both
                   (call-with-output-string (lambda (port) (print-exception port #f key args))))))))
     ;; Errors found while reading or compiling already say where they are.
@@ -443,9 +578,9 @@
             (if (eof-object? form)
                 (let ((d (or found (error "there is no (box ...) in this file"))))
                   (vector d (definition-inputs d) (definition-outputs d)
-                          (map (lambda (s) (list (car s) (value->plain (cadr s)) (caddr s)))
+                          (map (lambda (s) (list (car s) (value->plain (cadr s)) (caddr s) (cadddr s)))
                                (definition-settings d))
-                          (definition-face? d) (definition-mouse? d)))
+                          (definition-face? d) (definition-mouse? d) (definition-about d)))
                 (let ((value (compile form #:env module #:warning-level 0)))
                   (loop (if (definition? value) value found))))))))))
 
@@ -462,13 +597,18 @@
                      (when before (put! ((cadr before)))))))
                 (vector-ref new 2)))))
 
+;; Get ready to run something, and afterwards, ask what it sent (oldest first).
+(define (start-run! time)
+  (set! *now* time)
+  (set! *emits* '())
+  (set! *wake* #f))
+(define (emitted) (reverse *emits*))
+
 ;; Run one handler. `news` is ((index . value) ...) to store first; `arrived` lists
 ;; the indexes that should trigger something.
 ;; Returns #(error stopped? emits wake-time settings).
 (define (glider-run file instance operation news arrived time x y)
-  (set! *now* time)
-  (set! *emits* '())
-  (set! *wake* #f)
+  (start-run! time)
   (let ((result
          (attempt file
            (lambda ()
@@ -484,7 +624,7 @@
                         (error "a setting must be a number or text, not" s)))
                   ((vector-ref instance 1)))))))
     (vector (car result) (eq? (cdr result) 'stopped)
-            (reverse *emits*) *wake*
+            (emitted) *wake*
             (if (pair? (cdr result)) (cdr result) '()))))
 
 ;; Draw the face. Returns #(error stopped? width height shapes).

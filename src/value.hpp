@@ -28,10 +28,16 @@ using List = std::vector<Value>;
 using ListPtr = std::shared_ptr<const List>;
 using GridPtr = std::shared_ptr<const Grid>;
 
+// Any other Scheme value: a procedure, a symbol, a hash table... C++ can't look
+// inside, but it can carry one down a wire to another Scheme box. (Only the name is
+// needed here; script.hpp says what's in it.)
+struct Thing;
+using ThingPtr = std::shared_ptr<const Thing>;
+
 // std::variant is a "tagged union": it holds exactly ONE of these types at a
 // time and remembers which one. It is a safe version of a C union.
 struct Value {
-    std::variant<Bang, double, std::string, ListPtr, GridPtr> data;
+    std::variant<Bang, double, std::string, ListPtr, GridPtr, ThingPtr> data;
 
     Value() : data(Bang{}) {}
     Value(Bang b) : data(b) {}
@@ -40,6 +46,7 @@ struct Value {
     Value(std::string s) : data(std::move(s)) {}
     Value(ListPtr l) : data(std::move(l)) {}
     Value(GridPtr g) : data(std::move(g)) {}
+    Value(ThingPtr t) : data(std::move(t)) {}
 
     // These return a pointer to the contents if the value is that type,
     // otherwise nullptr. So  `if (auto* n = v.number())`  reads nicely.
@@ -47,11 +54,17 @@ struct Value {
     const std::string* text() const { return std::get_if<std::string>(&data); }
     const ListPtr* list() const { return std::get_if<ListPtr>(&data); }
     const GridPtr* grid() const { return std::get_if<GridPtr>(&data); }
+    const ThingPtr* thing() const { return std::get_if<ThingPtr>(&data); }
     bool is_bang() const { return std::holds_alternative<Bang>(data); }
 };
 
 // The type written on a port. "Any" accepts (or produces) anything.
 enum class Type { Any, Bang, Number, Text, List, Grid };
+
+inline const char* type_name_of(Type t) {
+    static const char* names[] = {"any", "bang", "number", "text", "list", "grid"};
+    return names[(int)t];
+}
 
 // May a wire run from an output of type `from` to an input of type `to`?
 inline bool can_connect(Type from, Type to) {

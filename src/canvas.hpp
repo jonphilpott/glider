@@ -30,6 +30,7 @@ struct View {
     int menu_box = 0;          // box the right-click menu is about
     std::string filter;        // text typed into the "add box" menu
     std::string library_name;  // text typed into "save to library"
+    std::string new_name;      // text typed into "rename"
 };
 
 // Find the patch a route leads to; nullptr if it no longer exists.

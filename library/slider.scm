@@ -1,9 +1,11 @@
-;; A slider that sends a number from low to high. Click or drag it.
+;; A slider. The number it sends goes from `low` to `high`.
 (box
-  (out value number)
-  (setting at 0.5 hidden)   ; hidden: saved, but the face shows it instead
-  (setting low 0)
-  (setting high 1)
+  (doc "A slider. Click or drag it to send a number.")
+  (out value number "from low to high")
+  ;; hidden: saved with the patch, but the face shows it instead.
+  (setting at 0.5 hidden "how far along it is, 0 to 1")
+  (setting low 0 "the number at the left end")
+  (setting high 1 "the number at the right end")
 
   (define (move x)
     (set! at (clamp (/ x 120) 0 1))

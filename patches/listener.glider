@@ -1,0 +1,13 @@
+(patch
+  (box 1 "clock" (at 0 0) (name "clock-1") (set "seconds" 0.10000000000000001) (set "running" 1))
+  (box 2 "listener" (at 163.44122314453125 -143.05186462402344) (name "rules") (set "history" "((\"(define (seeds alive n) (if (and (= alive 0) (= n 2)) 1 0))\" \"\") (\"(define (maze alive n) (if (or (= n 3) (and (= alive 1) (< 0 n 6))) 1 0))\" \"\") (\"maze\" \"\") (\"maze\" \"\") (\"seeds\" \"\") (\"'maze\" \"maze\") (\"'seeds\" \"seeds\") (\"(help)\" \"\") (\"(describe 'life-1)\" \"\") (\"maze\" \"#<procedure maze (alive n)>\") (\"seeds\" \"#<procedure seeds (alive n)>\") (\"maze\" \"#<procedure maze (alive n)>\") (\"seeds\" \"#<procedure seeds (alive n)>\") (\"(lambda (alive n) (if (and (= alive 0) (= n 2)) 1 0))\" \"#<procedure 609e55cc01e8 at -:1:0 (alive n)>\") (\"(lambda (alive n) (if (or (= n 3) (and (= alive 1) (< 0 n 6))) 1 0))\" \"#<procedure 609e55e157d8 at -:1:0 (alive n)>\"))"))
+  (box 3 "life" (at -39.610366821289062 250.90908813476562) (name "life-1") (set "size" 64))
+  (box 4 "view" (at 0 400) (name "view-1"))
+  (box 5 "slider" (at 620 0) (name "slider-1") (set "at" 0.61796449025472) (set "low" 48) (set "high" 72))
+  (box 6 "listener" (at 620 160) (name "chords") (set "history" "((\"(for-each (lambda (n) (emit out (+ n (round in)))) '(0 4 7))\" live))"))
+  (box 7 "beep" (at 620 330) (name "beep-1") (set "seconds" 0.40000000000000002) (set "volume" 0.14999999999999999))
+  (wire 1 0 3 "go")
+  (wire 2 0 3 "rule")
+  (wire 3 "cells" 4 0)
+  (wire 5 "value" 6 0)
+  (wire 6 0 7 0))

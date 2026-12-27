@@ -1,15 +1,17 @@
 ;; Eight steps of eight notes. Click the squares to switch notes on and off.
 (box
-  (in step bang)                    ; move along one step
-  (in reset bang)                   ; back to the start
-  (out note number event)           ; an event: every note of a chord matters
+  (doc "A step sequencer. Click the squares to switch notes on and off.")
+  (in step bang "move along one step")
+  (in reset bang "back to the start")
+  ;; An event, because every note of a chord matters.
+  (out note number event "a MIDI note for each square that is on")
 
-  (setting root 60)                 ; the bottom row, as a MIDI note (60 = middle C)
+  (setting root 60 "the bottom row, as a MIDI note; 60 is middle C")
 
   ;; For each step, the rows that are switched on. Only settings are saved with the
   ;; patch, and a setting must be a number or text, so the list is kept as text.
   ;; Handily, Scheme can turn a list into text and back by itself.
-  (setting pattern "((0) (2) (4) (7) (4) (2) (0 3) ())" hidden)
+  (setting pattern "((0) (2) (4) (7) (4) (2) (0 3) ())" hidden "the rows that are on, for each step")
   (define (steps) (call-with-input-string pattern read))
 
   (state position -1)

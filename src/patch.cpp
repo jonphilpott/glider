@@ -1,6 +1,7 @@
 #include "patch.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 #include "imgui.h"
 
@@ -10,8 +11,42 @@ Box* Patch::find(int id) const {
     return nullptr;
 }
 
+Box* Patch::find_named(const std::string& name) const {
+    for (auto& b : boxes)
+        if (b->name == name) return b.get();
+    return nullptr;
+}
+
+bool valid_box_name(const std::string& name) {
+    for (unsigned char c : name)
+        if (!std::isalnum(c) && c != '-' && c != '_') return false;
+    return !name.empty();
+}
+
+bool Patch::rename(Box& box, const std::string& name) {
+    if (box.name == name) return true;
+    if (!valid_box_name(name) || find_named(name)) return false;
+    box.name = name;
+    return true;
+}
+
+// "life-1", "life-2" and so on: the first that's free. A copy of a library patch is
+// called after the library patch, as a row of boxes called "patch-7" helps nobody.
+// (glider's add-box, in listener.scm, picks names in the same way.)
+static std::string free_name(const Patch& patch, const Box& box) {
+    auto* pb = dynamic_cast<const PatchBox*>(&box);
+    std::string base = pb && !pb->library.empty() ? pb->library : box.type_name;
+    for (char& c : base)
+        if (!std::isalnum((unsigned char)c) && c != '-' && c != '_') c = '-';
+    for (int n = 1;; ++n) {
+        std::string name = base + "-" + std::to_string(n);
+        if (!patch.find_named(name)) return name;
+    }
+}
+
 Box* Patch::add(std::unique_ptr<Box> box) {
     if (box->id == 0) box->id = next_id;
+    if (!valid_box_name(box->name) || find_named(box->name)) box->name = free_name(*this, *box);
     next_id = std::max(next_id, box->id + 1);
     if (auto* pb = dynamic_cast<PatchBox*>(box.get())) pb->parent = this;
     boxes.push_back(std::move(box));
@@ -54,6 +89,7 @@ void Patch::disconnect(const Wire& w) {
 
 PatchBox::PatchBox() {
     type_name = "patch";
+    about = "A box made of boxes. Double-click its title to open it.";
     contents = std::make_unique<Patch>();
     contents->owner = this;
 }
@@ -124,9 +160,9 @@ void refresh_ports(Patch& patch) {
         //    so dragging boxes around inside never rewires the outside.
         for (Box* b : inner) {
             if (b->type_name == "in") {
-                pb->inputs.push_back({b->id, b->str("name", "in"), Type::Any, true});
+                pb->inputs.push_back({b->id, b->str("name", "in"), Type::Any, true, Flow::Auto, "an input of this patch"});
             } else if (b->type_name == "out") {
-                pb->outputs.push_back({b->id, b->str("name", "out"), Type::Any, true});
+                pb->outputs.push_back({b->id, b->str("name", "out"), Type::Any, true, Flow::Auto, "an output of this patch"});
             } else if (b->type_name == "param") {
                 // 4. Each "param" box becomes a setting on the outside. Keep any
                 //    value this particular copy already had.
@@ -134,7 +170,7 @@ void refresh_ports(Patch& patch) {
                 Value value = b->setting("default") ? *b->setting("default") : Value(0.0);
                 for (auto& s : old_settings)
                     if (s.name == name) value = s.value;
-                pb->add_setting(name, value);
+                pb->add_setting(name, value, "a setting of this patch");
 
                 // Pass the value down to the "param" box (under the key -1), and
                 // ask it to announce it, but only if it has actually changed.
