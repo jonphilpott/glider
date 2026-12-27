@@ -14,6 +14,7 @@
 #include <cmath>
 #include <map>
 
+#include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
 #include "notebook.hpp"
@@ -147,8 +148,14 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     // A box's size isn't known until its contents have been laid out, but its
     // background must appear underneath them. "Channels" let us draw the
     // contents first on layer 1, then the background on layer 0.
+    //
+    // Each box is a small window of its own. ImGui draws the text fields and scrolling
+    // parts of a window after everything else in it, so if the boxes all shared one,
+    // those parts would show through any box lying on top. This way each box is finished
+    // before the next is begun, and a click goes to whichever box is uppermost.
     std::map<int, Rect> rects;
     std::vector<PortHit> ports;
+    bool over_box = false;           // the mouse is over a box, but nothing that scrolls or edits
     const Box* title_hit = nullptr;  // the mouse has been resting on this box's title
 
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * view.zoom);
@@ -157,12 +164,25 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.ItemSpacing * view.zoom);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, style.ItemInnerSpacing * view.zoom);
 
+    const ImVec2 margin(8 * z, 8 * z);  // the ports stick out over the edges
     for (auto& owned : patch.boxes) {
         Box& box = *owned;
         // PushID keeps widgets with the same label in different boxes apart.
         ImGui::PushID(box.id);
         ImVec2 top_left = to_screen(box.x, box.y);
         ImVec2 pad(12 * z, 8 * z);
+
+        // The window fits itself to its contents. "Always" is so that boxes out of sight
+        // are measured too, because their wires may not be out of sight.
+        ImGui::SetCursorScreenPos(top_left - margin);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::BeginChild("box", ImVec2(0, 0),
+                          ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize,
+                          ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                              ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::PopStyleVar();
+        if (ImGui::IsWindowHovered()) over_box = true;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
 
         draw->ChannelsSplit(2);
         draw->ChannelsSetCurrent(1);
@@ -248,6 +268,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         };
         place(box.inputs, false);
         place(box.outputs, true);
+        // Tell the window how far we drew, as it only knows about widgets.
+        ImGui::SetCursorScreenPos(r.max + margin);
+        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::EndChild();
         ImGui::PopID();
 
         if (face_changed) {
@@ -270,7 +294,13 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     ImGui::SetCursorScreenPos(origin);
     ImGui::Dummy(ImVec2(0, 0));
 
+    // The canvas moves by `pan`. Make sure ImGui never thinks there's more of it to scroll
+    // to, or it would shift everything when the cursor went into a box near the edge.
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    window->DC.CursorMaxPos = window->DC.IdealMaxPos = window->DC.CursorStartPos;
+
     // --- 3. Wires -----------------------------------------------------------
+    // These belong to the canvas itself, so they pass behind the boxes.
     auto port_at = [&](int box, int key, bool output) -> const PortHit* {
         for (auto& p : ports)
             if (p.box == box && p.key == key && p.output == output) return &p;
@@ -291,17 +321,21 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     }
 
     // --- 4. What is under the mouse? ---------------------------------------
-    bool hovered = ImGui::IsWindowHovered();
+    bool hovered = ImGui::IsWindowHovered() || over_box;
     bool on_widget = ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive();
 
     const PortHit* port_hit = nullptr;
-    for (auto& p : ports) {
-        ImVec2 d = mouse - p.pos;
-        if (d.x * d.x + d.y * d.y < 81 * z * z) port_hit = &p;
-    }
     int box_hit = 0;
-    for (auto& owned : patch.boxes)  // later boxes are drawn on top, so they win
-        if (rects[owned->id].contains(mouse)) box_hit = owned->id;
+    for (auto& owned : patch.boxes) {  // later boxes are drawn on top, so they win
+        if (rects[owned->id].contains(mouse)) {
+            box_hit = owned->id;
+            port_hit = nullptr;  // any port we'd found is underneath this box
+        }
+        for (auto& p : ports) {
+            ImVec2 d = mouse - p.pos;
+            if (p.box == owned->id && d.x * d.x + d.y * d.y < 81 * z * z) port_hit = &p;
+        }
+    }
 
     if (hovered && port_hit)
         explain(port_hit->port->name, type_name_of(port_hit->port->type), port_hit->port->about, port_hit->now);
@@ -350,7 +384,11 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         }
         ImVec2 c[4];
         curve_points(a, b, z, c);
-        draw_curve(draw, c, theme().ink3, 1.4f * z, 4 * z, 4 * z);
+        // The one in your hand goes over everything.
+        ImDrawList* front = ImGui::GetForegroundDrawList();
+        front->PushClipRect(origin, origin + area);
+        draw_curve(front, c, theme().ink3, 1.4f * z, 4 * z, 4 * z);
+        front->PopClipRect();
     }
     if (!down) {
         if (view.drag == View::Drag::Wire && port_hit && port_hit->output != view.from_output) {
@@ -413,7 +451,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     // --- 6. Delete key ------------------------------------------------------
     // WantTextInput is true while typing, when Delete should edit the text.
     int delete_box = 0;
-    if (ImGui::IsWindowFocused() && !io.WantTextInput &&
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput &&
         (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
         if (view.wire_selected) {
             patch.disconnect(view.selected_wire);

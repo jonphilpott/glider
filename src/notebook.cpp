@@ -145,6 +145,13 @@ size_t NotebookBox::add_cell(size_t at, bool text) {
     return at;
 }
 
+// Put the cursor in a cell.
+void NotebookBox::go_to(size_t i, bool end) {
+    focus = landing_in = cells[i].id;
+    landing = end ? 2 : 1;
+    if (cells[i].text) cells[i].editing = true;
+}
+
 // --------------------------------------------------------------- running ---
 
 bool NotebookBox::asleep() {
@@ -327,6 +334,7 @@ namespace {
 struct Editing {
     bool enter = false, run = false;
     bool scheme = true;
+    int* landing = nullptr;  // see NotebookBox::landing
 };
 
 int editing(ImGuiInputTextCallbackData* data) {
@@ -338,6 +346,11 @@ int editing(ImGuiInputTextCallbackData* data) {
         else e.enter = true;
         return 1;  // "ignore this character"
     }
+    if (e.landing && *e.landing) {
+        data->CursorPos = *e.landing == 2 ? data->BufTextLen : 0;
+        data->SelectionStart = data->SelectionEnd = data->CursorPos;
+        *e.landing = 0;
+    }
     if (e.enter) {
         e.enter = false;
         // Start the new line two spaces in for every bracket still open.
@@ -347,13 +360,23 @@ int editing(ImGuiInputTextCallbackData* data) {
     return 0;
 }
 
-// Edit a cell's source. True if it was edited; `run` says if Shift+Enter was pressed.
-bool edit_source(std::string& text, float width, bool scheme, bool focus, bool& run) {
+// Edit a cell's source. True if it was edited; `run` says if Shift+Enter was pressed, and
+// `leaving` is as for edit_field.
+bool edit_source(std::string& text, float width, bool scheme, bool focus, int* landing, bool& run, int& leaving) {
     Editing state;
     state.scheme = scheme;
+    state.landing = landing;
     if (focus) ImGui::SetKeyboardFocusHere();
-    bool edited = edit_field("##source", text, width, FLT_MAX, scheme, editing, &state);
+    bool edited = edit_field("##source", text, width, FLT_MAX, scheme, editing, &state, &leaving);
     run = state.run;
+    // A reminder, where it can't get in the way.
+    if (text.empty() && ImGui::IsItemActive()) {
+        const ImVec2 at = ImGui::GetItemRectMin(), padding = ImGui::GetStyle().FramePadding;
+        const float size = ImGui::GetFontSize();
+        ImFont* font = fonts().italic ? fonts().italic : ImGui::GetFont();
+        ImGui::GetWindowDrawList()->AddText(font, size, ImVec2(at.x + padding.x + size, at.y + padding.y), theme().ink3,
+                                            scheme ? "Ctrl+T for text" : "Ctrl+T for Scheme");
+    }
     return edited;
 }
 
@@ -513,11 +536,14 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         ImGui::BeginGroup();
         const bool focus_here = focus == c.id;
         if (focus_here) focus = 0;
-        bool run = false;
+        bool run = false, active = false;
+        int leaving = 0;
+        int* land = landing_in == c.id ? &landing : nullptr;
         if (c.text) {
             // 3. Text shows its Markdown until you click it.
             if (c.editing) {
-                edited |= edit_source(c.entry.source, inner, false, focus_here, run);
+                edited |= edit_source(c.entry.source, inner, false, focus_here, land, run, leaving);
+                active = ImGui::IsItemActive();
                 if (run || ImGui::IsItemDeactivated()) c.editing = false;
             } else {
                 ImGui::BeginGroup();
@@ -532,12 +558,12 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         } else {
             // 4. Scheme: the source, any controls, then the answer.
             ImGui::PushFont(fonts().mono, 0);
-            edited |= edit_source(c.entry.source, inner, true, focus_here, run);
+            edited |= edit_source(c.entry.source, inner, true, focus_here, land, run, leaving);
+            active = ImGui::IsItemActive();
             if (run) {
                 c.wanted = fire = true;
                 jump = 3;
                 jump_to = c.id;
-                if (i + 1 < cells.size() && !cells[i + 1].text) focus = cells[i + 1].id;
             }
             if (draw_controls(c, inner, zoom)) c.wanted = fire = true;
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
@@ -547,20 +573,37 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         }
         ImGui::EndGroup();
         ImGui::PopID();
+
+        // 5. Keys that lead elsewhere. Shift+Enter goes to the next cell of Scheme, so
+        //    that pressing it repeatedly runs down the page, without opening up the text.
+        if (active) current = c.id;
+        if (run) {
+            size_t next = i + 1;
+            while (next < cells.size() && cells[next].text) ++next;
+            if (next < cells.size()) go_to(next, false);
+        } else if (leaving < 0 && i > 0) {
+            go_to(i - 1, true);
+        } else if (leaving > 0 && i + 1 < cells.size()) {
+            go_to(i + 1, false);
+        }
+        if (active && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false)) action = convert, subject = i;
     }
     if (jump) --jump;
 
-    // 5. Now rearrange.
+    // 6. Now rearrange.
     if (action == remove) cells.erase(cells.begin() + subject);
     if (action == up && subject > 0) std::swap(cells[subject], cells[subject - 1]);
     if (action == down && subject + 1 < cells.size()) std::swap(cells[subject], cells[subject + 1]);
     if (action == code_below || action == text_below) focus = cells[add_cell(subject + 1, action == text_below)].id;
     if (action == convert) {
-        Cell fresh;  // its answer means nothing now
-        fresh.id = cells[subject].id;
-        fresh.text = !cells[subject].text;
-        fresh.entry.source = cells[subject].entry.source;
-        cells[subject] = std::move(fresh);
+        // Its answer is kept, though not shown, in case it's turned back again.
+        Cell& c = cells[subject];
+        c.text = !c.text;
+        // If it was being typed in, it still is: ImGui knows it by the same id.
+        c.editing = c.text && (current == c.id || blank(c.entry.source));
+        // Two empty cells at the end is one too many.
+        if (subject + 2 == cells.size() && !c.text && blank(c.entry.source) && !cells.back().text && blank(cells.back().entry.source))
+            cells.pop_back();
     }
     if (edited || action != nothing) write_cells();
 
@@ -574,13 +617,16 @@ bool NotebookBox::draw_face(float zoom) {
     const float width = (float)std::clamp(num("width", 300), 120.0, 1200.0) * zoom, most = 320 * zoom;
     // A long page scrolls, rather than stretching the box down the canvas.
     const bool scrolls = height > 320;
+    bool visible = true, result = false;
     if (scrolls) {
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
-        ImGui::BeginChild("cells", ImVec2(width, most));
+        visible = ImGui::BeginChild("cells", ImVec2(width, most));
     }
-    const float top = ImGui::GetCursorPosY();
-    bool result = draw_cells(scrolls ? width - 14 * zoom : width, zoom);
-    height = (ImGui::GetCursorPosY() - top) / zoom;
+    if (visible) {  // out of sight, ImGui skips the contents, and we'd measure nothing
+        const float top = ImGui::GetCursorPosY();
+        result = draw_cells(scrolls ? width - 14 * zoom : width, zoom);
+        height = (ImGui::GetCursorPosY() - top) / zoom;
+    }
     if (scrolls) {
         ImGui::EndChild();
         ImGui::PopStyleVar();
@@ -608,6 +654,13 @@ bool NotebookBox::draw_page() {
         focus = cells[add_cell(at, text)].id;
     };
     if (pill("+ Text")) append(true);
+    // With the cursor nowhere, an arrow key returns to where you were.
+    const bool arrow = ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+    if (arrow && !cells.empty() && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
+        size_t i = 0;
+        while (i < cells.size() && cells[i].id != current) ++i;
+        go_to(i < cells.size() ? i : 0, false);
+    }
     ImGui::Dummy(ImVec2(0, 8 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * s, 7 * s));
     bool result = draw_cells(width, s);

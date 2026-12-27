@@ -1397,6 +1397,113 @@ static void test_interface() {
                 CHECK(l->cells[3].controls.size() == 4 && l->cells[3].entry.error.empty());
                 CHECK(app.doc.dirty);
             }
+            // Moving about with the keyboard.
+            auto key = [&](ImGuiKey k, bool ctrl = false) {
+                io.AddKeyEvent(ImGuiMod_Ctrl, ctrl);
+                io.AddKeyEvent(k, true);
+                frame();
+                io.AddKeyEvent(k, false);
+                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                for (int i = 0; i < 4; ++i) frame();
+            };
+            l->cells.clear();
+            *l->setting("cells") = "((text \"one\\ntwo\") (code \"(+ 1\\n 2)\" \"\") (code \"5\" \"\"))";
+            app.doc.changed(*app.doc.root);
+            wait();
+            // Type a letter to see where the cursor is.
+            auto source = [&](size_t i) { return i < l->cells.size() ? l->cells[i].entry.source : "none"; };
+            CHECK(l->cells.size() == 4);
+            io.AddMousePosEvent(5, 5);
+            io.AddMouseButtonEvent(0, true); frame(); io.AddMouseButtonEvent(0, false); frame();
+            key(ImGuiKey_DownArrow);  // from nowhere, to the first
+            CHECK(l->cells[0].editing);
+            type("A");
+            CHECK(source(0) == "Aone\ntwo");
+            key(ImGuiKey_DownArrow);  // to its second line
+            type("B");
+            CHECK(source(0) == "Aone\ntBwo" || source(0) == "Aone\nBtwo" || source(0) == "Aone\ntwBo");
+            key(ImGuiKey_DownArrow);  // and out of the bottom
+            CHECK(!l->cells[0].editing);
+            type("C");
+            CHECK(source(1) == "C(+ 1\n 2)");
+            key(ImGuiKey_DownArrow, true);  // straight past its second line
+            type("D");
+            CHECK(source(2) == "D5");
+            key(ImGuiKey_UpArrow);  // arriving from below, at the end
+            type("E");
+            CHECK(source(1) == "C(+ 1\n 2)E");
+            key(ImGuiKey_UpArrow, true);
+            type("F");
+            CHECK(l->cells[0].editing && source(0).back() == 'F');
+            key(ImGuiKey_UpArrow, true);  // nowhere further to go
+            CHECK(l->cells[0].editing);
+            // Shift+Enter in text goes on to the next Scheme.
+            shift_enter();
+            frame();
+            CHECK(!l->cells[0].editing);
+            type("G");
+            CHECK(source(1)[0] == 'G');
+
+            // Change what an empty cell is, and back, and carry on typing in it.
+            key(ImGuiKey_DownArrow, true);
+            key(ImGuiKey_DownArrow, true);
+            key(ImGuiKey_T, true);
+            CHECK(l->cells.size() == 5 && l->cells[3].text && l->cells[3].editing && !l->cells[4].text);
+            key(ImGuiKey_T, true);
+            CHECK(l->cells.size() == 4 && !l->cells[3].text);
+            key(ImGuiKey_T, true);
+            type("# Hello");
+            CHECK(source(3) == "# Hello" && l->cells[3].text);
+            key(ImGuiKey_DownArrow);
+            type("(+ 2 2)");
+            shift_enter();
+            frame();
+            CHECK(l->cells[4].entry.result == "4");
+            key(ImGuiKey_UpArrow, true);  // turning it back finds its answer still there
+            key(ImGuiKey_T, true);
+            CHECK(l->cells[4].text && source(4) == "(+ 2 2)");
+            key(ImGuiKey_T, true);
+            CHECK(!l->cells[4].text && l->cells[4].entry.result == "4");
+
+            // One box lying on another. The page scrolls, so it's the awkward kind.
+            app.select_tab(0);
+            l->type("(help)");
+            Box* top = put(*app.doc.root, "number", l->x + 60, l->y + 60);
+            app.doc.changed(*app.doc.root);
+            io.AddMousePosEvent(5, 5);
+            wait();
+            page = window("/cells");
+            CHECK(page != nullptr);
+            if (page) {
+                // ImGui draws lists in this order, each on top of the last.
+                ImDrawData* data = ImGui::GetDrawData();
+                int under = -1, over = -1;
+                ImVec2 on(origin.x + 40 + top->x + 20, origin.y + 40 + top->y + 12);
+                move(on);
+                ImGuiWindow* hit = ImGui::GetCurrentContext()->HoveredWindow;
+                for (int i = 0; i < data->CmdLists.Size; ++i) {
+                    if (data->CmdLists[i] == page->DrawList) under = i;
+                    if (hit && data->CmdLists[i] == hit->DrawList) over = i;
+                }
+                CHECK(page->Rect().Contains(on));   // they really do overlap
+                CHECK(under >= 0 && over > under);
+                // Dragging the one on top moves that one alone.
+                float x = top->x, lx = l->x;
+                press(0, true);
+                move(ImVec2(on.x + 30, on.y));
+                press(0, false);
+                CHECK(std::fabs(top->x - x - 30) < 1.5f && l->x == lx);
+                // Out of sight, a box keeps its size.
+                float tall = page->Size.y;
+                l->y += 5000;
+                wait();
+                l->y -= 5000;
+                frame();
+                frame();
+                page = window("/cells");
+                CHECK(page && page->Size.y == tall);
+            }
+            app.doc.root->remove(top->id);
             app.doc.root->remove(l->id);
             app.doc.changed(*app.doc.root);  // before the next frame, or the engine would run a dead box
             app.select_tab(0);

@@ -215,12 +215,33 @@ static int watch(ImGuiInputTextCallbackData* data) {
     return result;
 }
 
+// Is an arrow key about to take the cursor out of this field? This must be asked before
+// the field deals with the key itself, since by then the cursor will have moved.
+static int going(const char* id, const std::string& text, float width) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetID(id));
+    if (!state || ImGui::GetActiveID() != ImGui::GetID(id) || io.KeyShift || io.KeyAlt) return 0;
+    const int way = ImGui::IsKeyPressed(ImGuiKey_DownArrow) - ImGui::IsKeyPressed(ImGuiKey_UpArrow);
+    if (!way || io.KeyCtrl) return way;
+    // Count lines as they're shown, as a long one may be wrapped over several.
+    const int cursor = state->GetCursorPos();
+    int line = -1, on = 0;
+    each_line(text, wrap_width(width), [&](const char* begin, const char*) {
+        ++line;
+        if (begin - text.data() <= cursor) on = line;
+    });
+    const int last = count_lines(text, wrap_width(width)) - 1;
+    if (cursor >= (int)text.size()) on = last;
+    return (way < 0 && on == 0) || (way > 0 && on == last) ? way : 0;
+}
+
 // ImGui can edit text, but only draw it in one colour. So for Scheme we ask it to draw
 // the text in an invisible one, leaving us just the cursor and the selection, and put
 // our own letters in exactly the same places.
 bool edit_field(const char* id, std::string& text, float width, float most, bool scheme,
-                ImGuiInputTextCallback callback, void* user_data) {
+                ImGuiInputTextCallback callback, void* user_data, int* leaving) {
     if (scheme) ImGui::PushFont(fonts().mono, 0);
+    if (leaving) *leaving = going(id, text, width);
     const float height = std::min(most, field_height(text, width, scheme));
     // The field rarely needs to scroll, so take back the room ImGui leaves for a scrollbar.
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 1.0f);

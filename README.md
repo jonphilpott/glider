@@ -53,6 +53,9 @@ like any other. Double-click its title to open it as a full page in its own tab.
 
 - **Enter** starts a new line, **Shift+Enter** runs the cell. You can change any cell and
   run it again. An answer turns faint when it no longer matches its cell.
+- **Up and down** move the cursor, and carry on into the next cell from the first or last
+  line. **Ctrl+Up** and **Ctrl+Down** go straight there.
+- **Ctrl+T** turns the cell you're in from Scheme to text, or back.
 - Keywords are bold, comments and brackets grey. A bracket beside the cursor lights up
   with its partner. One that has no partner is drawn white on black.
 - **Click the mark beside a cell** for its menu: run, live, add, move, turn into text,

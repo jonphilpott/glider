@@ -6,6 +6,7 @@
 
 #include "box.hpp"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "notebook.hpp"
 #include "patch.hpp"
@@ -213,11 +214,14 @@ struct ViewBox : Box {
             ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
             ImGui::BeginChild("shown", ImVec2(274 * zoom, 200 * zoom));
         }
-        const float top = ImGui::GetCursorPosY();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
-        draw_value(*v, zoom);
-        ImGui::PopTextWrapPos();
-        height = (ImGui::GetCursorPosY() - top) / zoom;
+        // Out of sight, ImGui skips the contents, and we'd measure nothing.
+        if (!ImGui::GetCurrentWindow()->SkipItems) {
+            const float top = ImGui::GetCursorPosY();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
+            draw_value(*v, zoom);
+            ImGui::PopTextWrapPos();
+            height = (ImGui::GetCursorPosY() - top) / zoom;
+        }
         if (scrolls) {
             ImGui::EndChild();
             ImGui::PopStyleVar();

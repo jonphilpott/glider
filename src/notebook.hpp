@@ -60,12 +60,17 @@ private:
     bool changed = false;   // we altered our setting, so the patch needs saving
     int next_id = 1;
     int focus = 0;          // the id of the cell to put the cursor in, or 0
+    int landing = 0;        // where to put it: 1 for the start, 2 for the end, 0 for anywhere
+    int landing_in = 0;     // the cell that's meant for, as the one being left is still
+                            // listening for a frame or so, and mustn't take it
+    int current = 0;        // the id of the cell last written in
     float height = 0;       // of the cells when last drawn, before zooming
     int jump = 0, jump_to = 0;  // for this many more frames, scroll to this cell
 
     void read_cells();
     void write_cells();
     size_t add_cell(size_t at, bool text);
+    void go_to(size_t i, bool end);
     void run_cell(Context& ctx, size_t i);
     void run_with_dependents(Context& ctx, size_t i);
     void make_live(Cell& cell);
