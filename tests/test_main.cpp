@@ -1494,6 +1494,118 @@ static void test_any_value() {
     CHECK(has(problem(life), "car"));
 }
 
+// Grids that hold anything, and the general automaton.
+static void test_automata() {
+    Document d("library");
+    double now = 0;
+    auto run = [&](const std::string& line) {
+        Entry e = d.evaluate(*d.root, line);
+        d.step(now += 0.1);
+        if (!e.error.empty()) return e.error;
+        return e.result;
+    };
+    auto is = [&](const char* line, const std::string& expected) {
+        const std::string got = run(line);
+        if (got != expected) std::printf("  %s\n    gave %s\n", line, got.c_str());
+        CHECK(got == expected);
+    };
+    d.step(0);
+
+    // 1. Grids. Bytes stay packed; anything else is unpacked, and nothing is lost.
+    is("(bytevector? (grid-cells (grid-build 3 2 (lambda (x y) (+ x y)))))", "#t");
+    is("(grid->rows (grid-build 3 2 (lambda (x y) (+ x y))))", "((0 1 2) (1 2 3))");
+    is("(grid->rows (grid-build 2 2 (lambda (x y) (if (= x y) 'yes (/ y 2)))))", "((yes 0) (1/2 yes))");
+    is("(grid->rows (grid-build 0 0 (lambda (x y) 1)))", "()");
+    is("(grid->rows (make-grid 2 1 'a))", "((a a))");
+    is("(let* ((a (make-grid 2 2)) (b (grid-copy a))) (grid-set! a 3 0 256) (grid-set! a 0 0 -1) (list (grid->rows a) (grid->rows b)))",
+       "(((-1 256) (0 0)) ((0 0) (0 0)))");
+    is("(let* ((a (make-grid 2 2 'q)) (b (grid-copy a))) (grid-set! a 0 0 1) (grid-ref b 0 0))", "q");
+    is("(neighbours (rows->grid '((0.5 1 1) (1 9 1) (1 1 1))) 1 1)", "7.5");
+    is("(neighbours (rows->grid '((2 1 1) (1 9 1) (1 1 1))) 1 1)", "9");
+    is("(grid->rows (rows->grid (list '(1 2) #(3 4))))", "((1 2) (3 4))");
+    is("(grid->rows (rows->grid '()))", "()");
+    CHECK(has(run("(rows->grid '((1 2) (3)))"), "same length"));
+    CHECK(has(run("(rows->grid '(5))"), "list or a vector"));
+
+    // 2. One dimension. The answer is the same kind of thing as the question.
+    is("(evolve '(0 0 1 0 0) '(-1 1) (lambda (l r) (if (= l r) 0 1)))", "(0 1 0 1 0)");
+    is("(evolve #(a b c) '(-1) (lambda (l) l))", "#(c a b)");      // round the edge
+    is("(evolve #(1 2 3) '(1) (lambda (r) r))", "#(2 3 1)");
+    is("(evolve '(a b c) '(-1) (lambda (l) l) #:edge 'out)", "(out a b)");
+    is("(evolve '(1 2 3) '(-4 0 4) list #:edge #f)", "((#f 1 #f) (#f 2 #f) (#f 3 #f))");
+    is("(evolve '(1 2 3) '(-4 7) list)", "((3 2) (1 3) (2 1))");   // steps longer than the world
+    is("(evolve '() '(-1 0 1) list)", "()");
+    is("(evolve '(1 2) '() (lambda () 5))", "(5 5)");
+    // Rule 30, as in the books. The middle column begins 1 1 0 1 1 1 0 0 1 1.
+    run("(define (wolfram n) (lambda (l me r) (if (logbit? (+ (* 4 l) (* 2 me) r) n) 1 0)))");
+    run("(define start (map (lambda (i) (if (= i 20) 1 0)) (iota 41)))");
+    is("(map (lambda (row) (list-ref row 20)) (iterate (lambda (row) (evolve row '(-1 0 1) (wolfram 30))) start 9))",
+       "(1 1 0 1 1 1 0 0 1 1)");
+
+    // 3. Two dimensions. `evolve` does the same as Life written out by hand, edges and all,
+    //    and sees the steps in the order they were given.
+    run("(define (life me . others) (let ((n (apply + others))) (if (or (= n 3) (and (= n 2) (= me 1))) 1 0)))");
+    run("(define (by-hand w) (grid-build (grid-width w) (grid-height w) (lambda (x y) (apply life (grid-ref w x y) (list (neighbours w x y))))))");
+    run("(define soup (grid-build 23 17 (lambda (x y) (random 2))))");
+    is("(equal? (iterate by-hand soup 30) (iterate (lambda (w) (evolve w around life)) soup 30))", "#t");
+    is("(grid->rows (evolve (rows->grid '((1 2 3) (4 5 6) (7 8 9))) '((-1 0) (0 -1)) list))",
+       "(((3 7) (1 8) (2 9)) ((6 1) (4 2) (5 3)) ((9 4) (7 5) (8 6)))");
+    is("(grid->rows (evolve (rows->grid '((1 2) (3 4))) '((1 1)) (lambda (n) n) #:edge 0))", "((4 0) (0 0))");
+    is("(grid-ref soup 0 0)", run("(begin (evolve soup around life) (grid-ref soup 0 0))"));  // the old one is untouched
+
+    // 4. Mistakes are explained.
+    CHECK(has(run("(evolve 5 '(1) list)"), "must be a list, a vector or a grid"));
+    CHECK(has(run("(evolve '(1) '((0 0)) list)"), "whole number"));
+    CHECK(has(run("(evolve soup '(-1 0) list)"), "(across down)"));
+    CHECK(has(run("(evolve soup 5 list)"), "list of steps"));
+    CHECK(has(run("(evolve soup around 5)"), "must be a procedure"));
+
+    // 5. iterate, on its own.
+    is("(iterate (lambda (x) (* 2 x)) 1 4)", "(1 2 4 8 16)");
+    is("(iterate car 5 0)", "(5)");
+
+    // 6. Down a wire and back, through C++, with every cell as it was. And C++ knows how
+    //    dark to draw them.
+    run("(add-box 'view)");
+    run("(send 'view-1 'show (rows->grid '((0 #f 0.0 -3) (1/2 0.25 1 7) (a \"b\" (1 2) #t))))");
+    d.step(now += 0.1);
+    is("(grid->rows (value 'view-1))", "((0 #f 0.0 -3) (1/2 0.25 1 7) (a \"b\" (1 2) #t))");
+    const Value* held = d.root->find_named("view-1")->input(0);
+    CHECK(held && held->grid());
+    if (held && held->grid()) {
+        const Grid& g = **held->grid();
+        std::vector<int> shades;
+        for (size_t i = 0; i < g.cells.size(); ++i) shades.push_back(g.shade(i));
+        CHECK((shades == std::vector<int>{0, 0, 0, 0, 128, 64, 255, 255, 255, 255, 255, 255}));
+        CHECK(cell_text(g, 4) == "1/2" && cell_text(g, 8) == "a");
+    }
+    // Changing one that has been sent doesn't change what was received.
+    run("(define g (rows->grid '((0.5 0.5))))");
+    run("(begin (send 'view-1 'show g) (grid-set! g 0 0 'changed))");
+    run("(let ((v (value 'view-1))) (grid-set! v 1 0 'changed))");
+    is("(grid-ref (value 'view-1) 1 0)", "0.5");
+
+    // 7. As SVG: one path for each shade.
+    is("(let ((s (drawing->svg (draw 10 10 (lambda (w h) (draw-grid (rows->grid '((0.5 0.5 1) (0 a 0.5))) 0 0 9 6))))))"
+       "  (list (string-count s #\\Z) (length (string-split (string-join (string-split s #\\newline) \"\") #\\Z)) (number? (string-contains s \"opacity=\\\"0.5\\\"\"))))",
+       "(4 5 #t)");
+
+    // 8. The supplied document runs without a problem.
+    Document e("library");
+    CHECK(e.open("patches/automata.glider") && e.error.empty());
+    CHECK(e.root->wires.size() == 2);
+    e.allow_code();
+    for (int i = 0; i < 10; ++i) e.step(i * 0.05);
+    for (auto& b : e.root->boxes)
+        if (auto* page = dynamic_cast<NotebookBox*>(b.get())) {
+            CHECK(page->problem().empty());
+            for (auto& c : page->cells) {
+                if (!c.entry.error.empty()) std::printf("  %s: %s\n", page->name.c_str(), c.entry.error.c_str());
+                CHECK(c.entry.error.empty());
+            }
+        }
+}
+
 static void test_panel() {
     Document d("library");
     double now = 0;
@@ -3460,6 +3572,7 @@ int main(int argc, char** argv) {
         test_library_code();
         test_controls();
         test_any_value();
+        test_automata();
         test_panel();
         test_drawing();
         test_fonts_match();

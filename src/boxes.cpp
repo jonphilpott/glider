@@ -436,18 +436,19 @@ void draw_grid(const Grid& grid, ImVec2 at, float width, float height) {
     float w = width / grid.width, h = height / grid.height;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     for (int y = 0; y < grid.height; ++y) {
-        const uint8_t* row = &grid.cells[(size_t)y * grid.width];
+        const size_t row = (size_t)y * grid.width;
         for (int x = 0; x < grid.width;) {
-            if (!row[x]) {
+            const uint8_t shade = grid.shade(row + x);
+            if (!shade) {
                 ++x;
                 continue;
             }
-            // Draw a run of neighbouring live cells as one rectangle: far fewer
-            // shapes, and no hairline gaps between them.
+            // Draw a run of neighbouring cells that look the same as one rectangle: far
+            // fewer shapes, and no hairline gaps between them.
             int end = x;
-            while (end < grid.width && row[end]) ++end;
+            while (end < grid.width && grid.shade(row + end) == shade) ++end;
             draw->AddRectFilled(ImVec2(at.x + x * w, at.y + y * h), ImVec2(at.x + end * w, at.y + (y + 1) * h),
-                                theme().ink);
+                                faded(theme().ink, shade));
             x = end;
         }
     }

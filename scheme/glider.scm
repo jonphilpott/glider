@@ -28,7 +28,8 @@
   #:export (box
             emit now wake-in wake-at bang
             make-grid grid? grid-width grid-height grid-cells
-            grid-ref grid-set! grid-build neighbours
+            grid-ref grid-set! grid-build grid-copy rows->grid grid->rows neighbours
+            evolve iterate around
             draw drawing? drawing-width drawing-height
             push pop translate rotate scale reset-matrix
             fill no-fill stroke no-stroke stroke-weight background
@@ -49,7 +50,7 @@
             ;; for listener.scm
             document! documentation documented-names
             attempt value->plain plain->value start-run! emitted output?
-            thing-value
+            thing? thing-value
             ;; for C++
             glider-read glider-write glider-load glider-page-parts glider-read-page glider-declaration? glider-in-box? glider-new glider-carry
             glider-run glider-draw glider-save-svg glider-sound-plan))
@@ -72,33 +73,65 @@
         (lambda (a b) (string<? (symbol->string a) (symbol->string b)))))
 
 ;;; ------------------------------------------------------------------ grids ---
-;;; A grid is a width, a height, and one long row of bytes (0 to 255).
+;;; A grid is a width, a height, and all its cells in one long row.
+;;;
+;;; A cell can hold anything: a number, a symbol, a list... But most grids hold small whole
+;;; numbers, and those can be packed tightly. So there are two ways of storing the row:
+;;;   - a bytevector, one byte a cell, if every cell is a whole number from 0 to 255
+;;;   - an ordinary vector, eight bytes a cell and more, if any of them is something else
+;;; Nobody using a grid has to care. It starts out packed, and is unpacked (once) when
+;;; somebody puts in something that won't fit.
 
 (define-record-type grid
   (%make-grid width height cells)
   grid?
   (width grid-width)
   (height grid-height)
-  (cells grid-cells))
+  (cells grid-cells set-grid-cells!))
+
+;; Would this fit in a byte? Only exact numbers do: 1.0 isn't quite the same thing as 1, so it
+;; stays as it is.
+(define-inlinable (byte? v) (and (exact-integer? v) (<= 0 v 255)))
+
+;; Read and change a row of cells, however it's stored.
+(define-inlinable (cells-ref cells i)
+  (if (bytevector? cells) (bytevector-u8-ref cells i) (vector-ref cells i)))
+
+(define (unpack cells)
+  (let* ((n (bytevector-length cells)) (out (make-vector n 0)))
+    (do ((i 0 (+ i 1))) ((= i n) out)
+      (vector-set! out i (bytevector-u8-ref cells i)))))
+
+;; Put a value in, and return the row to use from now on. That's the same one, unless it
+;; had to be unpacked.
+(define-inlinable (cells-put cells i v)
+  (if (and (bytevector? cells) (byte? v))
+      (begin (bytevector-u8-set! cells i v) cells)
+      (cells-put-anything cells i v)))
+(define (cells-put-anything cells i v)
+  (let ((cells (if (bytevector? cells) (unpack cells) cells)))
+    (vector-set! cells i v)
+    cells))
 
 (document! 'make-grid
   "(make-grid width height [value])"
-  "A new grid with every cell set to value, or 0.")
+  "A new grid with every cell set to value, or 0. A cell can hold anything.")
 (define* (make-grid width height #:optional (value 0))
-  (%make-grid width height (make-bytevector (* width height) value)))
+  (%make-grid width height
+              (if (byte? value) (make-bytevector (* width height) value) (make-vector (* width height) value))))
 
 (document! 'grid? "(grid? value)" "Is this a grid?")
 (document! 'grid-width "(grid-width grid)" "How many columns a grid has.")
 (document! 'grid-height "(grid-height grid)" "How many rows a grid has.")
 (document! 'grid-cells
   "(grid-cells grid)"
-  "All the cells in one long row of bytes, top row first. The cell at x, y is number y * width + x.")
+  "All the cells in one long row, top row first. The cell at x, y is number y * width + x. It's a bytevector if they're all whole numbers from 0 to 255, or else a vector. See also grid->rows, which always gives lists.")
 (document! 'grid-ref
   "(grid-ref grid x y)"
   "The cell at column x, row y. The edges wrap round.")
 (document! 'grid-set!
   "(grid-set! grid x y value)"
-  "Change the cell at column x, row y to a whole number from 0 to 255. The edges wrap round.")
+  "Change the cell at column x, row y to anything you like. The edges wrap round. This alters the grid itself: use grid-copy first to keep the old one.")
 
 ;; Print as #<grid 64x64>, not as thousands of numbers.
 (set-record-type-printer! grid
@@ -111,29 +144,55 @@
 ;; last column. That's what most automata want.
 (define-inlinable (grid-ref g x y)
   (let ((w (grid-width g)))
-    (bytevector-u8-ref (grid-cells g)
-                       (+ (* w (modulo y (grid-height g))) (modulo x w)))))
+    (cells-ref (grid-cells g) (+ (* w (modulo y (grid-height g))) (modulo x w)))))
 
 (define-inlinable (grid-set! g x y value)
-  (let ((w (grid-width g)))
-    (bytevector-u8-set! (grid-cells g)
-                        (+ (* w (modulo y (grid-height g))) (modulo x w))
-                        value)))
+  (let* ((w (grid-width g))
+         (before (grid-cells g))
+         (after (cells-put before (+ (* w (modulo y (grid-height g))) (modulo x w)) value)))
+    (unless (eq? before after) (set-grid-cells! g after))))
 
 ;; Make a new grid by asking (f x y) what goes in each cell.
 (document! 'grid-build
   "(grid-build width height f)"
   "A new grid. (f x y) is called for every cell, and says what goes in it.")
 (define-inlinable (grid-build width height f)
-  (let ((cells (make-bytevector (* width height) 0)))
-    (let row ((y 0))
-      (when (< y height)
-        (let column ((x 0))
-          (when (< x width)
-            (bytevector-u8-set! cells (+ (* y width) x) (f x y))
-            (column (+ x 1))))
-        (row (+ y 1))))
-    (%make-grid width height cells)))
+  (let row ((y 0) (cells (make-bytevector (* width height) 0)))
+    (if (>= y height)
+        (%make-grid width height cells)
+        (let column ((x 0) (cells cells))
+          (if (>= x width)
+              (row (+ y 1) cells)
+              (column (+ x 1) (cells-put cells (+ (* y width) x) (f x y))))))))
+
+(document! 'grid-copy
+  "(grid-copy grid)"
+  "Another grid just like it, which can be changed without altering the first.")
+(define (grid-copy g)
+  (let ((cells (grid-cells g)))
+    (%make-grid (grid-width g) (grid-height g)
+                (if (bytevector? cells) (bytevector-copy cells) (vector-copy cells)))))
+
+(document! 'rows->grid
+  "(rows->grid rows)"
+  "A grid from a list of rows, the first at the top. Each row is a list or a vector, and all must be the same length. (rows->grid (iterate step row 100)) shows the history of a row.")
+(define (rows->grid rows)
+  (let* ((rows (map (lambda (row)
+                      (cond ((vector? row) row)
+                            ((list? row) (list->vector row))
+                            (else (error "rows->grid: each row must be a list or a vector, not" row))))
+                    rows))
+         (width (if (null? rows) 0 (vector-length (car rows)))))
+    (unless (every (lambda (row) (= width (vector-length row))) rows)
+      (error "rows->grid: the rows must all be the same length, but they are" (map vector-length rows)))
+    (let ((all (list->vector rows)))
+      (grid-build width (vector-length all) (lambda (x y) (vector-ref (vector-ref all y) x))))))
+
+(document! 'grid->rows
+  "(grid->rows grid)"
+  "A grid as a list of rows, each a list, the top one first.")
+(define (grid->rows g)
+  (map (lambda (y) (map (lambda (x) (grid-ref g x y)) (iota (grid-width g)))) (iota (grid-height g))))
 
 (document! 'neighbours
   "(neighbours grid x y)"
@@ -147,10 +206,113 @@
          (above (* w (if (= y 0) (- h 1) (- y 1))))
          (here (* w y))
          (below (* w (if (= y (- h 1)) 0 (+ y 1)))))
-    (define-syntax-rule (cell row column) (bytevector-u8-ref cells (+ row column)))
-    (+ (cell above left) (cell above x) (cell above right)
-       (cell here left) (cell here right)
-       (cell below left) (cell below x) (cell below right))))
+    ;; `ref` is how to read a cell. Finding out how they're stored once, and not eight
+    ;; times, keeps this quick.
+    (define-syntax-rule (sum ref)
+      (+ (ref cells (+ above left)) (ref cells (+ above x)) (ref cells (+ above right))
+         (ref cells (+ here left)) (ref cells (+ here right))
+         (ref cells (+ below left)) (ref cells (+ below x)) (ref cells (+ below right))))
+    (if (bytevector? cells) (sum bytevector-u8-ref) (sum vector-ref))))
+
+;;; --------------------------------------------------------------- automata ---
+;;; Every automaton, from Wolfram's rules to Life, has the same three parts:
+;;;   a world - cells, each holding something
+;;;   a view  - which other cells each one can see, as steps away from itself
+;;;   a rule  - what it saw, turned into what it becomes
+;;; `evolve` puts them together for one generation. All the cells change at once: each
+;;; one sees the OLD world, however many have already been worked out.
+
+(document! 'around
+  "around"
+  "A view for `evolve` on a grid: the cell itself, then the eight around it, starting at the top left. It's just a list of (across down) steps, so you can write your own: '((0 0) (0 -1) (-1 0) (1 0) (0 1)) is itself, then above, left, right and below.")
+(define around '((0 0) (-1 -1) (0 -1) (1 -1) (-1 0) (1 0) (-1 1) (0 1) (1 1)))
+
+(document! 'evolve
+  "(evolve world view rule [#:edge value])"
+  "One generation of a cellular automaton: a new world, of the same kind. The world is a list, a vector or a grid, and its cells can hold anything. The view says which cells each one sees, as steps away from itself: '(-1 0 1) is left, itself and right in a list, and a grid needs (across down) steps, such as `around`. The rule is given what's in those cells, in that order, and says what the cell becomes. The edges wrap round, unless #:edge says what is out there. (evolve '(0 0 1 0 0) '(-1 1) (lambda (l r) (if (= l r) 0 1))) is (0 1 0 1 0).")
+(define nothing (list 'nothing))   ; a new list is `eq?` to nothing else, so it can't be mistaken for a value
+(define* (evolve world view rule #:key (edge nothing))
+  ;; 1. Be clear about mistakes, as the errors further down would be baffling.
+  (define flat? (not (grid? world)))
+  (define (whole? n) (and (integer? n) (exact? n)))
+  (unless (or (list? world) (vector? world) (grid? world))
+    (error "evolve: the world must be a list, a vector or a grid, not" world))
+  (unless (procedure? rule) (error "evolve: the rule must be a procedure, not" rule))
+  (unless (list? view) (error "evolve: the view must be a list of steps, such as (-1 0 1), not" view))
+  (for-each
+    (lambda (step)
+      (unless (if flat?
+                  (whole? step)
+                  (and (list? step) (= 2 (length step)) (every whole? step)))
+        (error (if flat?
+                   "evolve: in a list or vector, each step in the view must be a whole number, not"
+                   "evolve: in a grid, each step in the view must be (across down), such as (-1 0), not")
+               step)))
+    view)
+  ;; 2. A list or a vector is a grid with one row.
+  (let* ((cells (cond ((grid? world) (grid-cells world)) ((list? world) (list->vector world)) (else world)))
+         (w (if flat? (vector-length cells) (grid-width world)))
+         (h (if flat? 1 (grid-height world)))
+         (next (evolve-cells cells w h
+                             (if flat? (map (lambda (step) (list step 0)) view) view)
+                             rule edge)))
+    ;; 3. Give back the same kind of thing we were given.
+    (cond ((grid? world) (%make-grid w h next))
+          ((list? world) (if (bytevector? next) (bytevector->u8-list next) (vector->list next)))
+          (else (if (bytevector? next) (unpack next) next)))))
+
+(define (evolve-cells cells w h view rule edge)
+  ;; Wrapping round means a division, which is slow, and only cells near an edge need it.
+  ;; For the rest, a step is always the same distance along the row of cells: two down
+  ;; and one across is 2 * w + 1. So work those distances out once.
+  ;;
+  ;; The steps are kept backwards, because the easy way to build a list is from its end.
+  (define steps (reverse view))
+  (define jumps (map (lambda (s) (+ (* w (cadr s)) (car s))) steps))
+  (define (furthest pick sign) (fold (lambda (s far) (max far (* sign (pick s)))) 0 view))
+  (define left (furthest car -1))
+  (define right (- w (furthest car 1)))
+  (define top (furthest cadr -1))
+  (define bottom (- h (furthest cadr 1)))
+
+  (define (see-inside i)
+    (let look ((jumps jumps) (seen '()))
+      (if (null? jumps)
+          seen
+          (look (cdr jumps) (cons (cells-ref cells (+ i (car jumps))) seen)))))
+  (define (see-near-edge x y)
+    (let look ((steps steps) (seen '()))
+      (if (null? steps)
+          seen
+          (let ((x (+ x (caar steps))) (y (+ y (cadar steps))))
+            (look (cdr steps)
+                  (cons (if (or (eq? edge nothing) (and (< -1 x w) (< -1 y h)))
+                            (cells-ref cells (+ (* w (modulo y h)) (modulo x w)))
+                            edge)
+                        seen))))))
+
+  (let row ((y 0) (out (make-bytevector (* w h) 0)))
+    (if (= y h)
+        out
+        (let ((safe? (and (<= top y) (< y bottom))))
+          (let column ((x 0) (out out))
+            (if (= x w)
+                (row (+ y 1) out)
+                (let ((i (+ (* y w) x)))
+                  (column (+ x 1)
+                          (cells-put out i
+                                     (apply rule (if (and safe? (<= left x) (< x right))
+                                                     (see-inside i)
+                                                     (see-near-edge x y))))))))))))
+
+(document! 'iterate
+  "(iterate step start n)"
+  "A list of start, (step start), (step (step start)) and so on, n steps in all, so it's n + 1 long. It isn't only for automata: (iterate (lambda (x) (* 2 x)) 1 8) counts in doubles. Use (last (iterate ...)) for just the end of it.")
+(define (iterate step start n)
+  (let loop ((n n) (now start) (past '()))
+    (if (<= n 0)
+        (reverse (cons now past))
+        (loop (- n 1) (step now) (cons now past)))))
 
 (document! 'clamp
   "(clamp value low high)"
@@ -257,7 +419,7 @@
         (else 'any)))     ; a procedure, a symbol, #t...
 
 ;; C++ only understands a few plain shapes, so translate on the way in and out.
-;; A grid travels as #(width height bytes), and a drawing as #(width height shapes
+;; A grid travels as #(width height cells), and a drawing as #(width height shapes
 ;; itself). C++ hands back that last part when the drawing returns to Scheme.
 ;;
 ;; Anything else, such as a procedure, is wrapped up as a `thing`. C++ can't look
@@ -657,12 +819,12 @@
 
 (document! 'draw-grid
   "(draw-grid grid x y width height)"
-  "Draw a grid, stretched to this size. Any cell above 0 is filled in.")
+  "Draw a grid, stretched to this size. Cells that are 0 or #f are left clear, and fractions between 0 and 1 are faint. Anything else is filled in.")
 (define (draw-grid g . args)
   (unless (grid? g) (error "draw-grid: the first thing must be a grid, not" g))
   ;; A copy, in case the grid is altered later on.
   (record! (the-pen 'draw-grid) 10 (numbers 'draw-grid args 4 4)
-           (vector (grid-width g) (grid-height g) (bytevector-copy (grid-cells g)))))
+           (let ((g (grid-copy g))) (vector (grid-width g) (grid-height g) (grid-cells g)))))
 
 (document! 'stamp
   "(stamp drawing [x y])"
@@ -810,16 +972,29 @@
           ((10 x y w h)
            (let* ((across (vector-ref extra 0)) (down (vector-ref extra 1)) (cells (vector-ref extra 2))
                   (cw (/ w (max 1 across))) (ch (/ h (max 1 down))))
-             ;; Each run of neighbouring cells is one rectangle, and they're all one path.
-             (define (runs row column)
-               (define (live? c) (and (< c across) (> (bytevector-u8-ref cells (+ c (* row across))) 0)))
-               (cond ((>= column across) '())
-                     ((not (live? column)) (runs row (+ column 1)))
-                     (else (let ((end (let loop ((c column)) (if (live? c) (loop (+ c 1)) c))))
-                             (append (box (+ x (* column cw)) (+ y (* row ch)) (* cw (- end column)) ch)
-                                     (runs row end))))))
-             (let ((all (append-map (lambda (row) (runs row 0)) (iota down))))
-               (if (null? all) "" (path all (if (eqv? fill 0) ink fill) 0)))))
+             ;; The same rules as C++ uses on the screen (see `shade` in src/value.hpp).
+             (define (shade c row)
+               (let ((v (if (bytevector? cells) (min 1 (bytevector-u8-ref cells (+ c (* row across))))
+                            (vector-ref cells (+ c (* row across))))))
+                 (cond ((not v) 0) ((not (real? v)) 1) ((> v 0) (min v 1)) (else 0))))
+             ;; Each run of cells with the same shade is one rectangle. Rectangles that share a
+             ;; shade are all one path, so an ordinary grid is a single shape.
+             (define paths (make-hash-table))    ; shade -> its rectangles, newest first
+             (do ((row 0 (+ row 1))) ((= row down))
+               (let next ((column 0))
+                 (when (< column across)
+                   (let* ((dark (shade column row))
+                          (end (let loop ((c column)) (if (and (< c across) (= dark (shade c row))) (loop (+ c 1)) c))))
+                     (when (> dark 0)
+                       (hash-set! paths dark
+                                  (append (reverse (box (+ x (* column cw)) (+ y (* row ch)) (* cw (- end column)) ch))
+                                          (hash-ref paths dark '()))))
+                     (next end)))))
+             (string-concatenate
+               (map (lambda (dark)
+                      (let ((one (path (reverse (hash-ref paths dark)) (if (eqv? fill 0) ink fill) 0)))
+                        (if (= dark 1) one (string-append "<g opacity=\"" (svg-number dark) "\">" one "</g>\n"))))
+                    (sort (hash-map->list (lambda (dark _) dark) paths) <)))))
           (_ "")))))))      ; too few points to draw
 
 (document! 'drawing->svg

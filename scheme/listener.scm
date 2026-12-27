@@ -868,8 +868,9 @@
 ;;; For values that C++ can't understand by itself, which arrive as a `thing`.
 
 ;; One line of text.
+;; (What's in a cell of a grid comes as it is, and not wrapped up as a thing.)
 (define (glider-show thing)
-  (let ((result (attempt "" (lambda () (short (thing-value thing) 200)))))
+  (let ((result (attempt "" (lambda () (short (if (thing? thing) (thing-value thing) thing) 200)))))
     (or (car result) (cdr result))))
 
 ;; Everything inside, as ((label . value) ...).
@@ -899,7 +900,7 @@
 ;; For the tests: names people can use that nobody has explained.
 (define (glider-undocumented)
   (let ((plumbing '(make-definition make-output set-face-size! document! documentation documented-names
-                    attempt value->plain plain->value start-run! emitted output? thing-value)))
+                    attempt value->plain plain->value start-run! emitted output? thing? thing-value)))
     (append (filter (lambda (name) (not (or (documentation name) (memq name plumbing)
                                             (string-prefix? "glider-" (symbol->string name)))))
                     (module-map (lambda (name _) name) (resolve-interface '(glider))))

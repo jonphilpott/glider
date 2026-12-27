@@ -7,6 +7,7 @@ boxes you write yourself in a few lines of Scheme, without leaving the canvas.
 
     sudo apt install g++ make libsdl3-dev guile-3.0-dev
     make
+    ./glider patches/automata.glider # rule 30, Life and Langton's ant, from one function
     ./glider patches/life.glider     # Life and a sequencer, playing notes
     ./glider patches/notebook.glider # tune an automaton from a notebook
     ./glider patches/sound.glider    # Life plays the strings, with drums and a drone
@@ -296,11 +297,36 @@ Every name must be different: an input and an output can't both be `cells`.
 - `(emit output value)`, or `(emit output)` for a bang.
 - `(now)`, `(wake-in seconds)`, `(wake-at time)`: exact times, good for rhythm.
 - Grids: `(make-grid w h)`, `(grid-build w h (lambda (x y) ...))`, `(grid-ref g x y)`,
-  `(grid-set! g x y v)`, `(neighbours g x y)` (sum of the eight around it),
-  `grid-width`, `grid-height`, `grid-cells`. Cells are 0 to 255 and edges wrap round.
+  `(grid-set! g x y v)`, `(grid-copy g)`, `(neighbours g x y)` (sum of the eight around it),
+  `grid-width`, `grid-height`, `grid-cells`, `(rows->grid rows)`, `(grid->rows g)`. A cell can
+  hold anything, and edges wrap round. When drawn, 0 and `#f` are clear, fractions up to 1 are
+  shades of grey, and anything else is solid.
+- Automata: `evolve` and `iterate`. See below.
 - Drawing: see below.
 - `(clamp value low high)`, and everything in Guile, including its list library
   (SRFI-1) and pattern matching. `(display x)` prints to the terminal.
+
+**Automata, and anything else that goes step by step**
+
+Try `patches/automata.glider`, which makes all 256 of Wolfram's rules, Life and Langton's
+ant.
+
+- `(evolve world view rule)` is one generation. The world is a list, a vector or a grid.
+  The view is a list of the cells that each one sees, as steps away from itself. The rule is
+  given what's in them, in the same order, and says what the cell becomes.
+
+  ```scheme
+  (evolve '(0 0 1 0 0) '(-1 1)                 ; each sees left and right
+    (lambda (left right) (if (= left right) 0 1)))
+  ; (0 1 0 1 0)
+  ```
+- In a grid the steps are `(across down)`. `around` is the cell itself and the eight around it.
+- The edges wrap round. Add `#:edge 0` to have a 0 outside instead, or anything you like.
+- `(iterate step start n)` is a list: `start`, then what `step` makes of it, then what it makes
+  of that, `n` times. It works on anything. `(rows->grid (iterate ...))` is a picture of the
+  history of a row, and `(last (iterate ...))` is just the end.
+- A rule that names its neighbours, `(lambda (me a b c d e f g h) ...)`, runs about twice as
+  fast as `(lambda (me . others) (apply + others))`.
 
 **Drawing**
 

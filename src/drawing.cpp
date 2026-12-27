@@ -177,15 +177,17 @@ struct Painter {
         const float w = s.n[2] / grid.width, h = s.n[3] / grid.height;
         for (int y = 0; y < grid.height; ++y)
             for (int x = 0; x < grid.width;) {
-                const uint8_t* row = &grid.cells[(size_t)y * grid.width];
-                if (!row[x]) {
+                const size_t row = (size_t)y * grid.width;
+                const uint8_t shade = grid.shade(row + x);
+                if (!shade) {
                     ++x;
                     continue;
                 }
                 int end = x;  // a run of neighbours as one shape, as in draw_grid
-                while (end < grid.width && row[end]) ++end;
+                while (end < grid.width && grid.shade(row + end) == shade) ++end;
                 const float left = s.n[0] + x * w, right = s.n[0] + end * w, top = s.n[1] + y * h;
-                draw->AddQuadFilled(place(left, top), place(right, top), place(right, top + h), place(left, top + h), ink);
+                draw->AddQuadFilled(place(left, top), place(right, top), place(right, top + h), place(left, top + h),
+                                    faded(ink, shade));
                 x = end;
             }
     }

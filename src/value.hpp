@@ -10,12 +10,27 @@
 // A "bang" carries no data. It just means "go now" (borrowed from Pure Data).
 struct Bang {};
 
+// Any other Scheme value: a procedure, a symbol, a hash table... C++ can't look
+// inside, but it can carry one down a wire to another Scheme box. (Only the name is
+// needed here; script.hpp says what's in it.)
+struct Thing;
+using ThingPtr = std::shared_ptr<const Thing>;
+
 // A 2D block of cells, stored row by row in one long array ("row-major order").
 // The cell at column x, row y lives at index  y * width + x.
+//
+// Most grids hold whole numbers from 0 to 255, a byte each, and those are in `cells`.
+// But Scheme can put anything in a grid: fractions, symbols, lists. Then `values` is
+// Scheme's own row of cells, which goes back to Scheme untouched, and `cells` says how
+// dark to draw each one, as that's all we need to know ourselves.
 struct Grid {
     int width = 0;
     int height = 0;
     std::vector<uint8_t> cells;
+    ThingPtr values;  // nullptr if they're all in `cells`
+
+    // How dark a cell looks, from 0 (paper) to 255 (ink).
+    uint8_t shade(size_t i) const { return values ? cells[i] : cells[i] ? 255 : 0; }
 };
 
 struct Value;
@@ -31,12 +46,6 @@ using GridPtr = std::shared_ptr<const Grid>;
 // A picture made of shapes. drawing.hpp says what's in it.
 struct Drawing;
 using DrawingPtr = std::shared_ptr<const Drawing>;
-
-// Any other Scheme value: a procedure, a symbol, a hash table... C++ can't look
-// inside, but it can carry one down a wire to another Scheme box. (Only the name is
-// needed here; script.hpp says what's in it.)
-struct Thing;
-using ThingPtr = std::shared_ptr<const Thing>;
 
 // std::variant is a "tagged union": it holds exactly ONE of these types at a
 // time and remembers which one. It is a safe version of a C union.

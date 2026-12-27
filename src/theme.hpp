@@ -54,3 +54,9 @@ void underline(float width);
 bool pill(const char* label);
 // The Glider mark: the five live cells of a Life glider.
 void draw_glider(ImDrawList* draw, ImVec2 top_left, float size, ImU32 colour);
+
+// A colour made more see-through: 255 leaves it as it is, and 0 is invisible.
+inline ImU32 faded(ImU32 c, int shade) {
+    const ImU32 alpha = ((c >> IM_COL32_A_SHIFT) & 0xFF) * shade / 255;
+    return (c & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+}

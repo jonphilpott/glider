@@ -190,7 +190,7 @@ bool draw_sized(Box& box, float zoom, float most, float& tall, const std::functi
 // Edit a setting with the mouse or keyboard; true if it changed.
 bool number_widget(Box& box, const char* name, float zoom, float speed = 0.1f);
 bool text_widget(Box& box, const char* name, float zoom);
-// Paint a grid's live cells into a rectangle of the screen (sizes in pixels).
+// Paint a grid's cells into a rectangle of the screen (sizes in pixels).
 struct ImVec2;
 void draw_grid(const Grid& grid, ImVec2 at, float width, float height);
 

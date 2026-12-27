@@ -72,6 +72,7 @@ struct Thing {
                                // ("mutable": may change even in a const Thing.)
 };
 std::string thing_text(const Thing& t);
+std::string cell_text(const Grid& grid, size_t i);  // what's in one cell, in words
 
 // Anything that runs Scheme must have one of these alive while it does: after `ms`
 // milliseconds the Scheme code is stopped with an error.

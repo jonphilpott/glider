@@ -172,6 +172,9 @@ SCM to_scheme(const Value& v) {
     if (auto* g = v.grid()) {
         // A private copy, so the box may scribble on it.
         const Grid& grid = **g;
+        if (grid.values)
+            return scm_vector(scm_list_3(scm_from_int(grid.width), scm_from_int(grid.height),
+                                         scm_vector_copy(grid.values->it.get())));
         SCM cells = scm_c_make_bytevector(grid.cells.size());
         if (!grid.cells.empty()) std::copy(grid.cells.begin(), grid.cells.end(), (uint8_t*)SCM_BYTEVECTOR_CONTENTS(cells));
         return scm_vector(scm_list_3(scm_from_int(grid.width), scm_from_int(grid.height), cells));
@@ -179,6 +182,15 @@ SCM to_scheme(const Value& v) {
     if (auto* d = v.drawing()) return (*d)->original.get();
     if (auto* t = v.thing()) return (*t)->it.get();
     return bang_symbol();
+}
+
+// How dark to draw a cell: nothing for 0 and #f, a shade for a fraction, and solid ink for
+// anything else.
+static uint8_t shade_of(SCM cell) {
+    if (scm_is_false(cell)) return 0;
+    if (!scm_is_real(cell)) return 255;
+    const double n = scm_to_double(cell);
+    return n > 0 ? (uint8_t)std::lround(std::min(n, 1.0) * 255) : 0;  // (and nothing for "not a number")
 }
 
 Value from_scheme(SCM s) {
@@ -195,12 +207,26 @@ Value from_scheme(SCM s) {
         grid->width = scm_to_int(scm_c_vector_ref(s, 0));
         grid->height = scm_to_int(scm_c_vector_ref(s, 1));
         SCM cells = scm_c_vector_ref(s, 2);
+        if (scm_is_vector(cells)) {
+            // Not just bytes. Keep a private copy, as the box may go on to alter its own.
+            cells = scm_vector_copy(cells);
+            const size_t count = scm_c_vector_length(cells);
+            grid->cells.resize(count);
+            for (size_t i = 0; i < count; ++i) grid->cells[i] = shade_of(scm_c_vector_ref(cells, i));
+            grid->values = std::make_shared<Thing>(cells);
+            return GridPtr(std::move(grid));
+        }
         const uint8_t* bytes = (const uint8_t*)SCM_BYTEVECTOR_CONTENTS(cells);
         grid->cells.assign(bytes, bytes + SCM_BYTEVECTOR_LENGTH(cells));
         return GridPtr(std::move(grid));
     }
     if (scm_is_symbol(s)) return Bang{};  // the only symbol value->plain lets through
     return ThingPtr(std::make_shared<Thing>(s));
+}
+
+std::string cell_text(const Grid& grid, size_t i) {
+    if (!grid.values) return std::to_string(grid.cells[i]);
+    return thing_text(Thing(scm_c_vector_ref(grid.values->it.get(), i)));
 }
 
 std::string thing_text(const Thing& t) {

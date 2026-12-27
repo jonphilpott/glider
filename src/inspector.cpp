@@ -45,9 +45,9 @@ void draw_big_grid(const Grid& grid) {
     ImVec2 mouse = ImGui::GetIO().MousePos;
     int x = (int)std::floor((mouse.x - at.x) / cell), y = (int)std::floor((mouse.y - at.y) / cell);
     if (ImGui::IsItemHovered() && x >= 0 && y >= 0 && x < grid.width && y < grid.height)
-        ImGui::Text("column %d, row %d: %d", x, y, grid.cells[(size_t)y * grid.width + x]);
+        ImGui::Text("column %d, row %d: %s", x, y, cell_text(grid, (size_t)y * grid.width + x).c_str());
     else
-        ImGui::TextDisabled("%d of %d cells are above 0",
+        ImGui::TextDisabled("%d of %d cells aren't empty",
                             (int)std::count_if(grid.cells.begin(), grid.cells.end(), [](uint8_t c) { return c > 0; }),
                             (int)grid.cells.size());
 }
