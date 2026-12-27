@@ -2846,6 +2846,83 @@ static void test_interface() {
         chord(ImGuiKey_Y);
         CHECK(app.doc.root->boxes.size() == 1);
 
+        // Several boxes at once.
+        {
+            Patch& all = *app.doc.root;
+            const size_t before = all.boxes.size();
+            Box* a = put(all, "button", 700, 60);
+            Box* b = put(all, "button", 700, 160);
+            Box* c = put(all, "button", 700, 260);
+            const int ids[] = {a->id, b->id, c->id};
+            app.doc.changed(all);
+            wait();
+            auto box = [&](int i) { return app.doc.root->find(ids[i]); };
+            auto title = [&](int i) { return at(box(i)->x + 14, box(i)->y + 12); };
+            auto places = [&](float ax, float ay, float bx, float by, float cx, float cy) {
+                const float want[] = {ax, ay, bx, by, cx, cy};
+                bool right = true;
+                for (int i = 0; i < 3; ++i) right = right && box(i)->x == want[2 * i] && box(i)->y == want[2 * i + 1];
+                if (!right) for (int i = 0; i < 3; ++i) std::printf("  box %d is at %g,%g\n", i, box(i)->x, box(i)->y);
+                return right;
+            };
+            auto shift = [&](bool down) { io.AddKeyEvent(ImGuiMod_Shift, down); frame(); frame(); };
+            auto drag = [&](ImVec2 from, ImVec2 by) {
+                move(from);
+                press(0, true);
+                move(ImVec2(from.x + by.x, from.y + by.y));
+                press(0, false);
+                wait();
+            };
+            // Shift and drag round the first two, then drag one: both move, and not the third.
+            // The canvas itself stays where it is.
+            shift(true);
+            drag(at(680, 40), ImVec2(60, 135));
+            shift(false);
+            drag(title(0), ImVec2(30, 10));
+            CHECK(places(730, 70, 730, 170, 700, 260));
+            // It's one step to undo.
+            chord(ImGuiKey_Z);
+            CHECK(places(700, 60, 700, 160, 700, 260));
+            chord(ImGuiKey_Y);
+            CHECK(places(730, 70, 730, 170, 700, 260));
+            // Shift and click adds the third, and takes the first away.
+            shift(true);
+            drag(title(2), ImVec2(0, 0));
+            drag(title(0), ImVec2(0, 0));
+            shift(false);
+            drag(title(1), ImVec2(-10, 5));
+            CHECK(places(730, 70, 720, 175, 690, 265));
+            // A plain click on one of them chooses only that.
+            drag(title(1), ImVec2(0, 0));
+            drag(title(1), ImVec2(10, 0));
+            CHECK(places(730, 70, 730, 175, 690, 265));
+            // A click on nothing chooses nothing, so Delete does nothing.
+            drag(at(900, 500), ImVec2(0, 0));
+            io.AddKeyEvent(ImGuiKey_Delete, true); frame(); io.AddKeyEvent(ImGuiKey_Delete, false); frame();
+            CHECK(app.doc.root->boxes.size() == before + 3);
+            // Choose all three, and delete them.
+            shift(true);
+            drag(at(680, 40), ImVec2(100, 260));
+            shift(false);
+            io.AddKeyEvent(ImGuiKey_Delete, true); frame(); io.AddKeyEvent(ImGuiKey_Delete, false); frame();
+            CHECK(app.doc.root->boxes.size() == before);
+            chord(ImGuiKey_Z);
+            CHECK(app.doc.root->boxes.size() == before + 3);
+            // Ctrl+A is everything there is, and Escape is nothing.
+            chord(ImGuiKey_A);
+            io.AddKeyEvent(ImGuiKey_Escape, true); frame(); io.AddKeyEvent(ImGuiKey_Escape, false); frame();
+            io.AddKeyEvent(ImGuiKey_Delete, true); frame(); io.AddKeyEvent(ImGuiKey_Delete, false); frame();
+            CHECK(app.doc.root->boxes.size() == before + 3);
+            chord(ImGuiKey_A);
+            io.AddKeyEvent(ImGuiKey_Delete, true); frame(); io.AddKeyEvent(ImGuiKey_Delete, false); frame();
+            CHECK(app.doc.root->boxes.empty());
+            chord(ImGuiKey_Z);
+            for (int id : ids) app.doc.root->remove(id);
+            app.doc.changed(*app.doc.root);
+            CHECK(app.doc.root->boxes.size() == before);
+            wait();
+        }
+
         // Click a slider, then drag it.
         {
             Document& doc = app.doc;

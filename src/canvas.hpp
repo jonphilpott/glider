@@ -1,6 +1,7 @@
 // canvas.hpp - draws one patch and turns mouse and keys into edits.
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -18,15 +19,17 @@ struct View {
     ImVec2 pan{40, 40};
     float zoom = 1.0f;
 
-    int selected_box = 0;
+    std::set<int> selected;      // the ids of the chosen boxes. There may be any number.
     bool wire_selected = false;
     Wire selected_wire{};
 
     // What the mouse is currently doing.
-    enum class Drag { None, Box, Pan, Wire } drag = Drag::None;
+    enum class Drag { None, Box, Pan, Wire, Select } drag = Drag::None;
     Wire pending{};            // the half-made wire while dragging
     bool from_output = true;   // which end we started from
     bool moved = false;
+    int pressed_box = 0;         // the box the mouse went down on
+    ImVec2 select_from{0, 0};    // where a selection rectangle began, in patch coordinates
     ImVec2 resize_from{0, 0};  // the size of a box when its corner was picked up
 
     ImVec2 popup_at{0, 0};     // patch position for a newly added box

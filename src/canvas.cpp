@@ -59,10 +59,14 @@ void draw_curve(ImDrawList* draw, const ImVec2 c[4], ImU32 colour, float thick, 
     }
     // Walk along the curve in small steps, drawing only during the "dash" part
     // of each dash-plus-gap cycle.
+    // Cut it into pieces no longer than half a dash, or a long wire's dashes come out uneven.
+    float rough = 0;  // going by way of the control points is a little further than the curve
+    for (int i = 0; i < 3; ++i) rough += std::hypot(c[i + 1].x - c[i].x, c[i + 1].y - c[i].y);
+    const int pieces = (int)std::clamp(rough / (dash / 2), 120.0f, 3000.0f);
     ImVec2 last = c[0];
     float travelled = 0;
-    for (int i = 1; i <= 120; ++i) {
-        float t = i / 120.0f, u = 1 - t;
+    for (int i = 1; i <= pieces; ++i) {
+        float t = (float)i / pieces, u = 1 - t;
         ImVec2 q = c[0] * (u * u * u) + c[1] * (3 * u * u * t) + c[2] * (3 * u * t * t) + c[3] * (t * t * t);
         float length = std::hypot(q.x - last.x, q.y - last.y);
         if (std::fmod(travelled, dash + gap) < dash) draw->AddLine(last, q, colour, thick);
@@ -252,7 +256,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         rects[box.id] = r;
 
         draw->ChannelsSetCurrent(0);
-        bool selected = view.selected_box == box.id && !still;
+        bool selected = view.selected.count(box.id) && !still;
         const bool notebook = dynamic_cast<NotebookBox*>(&box) != nullptr;
         draw->AddRectFilled(r.min, r.max, notebook ? paper_colour(box.str("colour").c_str()) : theme().paper, 14 * z);
         // Selection is shown by a heavier outline, not by colour.
@@ -398,6 +402,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     else if (hovered && title_hit && view.drag == View::Drag::None)
         explain(title_hit->name, title_hit->type_name, title_hit->about, nullptr);
 
+    // Boxes can go without our deleting them: by undo, or from the listener. Forget those, so
+    // that "delete these 3 boxes" is always the truth.
+    for (auto it = view.selected.begin(); it != view.selected.end();) it = patch.find(*it) ? std::next(it) : view.selected.erase(it);
+
     // --- 5. Mouse -----------------------------------------------------------
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         view.moved = false;
@@ -408,14 +416,27 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
             view.pending = port_hit->output ? Wire{port_hit->box, port_hit->key, 0, 0}
                                             : Wire{0, 0, port_hit->box, port_hit->key};
         } else if (box_hit) {
-            view.selected_box = box_hit;
-            if (!on_widget) view.drag = View::Drag::Box;
+            // Shift adds a box to those already chosen, or takes it away again. Without it,
+            // pressing on one of several must leave the others chosen, as this may be the
+            // start of dragging them all. Whether it was is only known on letting go.
+            const bool was = view.selected.count(box_hit);
+            if (io.KeyShift && !on_widget) {
+                if (was) view.selected.erase(box_hit);
+                else view.selected.insert(box_hit);
+            } else if (!was) {
+                view.selected = {box_hit};
+            }
+            view.pressed_box = io.KeyShift ? 0 : box_hit;
+            if (!on_widget && view.selected.count(box_hit)) view.drag = View::Drag::Box;
+        } else if (io.KeyShift) {
+            view.select_from = to_patch(mouse);
+            view.drag = View::Drag::Select;
         } else if (wire_under_mouse) {
             view.wire_selected = true;
             view.selected_wire = *wire_under_mouse;
-            view.selected_box = 0;
+            view.selected.clear();
         } else {
-            view.selected_box = 0;
+            view.selected.clear();
             view.drag = View::Drag::Pan;
         }
     }
@@ -425,11 +446,31 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     ImVec2 delta = io.MouseDelta;
     if (down && view.drag == View::Drag::Pan) view.pan = view.pan + delta;
     if (down && view.drag == View::Drag::Box && (delta.x != 0 || delta.y != 0)) {
-        if (Box* b = patch.find(view.selected_box)) {
-            b->x += delta.x / z;
-            b->y += delta.y / z;
-            view.moved = true;
-        }
+        // Every chosen box moves by the same amount, so they stay in formation.
+        for (int id : view.selected)
+            if (Box* b = patch.find(id)) {
+                b->x += delta.x / z;
+                b->y += delta.y / z;
+                view.moved = true;
+            }
+    }
+    if (view.drag == View::Drag::Select) {
+        // The corner we started from is remembered in patch coordinates, so it stays put if
+        // the wheel moves the canvas halfway through.
+        const ImVec2 from = to_screen(view.select_from.x, view.select_from.y);
+        const Rect area_chosen{ImVec2(std::min(from.x, mouse.x), std::min(from.y, mouse.y)),
+                               ImVec2(std::max(from.x, mouse.x), std::max(from.y, mouse.y))};
+        ImDrawList* front = ImGui::GetForegroundDrawList();
+        front->PushClipRect(origin, origin + area);
+        front->AddRectFilled(area_chosen.min, area_chosen.max, faded(theme().ink, 12));
+        front->AddRect(area_chosen.min, area_chosen.max, theme().ink3);
+        front->PopClipRect();
+        // Anything it touches is chosen, as well as whatever was chosen before.
+        if (!down)
+            for (auto& r : rects)
+                if (r.second.min.x < area_chosen.max.x && r.second.max.x > area_chosen.min.x &&
+                    r.second.min.y < area_chosen.max.y && r.second.max.y > area_chosen.min.y)
+                    view.selected.insert(r.first);
     }
     if (view.drag == View::Drag::Wire) {
         ImVec2 a = mouse, b = mouse;
@@ -460,6 +501,8 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         }
         // Moving boxes matters: left-to-right order decides patch port order.
         if (view.drag == View::Drag::Box && view.moved) edited = true;
+        // A click on one of several, without dragging, chooses just that one.
+        else if (view.drag == View::Drag::Box && view.pressed_box) view.selected = {view.pressed_box};
         view.drag = View::Drag::None;
     }
 
@@ -494,7 +537,8 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     auto* page_hit = dynamic_cast<NotebookBox*>(patch.find(box_hit));
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !(page_hit && page_hit->over_mark)) {
         if (box_hit) {
-            view.selected_box = view.menu_box = box_hit;
+            view.menu_box = box_hit;
+            if (!view.selected.count(box_hit)) view.selected = {box_hit};
             view.library_name.clear();
             if (Box* b = patch.find(box_hit)) view.new_name = b->name;
             ImGui::OpenPopup("box menu");
@@ -505,18 +549,25 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         }
     }
 
-    // --- 6. Delete key ------------------------------------------------------
-    // WantTextInput is true while typing, when Delete should edit the text.
-    int delete_box = 0, detach = 0;
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput &&
-        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
-        if (view.wire_selected) {
-            patch.disconnect(view.selected_wire);
-            view.wire_selected = false;
-            edited = true;
-        } else {
-            delete_box = view.selected_box;
+    // --- 6. Keys --------------------------------------------------------------
+    // WantTextInput is true while typing, when these should go to the text.
+    std::set<int> delete_boxes;
+    int detach = 0;
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
+            if (view.wire_selected) {
+                patch.disconnect(view.selected_wire);
+                view.wire_selected = false;
+                edited = true;
+            } else {
+                delete_boxes = view.selected;
+            }
         }
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+            view.wire_selected = false;
+            for (auto& owned : patch.boxes) view.selected.insert(owned->id);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) view.selected.clear();
     }
 
     // --- 7. Popup menus -----------------------------------------------------
@@ -592,7 +643,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
             if (added) {
                 added->x = view.popup_at.x;
                 added->y = view.popup_at.y;
-                view.selected_box = added->id;
+                view.selected = {added->id};
                 edited = true;
             }
             ImGui::CloseCurrentPopup();
@@ -711,7 +762,12 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
                     edited = true;
                 }
             }
-            if (ImGui::Selectable("delete")) delete_box = b->id;
+            if (view.selected.size() > 1 && view.selected.count(b->id)) {
+                if (ImGui::Selectable(("delete these " + std::to_string(view.selected.size()) + " boxes").c_str()))
+                    delete_boxes = view.selected;
+            } else if (ImGui::Selectable("delete")) {
+                delete_boxes = {b->id};
+            }
         }
         ImGui::EndPopup();
     }
@@ -720,11 +776,12 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     if (edited_inside) doc.changed(*edited_inside);
     if (auto* script = dynamic_cast<ScriptBox*>(patch.find(detach))) doc.bring_code_in(patch, *script);
     // Deleting is left until last, so nothing above holds a dead pointer.
-    if (delete_box && patch.find(delete_box)) {
-        patch.remove(delete_box);
-        view.selected_box = 0;
-        edited = true;
-    }
+    for (int id : delete_boxes)
+        if (patch.find(id)) {
+            patch.remove(id);
+            edited = true;
+        }
+    if (!delete_boxes.empty()) view.selected.clear();
     if (edited) doc.changed(patch);
     return open_request;
 }

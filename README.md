@@ -22,13 +22,16 @@ Run it from this folder, as patch paths are relative to where you start it.
 
 - Add a box: double-click or right-click empty space, type a name, press Enter.
 - Connect: drag from one port to another. Outputs are at the bottom.
+- Choose several boxes: hold Shift and drag round them, or Shift+click each one. Ctrl+A is
+  all of them, and Escape or a click on empty space is none.
+- Move boxes: drag by the title, or by any empty part. If several are chosen, they all move.
 - Move the view: drag empty space, drag with the middle button, or turn the wheel (with
   Shift for sideways).
 - Zoom the canvas: Ctrl and the wheel.
 - Anything long in a `notebook` or `view` scrolls when the mouse is over it.
 - Drag the bottom right corner of a `notebook`, `note`, `view` or `scope` to resize it. Double-click
   the corner to let it choose its own height again.
-- Delete: select a box or wire, press Delete.
+- Delete: choose some boxes or a wire, press Delete.
 - Open a patch, a notebook or a library box: double-click its title.
 - Box menu (right-click a box): rename, inspect its values, delete, save to library,
   detach, show on parent, restart (library boxes), folded and run all
