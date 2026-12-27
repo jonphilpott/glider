@@ -1,0 +1,286 @@
+// engine.cpp
+//
+// Everything happens in "waves". A wave is one instant of patch time: some boxes
+// wake up, and whatever they send ripples downstream until nothing is left to do.
+//
+// RUN ONCE. If one change reaches a box by two routes, the box runs once, after
+// both have arrived. The trick is to number ("rank") every box so that a box
+// always has a higher number than everything feeding it, then always run the
+// lowest-numbered waiting box first. This is called a "topological sort".
+//
+// EVENTS. A chord is three events at the same instant, so they share one wave.
+// They queue up at each input, and the box runs once per event.
+//
+// TIME. The screen refreshes about every 16 ms, which is far too coarse for
+// music. So each step() catches up on everything due since the last one, one wave
+// per due time, and each wave is told the exact time it was due. This is known as
+// "discrete event simulation".
+#include "engine.hpp"
+
+#include <algorithm>
+
+class Engine::Run : public Context {
+public:
+    Engine& engine;
+    Box* current = nullptr;
+    bool by_event = false;  // is the current box running because of an event?
+    double time;
+    Run(Engine& e, double t) : engine(e), time(t) {}
+    double now() const override { return time; }
+
+    void wake_at(double when) override {
+        // Always at least a little in the future. Otherwise a box that asked for
+        // "now" every time would keep us in this instant for ever.
+        engine.wakes[current] = std::max(when, time + 0.0005);
+    }
+
+    void emit(int output_key, Value v) override {
+        Flow flow = Flow::Auto;
+        for (const Port& p : current->outputs)
+            if (p.key == output_key) flow = p.flow;
+        bool event = flow == Flow::Event || (flow == Flow::Auto && by_event);
+
+        current->last_out[output_key] = v;
+        for (const Edge& e : engine.nodes[current].edges) {
+            if (e.out_key != output_key) continue;
+            if (e.delayed)
+                engine.later.push_back({e.to, e.in_key, v, event});
+            else
+                engine.deliver(e.to, e.in_key, v, event);
+        }
+    }
+};
+
+void Engine::deliver(Box* to, int in_key, const Value& v, bool event) {
+    Node& node = nodes[to];
+    if (event) {
+        node.events[in_key].push_back(v);  // join the queue
+    } else {
+        to->held[in_key] = v;  // replace whatever was there
+        node.values.insert(in_key);
+    }
+    for (const Port& p : to->inputs)
+        if (p.key == in_key && p.triggers) pending.insert({node.rank, to});
+}
+
+// Gather every ordinary box, including those buried inside sub-patches.
+void Engine::collect(Patch& p) {
+    for (auto& b : p.boxes) {
+        if (Patch* in = b->inner())
+            collect(*in);
+        else if (b->type_name != "in" && b->type_name != "out") {
+            nodes[b.get()] = {};
+            order.push_back(b.get());
+        }
+    }
+}
+
+// Follow one wire until it reaches real boxes, stepping into and out of patches.
+void Engine::resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_key,
+                     std::set<std::pair<Box*, int>>& seen) {
+    Box* to = p.find(w.to_box);
+    if (!to) return;
+    // Guard against a loop made only of pass-through ports, which would recurse
+    // for ever.
+    if (!seen.insert({to, w.to_key}).second) return;
+
+    if (Patch* inside = to->inner()) {
+        // Entering a patch: the port key is the id of the "in" box inside.
+        for (const Wire& next : inside->wires)
+            if (next.from_box == w.to_key) resolve(*inside, next, out, out_key, seen);
+    } else if (to->type_name == "out") {
+        // Leaving a patch: carry on from the matching port on the outside.
+        PatchBox* owner = p.owner;
+        if (!owner || !owner->parent) return;  // an "out" in the top patch goes nowhere
+        for (const Wire& next : owner->parent->wires)
+            if (next.from_box == owner->id && next.from_key == to->id)
+                resolve(*owner->parent, next, out, out_key, seen);
+    } else {
+        out.push_back({out_key, to, w.to_key});
+    }
+}
+
+// "Depth-first search": walk downstream as far as possible before backing up.
+// If we meet a box that is still in progress, we have gone round in a circle,
+// so that edge is marked "delayed" to break the loop.
+void Engine::visit(Box* b, std::vector<Box*>& finished) {
+    Node& n = nodes[b];
+    n.visit = 1;
+    for (Edge& e : n.edges) {
+        int state = nodes[e.to].visit;
+        if (state == 1) e.delayed = true;
+        if (state == 0) visit(e.to, finished);
+    }
+    n.visit = 2;
+    finished.push_back(b);
+}
+
+void Engine::rebuild(Patch& root) {
+    // 1. Forget the old graph. Values waiting on a loop, and wake-up requests, are
+    //    kept only if their box still exists.
+    std::vector<Delivery> old_later = std::move(later);
+    later.clear();
+    nodes.clear();
+    order.clear();
+    pending.clear();
+
+    // 2. Find all the real boxes.
+    collect(root);
+
+    // 3. Work out where each box's wires really end up. We need each box's
+    //    enclosing patch, so walk the patches again.
+    std::vector<Patch*> patches{&root};
+    for (size_t i = 0; i < patches.size(); ++i) {
+        Patch& p = *patches[i];
+        for (auto& b : p.boxes)
+            if (b->inner()) patches.push_back(b->inner());
+        for (const Wire& w : p.wires) {
+            Box* from = p.find(w.from_box);
+            if (!from || !nodes.count(from)) continue;  // pass-throughs are handled by resolve
+            std::set<std::pair<Box*, int>> seen;
+            resolve(p, w, nodes[from].edges, w.from_key, seen);
+        }
+    }
+
+    // 4. Topological sort. Boxes finish in "furthest downstream first" order,
+    //    so numbering them backwards gives sources the lowest ranks.
+    std::vector<Box*> finished;
+    for (Box* b : order)
+        if (nodes[b].visit == 0) visit(b, finished);
+    int rank = 0;
+    for (auto it = finished.rbegin(); it != finished.rend(); ++it) nodes[*it].rank = rank++;
+
+    // 5. A freshly plugged wire gets the source's latest value straight away,
+    //    which makes exploring much nicer. Bangs are events, so they aren't
+    //    replayed, and nor is any output that declares itself an event.
+    decltype(known) current;
+    for (Box* from : order) {
+        for (const Edge& e : nodes[from].edges) {
+            auto link = std::make_pair(std::make_pair(from, e.out_key), std::make_pair(e.to, e.in_key));
+            current.insert(link);
+            auto last = from->last_out.find(e.out_key);
+            bool event = false;
+            for (const Port& p : from->outputs)
+                if (p.key == e.out_key) event = p.flow == Flow::Event;
+            if (!known.count(link) && !event && last != from->last_out.end() && !last->second.is_bang())
+                later.push_back({e.to, e.in_key, last->second, false});
+        }
+    }
+    known = std::move(current);
+    for (auto& d : old_later)
+        if (nodes.count(d.to)) later.push_back(d);
+    for (auto it = wakes.begin(); it != wakes.end();)
+        it = nodes.count(it->first) ? std::next(it) : wakes.erase(it);
+}
+
+void Engine::step(double now) {
+    if (!started) {
+        started = true;
+        last_real = time = now;
+    }
+    // If the program was asleep (laptop closed, window hidden), treat it as a
+    // pause. Otherwise a fast clock would try to catch up on hours of ticks.
+    const double longest_gap = 0.25;
+    double end = time + std::clamp(now - last_real, 0.0, longest_gap);
+    last_real = now;
+
+    // 1. Everything that was due since last time, earliest first.
+    while (true) {
+        double due = end;
+        bool found = false;
+        for (auto& w : wakes)
+            if (w.second <= due) {
+                due = w.second;
+                found = true;
+            }
+        if (!found) break;
+        // Boxes due at the same moment share a wave.
+        std::vector<Box*> woken;
+        for (Box* b : order) {
+            auto it = wakes.find(b);
+            if (it != wakes.end() && it->second <= due) {
+                woken.push_back(b);
+                wakes.erase(it);
+            }
+        }
+        wave(std::max(due, time), woken);
+    }
+
+    // 2. Then anything the user just did, which is happening right now.
+    std::vector<Box*> fired;
+    for (Box* b : order)
+        if (b->fire) {
+            b->fire = false;
+            fired.push_back(b);
+        }
+    if (!fired.empty() || !later.empty()) wave(end, fired);
+    time = end;
+}
+
+void Engine::wave(double at, const std::vector<Box*>& woken) {
+    time = at;
+    Run run(*this, at);
+
+    // 1. Deliver anything a loop held over from the last wave.
+    std::vector<Delivery> arriving = std::move(later);
+    later.clear();
+    for (auto& d : arriving) deliver(d.to, d.in_key, d.value, d.event);
+
+    // 2. Let the sources speak.
+    for (Box* b : woken) {
+        run.current = b;
+        run.by_event = false;
+        b->wake(run);
+    }
+
+    // 3. Run waiting boxes, lowest rank first. Running one may add more, but only
+    //    ever with a higher rank, so each box runs its whole queue in one go.
+    while (!pending.empty()) {
+        Box* b = pending.begin()->second;
+        pending.erase(pending.begin());
+        run_box(b, run);
+    }
+
+    // 4. Events left at "store only" inputs never ran anything: keep the last.
+    for (auto& entry : nodes) {
+        for (auto& queue : entry.second.events)
+            if (!queue.second.empty()) entry.first->held[queue.first] = queue.second.back();
+        entry.second.events.clear();
+        entry.second.values.clear();
+    }
+}
+
+// Run one box as many times as it has events waiting (or once, for plain values).
+//
+// The queues are read in step: run 1 gets the first event from EVERY input, run 2
+// the second, and so on. So a chord sent to two inputs by two routes still pairs
+// up note by note.
+void Engine::run_box(Box* b, Run& run) {
+    Node& node = nodes[b];
+    std::set<int> values = std::move(node.values);
+    std::map<int, std::vector<Value>> events = std::move(node.events);
+    node.values.clear();
+    node.events.clear();
+
+    size_t runs = 1;
+    for (const Port& p : b->inputs)
+        if (p.triggers && events.count(p.key)) runs = std::max(runs, events[p.key].size());
+
+    for (size_t i = 0; i < runs; ++i) {
+        b->arrived.clear();
+        if (i == 0) b->arrived = values;
+        run.by_event = false;
+        for (auto& queue : events) {
+            if (i >= queue.second.size()) continue;
+            b->held[queue.first] = queue.second[i];
+            b->arrived.insert(queue.first);
+            run.by_event = true;
+        }
+        run.current = b;
+        b->process(run);
+    }
+    b->arrived.clear();
+    // A "store only" input may have had more events than we had runs.
+    for (auto& queue : events)
+        if (queue.second.size() > runs) b->held[queue.first] = queue.second.back();
+}

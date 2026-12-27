@@ -1,0 +1,213 @@
+#include "app.hpp"
+
+#include "imgui_stdlib.h"
+#include "theme.hpp"
+
+// Anything that would throw work away goes through here first.
+void App::start(Action a) {
+    if (doc.dirty) {
+        waiting = a;
+        ask_discard = true;
+    } else {
+        perform(a);
+    }
+}
+
+void App::perform(Action a) {
+    if (a == Action::New) {
+        doc.clear();
+        views = {View{}};
+        current = 0;
+    } else if (a == Action::Open) {
+        saving = false;
+        path_text = "patches/";
+        ask_path = true;
+    } else if (a == Action::Quit) {
+        quit = true;
+    }
+}
+
+void App::request_quit() { start(Action::Quit); }
+
+void App::save() {
+    if (doc.path.empty()) save_as();
+    else doc.save(doc.path);
+}
+
+void App::save_as() {
+    saving = true;
+    path_text = doc.path.empty() ? "patches/untitled.glider" : doc.path;
+    ask_path = true;
+}
+
+void App::open_tab(std::vector<int> route) {
+    for (size_t i = 0; i < views.size(); ++i)
+        if (views[i].route == route) {
+            select = (int)i;
+            return;
+        }
+    View v;
+    v.route = std::move(route);
+    views.push_back(v);
+    select = (int)views.size() - 1;
+}
+
+// The top bar: mark, serif title, pill buttons, the file name, and an ink rule.
+void App::draw_header() {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    draw_glider(draw, ImVec2(at.x + 4, at.y + 2), 24, theme().ink);
+    ImGui::Dummy(ImVec2(32, 28));
+    ImGui::SameLine();
+    ImGui::PushFont(fonts().serif, 22);
+    ImGui::TextUnformatted("Glider");
+    ImGui::PopFont();
+    ImGui::SameLine(0, 24);
+    if (pill("New")) start(Action::New);
+    ImGui::SameLine();
+    if (pill("Open...")) start(Action::Open);
+    ImGui::SameLine();
+    if (pill("Save")) save();
+    ImGui::SameLine();
+    if (pill("Save as...")) save_as();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!doc.can_undo());
+    if (pill("Undo")) doc.undo();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!doc.can_redo());
+    if (pill("Redo")) doc.redo();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (pill(is_dark() ? "Light" : "Dark")) set_dark(!is_dark());
+
+    ImGui::SameLine(0, 24);
+    ImGui::PushFont(fonts().italic, 0);
+    ImGui::TextDisabled("%s%s", doc.path.empty() ? "untitled" : doc.path.c_str(), doc.dirty ? "  (unsaved)" : "");
+    if (!doc.error.empty()) {
+        ImGui::SameLine(0, 24);
+        ImGui::Text("Problem: %s", doc.error.c_str());
+    }
+    ImGui::PopFont();
+
+    // The rule under the header, right across the window.
+    float y = ImGui::GetCursorScreenPos().y + 2;
+    ImVec2 window = ImGui::GetWindowPos();
+    draw->AddLine(ImVec2(window.x, y), ImVec2(window.x + ImGui::GetWindowWidth(), y), theme().ink);
+    ImGui::Dummy(ImVec2(0, 6));
+}
+
+void App::frame(double now) {
+    doc.step(now);
+
+    // --- keyboard shortcuts ---
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) save();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) start(Action::Open);
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal)) start(Action::New);
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal)) set_dark(!is_dark());
+    // While typing, Ctrl+Z belongs to the text field.
+    if (!ImGui::GetIO().WantTextInput) {
+        const ImGuiInputFlags held = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, held)) doc.undo();
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, held)) doc.redo();
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, held)) doc.redo();
+    }
+
+    // --- one window filling the screen ---
+    ImGuiViewport* screen = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(screen->WorkPos);
+    ImGui::SetNextWindowSize(screen->WorkSize);
+    ImGui::Begin("main", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+    draw_header();
+
+    // --- tabs ---
+    // Close tabs whose patch box has gone (deleted, or a different file opened).
+    for (size_t i = views.size(); i-- > 1;)
+        if (!follow(*doc.root, views[i].route)) views.erase(views.begin() + i);
+
+    int opened = 0;
+    std::vector<int> opened_from;
+    if (ImGui::BeginTabBar("tabs")) {
+        int close = -1;
+        for (size_t i = 0; i < views.size(); ++i) {
+            View& view = views[i];
+            std::string label = "top";
+            for (size_t n = 0; n < view.route.size(); ++n) label += " / " + std::to_string(view.route[n]);
+            if (Patch* p = follow(*doc.root, view.route))
+                if (p->owner && !p->owner->library.empty()) label += " " + p->owner->library;
+            // The part after ### is the tab's identity, so renaming is harmless.
+            label += "###tab";
+            for (int id : view.route) label += "." + std::to_string(id);
+
+            bool keep = true;
+            ImGuiTabItemFlags flags = select == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
+            if (ImGui::BeginTabItem(label.c_str(), i == 0 ? nullptr : &keep, flags)) {
+                current = (int)i;
+                if (Patch* p = follow(*doc.root, view.route)) {
+                    ImGui::BeginChild("canvas", ImVec2(0, 0), ImGuiChildFlags_None,
+                                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                    opened = draw_canvas(doc, *p, view);
+                    if (opened) opened_from = view.route;
+                    ImGui::EndChild();
+                }
+                ImGui::EndTabItem();
+            }
+            if (!keep) close = (int)i;
+        }
+        select = -1;
+        if (close > 0) views.erase(views.begin() + close);
+        ImGui::EndTabBar();
+    }
+    if (opened) {
+        opened_from.push_back(opened);
+        open_tab(opened_from);
+    }
+
+    // --- dialogs ---
+    if (ask_discard) {
+        ImGui::OpenPopup("Unsaved changes");
+        ask_discard = false;
+    }
+    if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Throw away the changes to this patch?");
+        if (ImGui::Button("Discard")) {
+            ImGui::CloseCurrentPopup();
+            perform(waiting);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if (ask_path) {
+        ImGui::OpenPopup("File");
+        ask_path = false;
+    }
+    if (ImGui::BeginPopupModal("File", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(saving ? "Save patch as:" : "Open patch:");
+        ImGui::SetNextItemWidth(400);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool ok = ImGui::InputText("##path", &path_text, ImGuiInputTextFlags_EnterReturnsTrue);
+        ok |= ImGui::Button(saving ? "Save" : "Open");
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ok) {
+            if (saving) {
+                doc.save(path_text);
+            } else if (doc.open(path_text)) {
+                views = {View{}};
+                current = 0;
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::End();
+
+    // One undo step per action: wait until the mouse is up and no field is being
+    // edited, so a whole drag or a whole word counts as one.
+    if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) doc.checkpoint();
+}

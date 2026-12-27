@@ -1,0 +1,456 @@
+// canvas.cpp
+//
+// Dear ImGui is an "immediate mode" toolkit: there are no button or window
+// objects that live between frames. Every frame we describe the whole screen
+// again from our own data, and ImGui tells us what was clicked.
+//
+// Two kinds of coordinates appear here:
+//   patch coordinates  - where a box is saved; unaffected by scrolling or zoom
+//   screen coordinates - pixels in the window
+//   screen = canvas_origin + pan + patch * zoom
+#include "canvas.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+#include "imgui_stdlib.h"
+#include "theme.hpp"
+
+namespace {
+
+struct Rect {
+    ImVec2 min, max;
+    bool contains(ImVec2 p) const { return p.x >= min.x && p.x < max.x && p.y >= min.y && p.y < max.y; }
+};
+
+struct PortHit {
+    int box, key;
+    bool output;
+    ImVec2 pos;
+    std::string name;
+    Type type;
+};
+
+ImVec2 operator+(ImVec2 a, ImVec2 b) { return ImVec2(a.x + b.x, a.y + b.y); }
+ImVec2 operator-(ImVec2 a, ImVec2 b) { return ImVec2(a.x - b.x, a.y - b.y); }
+ImVec2 operator*(ImVec2 a, float s) { return ImVec2(a.x * s, a.y * s); }
+
+// Wires are Bezier curves: two end points plus two "control points" that pull
+// the line straight down out of an output and straight down into an input.
+void curve_points(ImVec2 a, ImVec2 b, float zoom, ImVec2 out[4]) {
+    float pull = std::max(30 * zoom, std::fabs(b.y - a.y) * 0.5f);
+    out[0] = a;
+    out[1] = ImVec2(a.x, a.y + pull);
+    out[2] = ImVec2(b.x, b.y - pull);
+    out[3] = b;
+}
+
+// Draw a wire. `dash` and `gap` are in pixels; gap 0 means a solid line.
+void draw_curve(ImDrawList* draw, const ImVec2 c[4], ImU32 colour, float thick, float dash, float gap) {
+    if (gap <= 0) {
+        draw->AddBezierCubic(c[0], c[1], c[2], c[3], colour, thick);
+        return;
+    }
+    // Walk along the curve in small steps, drawing only during the "dash" part
+    // of each dash-plus-gap cycle.
+    ImVec2 last = c[0];
+    float travelled = 0;
+    for (int i = 1; i <= 120; ++i) {
+        float t = i / 120.0f, u = 1 - t;
+        ImVec2 q = c[0] * (u * u * u) + c[1] * (3 * u * u * t) + c[2] * (3 * u * t * t) + c[3] * (t * t * t);
+        float length = std::hypot(q.x - last.x, q.y - last.y);
+        if (std::fmod(travelled, dash + gap) < dash) draw->AddLine(last, q, colour, thick);
+        travelled += length;
+        last = q;
+    }
+}
+
+// Is `p` close to the curve? Test a series of short points along it.
+bool near_curve(ImVec2 p, const ImVec2 c[4], float within) {
+    for (int i = 0; i <= 40; ++i) {
+        float t = i / 40.0f, u = 1 - t;
+        // The cubic Bezier formula: a weighted blend of the four points.
+        ImVec2 q = c[0] * (u * u * u) + c[1] * (3 * u * u * t) + c[2] * (3 * u * t * t) + c[3] * (t * t * t);
+        float dx = q.x - p.x, dy = q.y - p.y;
+        if (dx * dx + dy * dy < within * within) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+Patch* follow(Patch& root, const std::vector<int>& route) {
+    Patch* p = &root;
+    for (int id : route) {
+        Box* b = p->find(id);
+        if (!b || !b->inner()) return nullptr;
+        p = b->inner();
+    }
+    return p;
+}
+
+int draw_canvas(Document& doc, Patch& patch, View& view) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    const ImVec2 mouse = io.MousePos;
+    const float z = view.zoom;
+    int open_request = 0;
+    bool edited = false;  // did anything change that needs saving?
+    Patch* edited_inside = nullptr;  // the same, for a patch box shown on this canvas
+
+    auto to_screen = [&](float x, float y) { return origin + view.pan + ImVec2(x, y) * z; };
+    auto to_patch = [&](ImVec2 s) { return (s - origin - view.pan) * (1.0f / z); };
+
+    // --- 1. Paper and dot grid ----------------------------------------------
+    draw->AddRectFilled(origin, origin + area, theme().paper);
+    float step = 24 * z;
+    for (float x = std::fmod(view.pan.x, step); x < area.x; x += step)
+        for (float y = std::fmod(view.pan.y, step); y < area.y; y += step)
+            draw->AddRectFilled(origin + ImVec2(x, y), origin + ImVec2(x + 1.5f, y + 1.5f), theme().line);
+    if (patch.boxes.empty()) {
+        // Something friendlier than a blank page.
+        ImVec2 centre = origin + area * 0.5f;
+        draw_glider(draw, centre - ImVec2(60, 80), 120, theme().line);
+        ImGui::PushFont(fonts().italic, 0);
+        const char* hint = "Double-click to add a box.";
+        draw->AddText(centre + ImVec2(-ImGui::CalcTextSize(hint).x / 2, 60), theme().ink3, hint);
+        ImGui::PopFont();
+    }
+
+    // --- 2. Boxes -----------------------------------------------------------
+    // A box's size isn't known until its contents have been laid out, but its
+    // background must appear underneath them. "Channels" let us draw the
+    // contents first on layer 1, then the background on layer 0.
+    std::map<int, Rect> rects;
+    std::vector<PortHit> ports;
+
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * z);
+    const ImGuiStyle style = ImGui::GetStyle();  // a copy, so we can scale from it
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, style.FramePadding * z);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.ItemSpacing * z);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, style.ItemInnerSpacing * z);
+
+    for (auto& owned : patch.boxes) {
+        Box& box = *owned;
+        // PushID keeps widgets with the same label in different boxes apart.
+        ImGui::PushID(box.id);
+        ImVec2 top_left = to_screen(box.x, box.y);
+        ImVec2 pad(12 * z, 8 * z);
+
+        draw->ChannelsSplit(2);
+        draw->ChannelsSetCurrent(1);
+        ImGui::SetCursorScreenPos(top_left + pad);
+        ImGui::BeginGroup();
+        // Title in bold; a library patch adds its name in quiet italics.
+        float size = ImGui::GetStyle().FontSizeBase * z;
+        ImGui::PushFont(fonts().bold, size);
+        ImGui::TextUnformatted(box.type_name.c_str());
+        ImGui::PopFont();
+        if (auto* pb = dynamic_cast<PatchBox*>(&box))
+            if (!pb->library.empty()) {
+                ImGui::PushFont(fonts().italic, size);
+                ImGui::PushStyleColor(ImGuiCol_Text, theme().ink3);
+                ImGui::TextUnformatted(pb->library.c_str());
+                ImGui::PopStyleColor();
+                ImGui::PopFont();
+            }
+        bool face_changed = box.draw_face(z);
+        if (auto* pb = dynamic_cast<PatchBox*>(&box)) {
+            // Settings that came from "param" boxes inside.
+            for (auto& s : pb->settings) {
+                ImGui::PushID(s.name.c_str());
+                ImGui::SetNextItemWidth(90 * z);
+                if (auto* n = s.value.number()) {
+                    double d = *n;
+                    if (ImGui::DragScalar(s.name.c_str(), ImGuiDataType_Double, &d, 0.1f, nullptr, nullptr, "%g")) {
+                        s.value = d;
+                        edited = true;
+                    }
+                    underline(90 * z);
+                } else if (auto* t = s.value.text()) {
+                    std::string text = *t;
+                    if (ImGui::InputText(s.name.c_str(), &text)) {
+                        s.value = text;
+                        edited = true;
+                    }
+                    underline(90 * z);
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndGroup();
+        ImVec2 content = ImGui::GetItemRectSize();
+
+        // Wide enough for the contents and for all the ports.
+        size_t most_ports = std::max(box.inputs.size(), box.outputs.size());
+        float width = std::max({content.x + pad.x * 2, 70 * z, (most_ports + 1) * 22 * z});
+        Rect r{top_left, top_left + ImVec2(width, content.y + pad.y * 2)};
+        rects[box.id] = r;
+
+        draw->ChannelsSetCurrent(0);
+        bool selected = view.selected_box == box.id;
+        draw->AddRectFilled(r.min, r.max, theme().paper, 14 * z);
+        // Selection is shown by a heavier outline, not by colour.
+        draw->AddRect(r.min, r.max, theme().ink, 14 * z, 0, selected ? 2.5f : 1.0f);
+        draw->ChannelsMerge();
+
+        // Spread the ports evenly: inputs on the top edge, outputs on the bottom.
+        auto place = [&](const std::vector<Port>& list, bool output) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                ImVec2 pos(r.min.x + width * (i + 1) / (list.size() + 1), output ? r.max.y : r.min.y);
+                ports.push_back({box.id, list[i].key, output, pos, list[i].name, list[i].type});
+                // An open circle that fills under the mouse. A grey ring marks a
+                // "store only" input.
+                ImVec2 d = mouse - pos;
+                bool over = d.x * d.x + d.y * d.y < 81 * z * z;
+                bool quiet = !output && !list[i].triggers;
+                draw->AddCircleFilled(pos, 4.5f * z, over ? theme().ink : theme().paper);
+                draw->AddCircle(pos, 4.5f * z, quiet ? theme().ink3 : theme().ink, 0, 1.2f);
+            }
+        };
+        place(box.inputs, false);
+        place(box.outputs, true);
+        ImGui::PopID();
+
+        if (face_changed) {
+            // Widgets on a patch box's face belong to the patch INSIDE. For a
+            // library patch the value is just this copy's, so the shared
+            // version is left alone.
+            auto* pb = dynamic_cast<PatchBox*>(&box);
+            if (!pb) {
+                box.fire = true;  // let the box act on its new setting
+                edited = true;
+            } else if (pb->library.empty()) {
+                edited_inside = pb->inner();
+            }
+        }
+    }
+    ImGui::PopStyleVar(3);
+    ImGui::PopFont();
+
+    // ImGui asks that a moved cursor is followed by an item, even an empty one.
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(ImVec2(0, 0));
+
+    // --- 3. Wires -----------------------------------------------------------
+    auto port_at = [&](int box, int key, bool output) -> const PortHit* {
+        for (auto& p : ports)
+            if (p.box == box && p.key == key && p.output == output) return &p;
+        return nullptr;
+    };
+    const Wire* wire_under_mouse = nullptr;
+    for (const Wire& w : patch.wires) {
+        const PortHit* a = port_at(w.from_box, w.from_key, true);
+        const PortHit* b = port_at(w.to_box, w.to_key, false);
+        if (!a || !b) continue;
+        ImVec2 c[4];
+        curve_points(a->pos, b->pos, z, c);
+        bool selected = view.wire_selected && view.selected_wire == w;
+        // Cables carrying events are dotted; everything else is a solid line.
+        bool event = carries_events(patch, w);
+        draw_curve(draw, c, theme().ink, (selected ? 3.0f : 1.4f) * z, 2 * z, event ? 4 * z : 0);
+        if (near_curve(mouse, c, 6)) wire_under_mouse = &w;
+    }
+
+    // --- 4. What is under the mouse? ---------------------------------------
+    bool hovered = ImGui::IsWindowHovered();
+    bool on_widget = ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive();
+
+    const PortHit* port_hit = nullptr;
+    for (auto& p : ports) {
+        ImVec2 d = mouse - p.pos;
+        if (d.x * d.x + d.y * d.y < 81 * z * z) port_hit = &p;
+    }
+    int box_hit = 0;
+    for (auto& owned : patch.boxes)  // later boxes are drawn on top, so they win
+        if (rects[owned->id].contains(mouse)) box_hit = owned->id;
+
+    if (hovered && port_hit) ImGui::SetTooltip("%s", port_hit->name.c_str());
+
+    // --- 5. Mouse -----------------------------------------------------------
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        view.moved = false;
+        view.wire_selected = false;
+        if (port_hit) {
+            view.drag = View::Drag::Wire;
+            view.from_output = port_hit->output;
+            view.pending = port_hit->output ? Wire{port_hit->box, port_hit->key, 0, 0}
+                                            : Wire{0, 0, port_hit->box, port_hit->key};
+        } else if (box_hit) {
+            view.selected_box = box_hit;
+            if (!on_widget) view.drag = View::Drag::Box;
+        } else if (wire_under_mouse) {
+            view.wire_selected = true;
+            view.selected_wire = *wire_under_mouse;
+            view.selected_box = 0;
+        } else {
+            view.selected_box = 0;
+            view.drag = View::Drag::Pan;
+        }
+    }
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) view.drag = View::Drag::Pan;
+
+    bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+    ImVec2 delta = io.MouseDelta;
+    if (down && view.drag == View::Drag::Pan) view.pan = view.pan + delta;
+    if (down && view.drag == View::Drag::Box && (delta.x != 0 || delta.y != 0)) {
+        if (Box* b = patch.find(view.selected_box)) {
+            b->x += delta.x / z;
+            b->y += delta.y / z;
+            view.moved = true;
+        }
+    }
+    if (view.drag == View::Drag::Wire) {
+        ImVec2 a = mouse, b = mouse;
+        if (view.from_output) {
+            if (auto* p = port_at(view.pending.from_box, view.pending.from_key, true)) a = p->pos;
+        } else if (auto* p = port_at(view.pending.to_box, view.pending.to_key, false)) {
+            b = p->pos;
+        }
+        ImVec2 c[4];
+        curve_points(a, b, z, c);
+        draw_curve(draw, c, theme().ink3, 1.4f * z, 4 * z, 4 * z);
+    }
+    if (!down) {
+        if (view.drag == View::Drag::Wire && port_hit && port_hit->output != view.from_output) {
+            Wire w = view.pending;
+            if (view.from_output) {
+                w.to_box = port_hit->box;
+                w.to_key = port_hit->key;
+            } else {
+                w.from_box = port_hit->box;
+                w.from_key = port_hit->key;
+            }
+            if (patch.connect(w)) edited = true;
+        }
+        // Moving boxes matters: left-to-right order decides patch port order.
+        if (view.drag == View::Drag::Box && view.moved) edited = true;
+        view.drag = View::Drag::None;
+    }
+
+    // Zoom with the wheel, keeping the point under the mouse where it is.
+    if (hovered && io.MouseWheel != 0 && !ImGui::IsAnyItemActive()) {
+        ImVec2 keep = to_patch(mouse);
+        view.zoom = std::clamp(view.zoom * std::pow(1.1f, io.MouseWheel), 0.4f, 2.5f);
+        view.pan = mouse - origin - keep * view.zoom;
+    }
+
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !on_widget && !port_hit) {
+        Box* b = patch.find(box_hit);
+        auto* pb = dynamic_cast<PatchBox*>(b);
+        if (pb && pb->missing.empty()) {
+            open_request = b->id;
+        } else if (!box_hit && !wire_under_mouse) {
+            view.popup_at = to_patch(mouse);
+            view.filter.clear();
+            ImGui::OpenPopup("add box");
+        }
+        view.drag = View::Drag::None;
+    }
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        if (box_hit) {
+            view.selected_box = view.menu_box = box_hit;
+            view.library_name.clear();
+            ImGui::OpenPopup("box menu");
+        } else {
+            view.popup_at = to_patch(mouse);
+            view.filter.clear();
+            ImGui::OpenPopup("add box");
+        }
+    }
+
+    // --- 6. Delete key ------------------------------------------------------
+    // WantTextInput is true while typing, when Delete should edit the text.
+    int delete_box = 0;
+    if (ImGui::IsWindowFocused() && !io.WantTextInput &&
+        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+        if (view.wire_selected) {
+            patch.disconnect(view.selected_wire);
+            view.wire_selected = false;
+            edited = true;
+        } else {
+            delete_box = view.selected_box;
+        }
+    }
+
+    // --- 7. Popup menus -----------------------------------------------------
+    if (ImGui::BeginPopup("add box")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool enter = ImGui::InputText("##filter", &view.filter, ImGuiInputTextFlags_EnterReturnsTrue);
+        auto matches = [&](const std::string& name) { return name.find(view.filter) != std::string::npos; };
+        std::string chosen;
+        bool from_library = false;
+
+        for (const std::string& name : box_types())
+            if (matches(name)) {
+                if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) chosen = name;
+            }
+        std::vector<std::string> library = doc.library_names();
+        if (!library.empty()) ImGui::SeparatorText("library");
+        for (const std::string& name : library)
+            if (matches(name)) {
+                ImGui::PushID("library");
+                if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) {
+                    chosen = name;
+                    from_library = true;
+                }
+                ImGui::PopID();
+            }
+
+        if (!chosen.empty()) {
+            Box* added = from_library ? doc.add_from_library(patch, chosen) : patch.add(make_box(chosen));
+            if (added) {
+                added->x = view.popup_at.x;
+                added->y = view.popup_at.y;
+                view.selected_box = added->id;
+                edited = true;
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (ImGui::BeginPopup("box menu")) {
+        Box* b = patch.find(view.menu_box);
+        if (b) {
+            if (auto* pb = dynamic_cast<PatchBox*>(b)) {
+                if (pb->missing.empty() && ImGui::Selectable("open")) open_request = pb->id;
+                if (pb->library.empty()) {
+                    ImGui::SetNextItemWidth(150);
+                    bool enter = ImGui::InputTextWithHint("##lib", "library name", &view.library_name,
+                                                          ImGuiInputTextFlags_EnterReturnsTrue);
+                    ImGui::SameLine();
+                    if ((ImGui::Button("save to library") || enter) && !view.library_name.empty()) {
+                        doc.save_to_library(patch, *pb, view.library_name);
+                        ImGui::CloseCurrentPopup();
+                    }
+                } else if (pb->missing.empty() && ImGui::Selectable("detach from library")) {
+                    doc.detach_from_library(patch, *pb);
+                }
+            }
+            if (patch.owner && (!b->inner())) {
+                bool shown = patch.face_box == b->id;
+                if (ImGui::MenuItem("show on parent", nullptr, shown)) {
+                    patch.face_box = shown ? 0 : b->id;
+                    edited = true;
+                }
+            }
+            if (ImGui::Selectable("delete")) delete_box = b->id;
+        }
+        ImGui::EndPopup();
+    }
+
+    // --- 8. Apply changes ---------------------------------------------------
+    if (edited_inside) doc.changed(*edited_inside);
+    // Deleting is left until last, so nothing above holds a dead pointer.
+    if (delete_box && patch.find(delete_box)) {
+        patch.remove(delete_box);
+        view.selected_box = 0;
+        edited = true;
+    }
+    if (edited) doc.changed(patch);
+    return open_request;
+}

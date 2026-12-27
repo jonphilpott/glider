@@ -1,0 +1,60 @@
+// value.hpp - the things that travel down wires.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <variant>
+#include <vector>
+
+// A "bang" carries no data. It just means "go now" (borrowed from Pure Data).
+struct Bang {};
+
+// A 2D block of cells, stored row by row in one long array ("row-major order").
+// The cell at column x, row y lives at index  y * width + x.
+struct Grid {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> cells;
+};
+
+struct Value;
+using List = std::vector<Value>;
+
+// Lists and grids can be big, and one output may feed many boxes. So we pass
+// around a shared_ptr (a pointer that counts its users and frees the data when
+// the last one goes away) instead of copying the data down every wire. They are
+// "const" so that one box cannot change data another box is still looking at.
+using ListPtr = std::shared_ptr<const List>;
+using GridPtr = std::shared_ptr<const Grid>;
+
+// std::variant is a "tagged union": it holds exactly ONE of these types at a
+// time and remembers which one. It is a safe version of a C union.
+struct Value {
+    std::variant<Bang, double, std::string, ListPtr, GridPtr> data;
+
+    Value() : data(Bang{}) {}
+    Value(Bang b) : data(b) {}
+    Value(double d) : data(d) {}
+    Value(const char* s) : data(std::string(s)) {}
+    Value(std::string s) : data(std::move(s)) {}
+    Value(ListPtr l) : data(std::move(l)) {}
+    Value(GridPtr g) : data(std::move(g)) {}
+
+    // These return a pointer to the contents if the value is that type,
+    // otherwise nullptr. So  `if (auto* n = v.number())`  reads nicely.
+    const double* number() const { return std::get_if<double>(&data); }
+    const std::string* text() const { return std::get_if<std::string>(&data); }
+    const ListPtr* list() const { return std::get_if<ListPtr>(&data); }
+    const GridPtr* grid() const { return std::get_if<GridPtr>(&data); }
+    bool is_bang() const { return std::holds_alternative<Bang>(data); }
+};
+
+// The type written on a port. "Any" accepts (or produces) anything.
+enum class Type { Any, Bang, Number, Text, List, Grid };
+
+// May a wire run from an output of type `from` to an input of type `to`?
+inline bool can_connect(Type from, Type to) {
+    // A bang input treats any arriving value as "go", so it accepts everything.
+    return from == to || from == Type::Any || to == Type::Any || to == Type::Bang;
+}

@@ -1,0 +1,3 @@
+Dear ImGui v1.93.1 (https://github.com/ocornut/imgui)
+s7 commit 5597149 (https://cm-gitlab.stanford.edu/bil/s7.git)
+Unmodified copies, apart from the empty mus-config.h we added for s7.

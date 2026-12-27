@@ -1,0 +1,61 @@
+// engine.hpp - decides which boxes run, in what order, and at what time.
+#pragma once
+
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "patch.hpp"
+
+class Engine {
+public:
+    // Call after ANY change to boxes or wires (including inside sub-patches).
+    void rebuild(Patch& root);
+    // Bring the patch up to date with the real time `now`, in seconds.
+    void step(double now);
+
+private:
+    // One connection between two ordinary boxes. Patch, in and out boxes have
+    // already been "seen through", so the engine never deals with them.
+    struct Edge {
+        int out_key;
+        Box* to;
+        int in_key;
+        bool delayed = false;  // part of a loop: delivered in the NEXT wave
+    };
+    struct Node {
+        std::vector<Edge> edges;
+        int rank = 0;   // lower ranks run first
+        int visit = 0;  // used while sorting: 0 new, 1 in progress, 2 done
+        // What has arrived in this wave but not been processed yet:
+        std::set<int> values;                     // inputs with a new value
+        std::map<int, std::vector<Value>> events; // queued events, per input
+    };
+    struct Delivery {
+        Box* to;
+        int in_key;
+        Value value;
+        bool event;
+    };
+    class Run;  // the Context handed to boxes
+
+    std::map<Box*, Node> nodes;
+    std::vector<Box*> order;                 // the boxes in patch order
+    std::set<std::pair<int, Box*>> pending;  // (rank, box) - a sorted to-do list
+    std::vector<Delivery> later;
+    std::map<Box*, double> wakes;            // who asked to be woken, and when
+    // Connections that existed at the last rebuild, so we can spot new ones.
+    std::set<std::pair<std::pair<Box*, int>, std::pair<Box*, int>>> known;
+
+    bool started = false;
+    double last_real = 0;  // real time at the previous step
+    double time = 0;       // patch time: how far we have got
+
+    void collect(Patch& p);
+    void resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
+    void visit(Box* b, std::vector<Box*>& finished);
+    void deliver(Box* to, int in_key, const Value& v, bool event);
+    void wave(double at, const std::vector<Box*>& woken);
+    void run_box(Box* b, Run& run);
+};

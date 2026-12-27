@@ -1,0 +1,87 @@
+// document.hpp - the open patch, its library, and saving/loading.
+// Nothing here draws anything, so it can all be tested without a window.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "engine.hpp"
+#include "patch.hpp"
+
+struct s7_scheme;
+
+class Document {
+public:
+    explicit Document(std::string library_dir);
+    ~Document();
+    Document(const Document&) = delete;  // it owns a Scheme interpreter
+
+    std::unique_ptr<Patch> root;
+    std::string path;    // "" until saved or opened
+    std::string error;   // last problem or warning, for the status bar
+    bool dirty = false;  // unsaved changes?
+
+    void clear();
+    bool open(const std::string& file);
+    bool save(const std::string& file);
+    void step(double now);
+
+    // Tell the document that boxes, wires or settings in `where` were edited.
+    void changed(Patch& where);
+
+    // ---- undo ----
+    // Call when the user has finished doing something (let go of the mouse, left
+    // a text field). If anything changed since last time, that's one undo step.
+    void checkpoint();
+    bool undo();
+    bool redo();
+    bool can_undo() const { return at > 0; }
+    bool can_redo() const { return at + 1 < history.size(); }
+
+    // ---- the library of reusable patches ----
+    // Edits to library patches update every open copy at once, but only reach the
+    // disk when the document is saved.
+    std::vector<std::string> library_names() const;
+    bool save_to_library(Patch& parent, PatchBox& box, const std::string& name);
+    PatchBox* add_from_library(Patch& into, const std::string& name);
+    void detach_from_library(Patch& parent, PatchBox& box);
+
+    // ---- text form ----
+    std::string to_text(const Patch& p) const;
+    // `in_use` holds the library patches we are already inside, so that a patch
+    // can't contain itself and recurse for ever.
+    std::unique_ptr<Patch> from_text(const std::string& text, std::set<std::string> in_use);
+
+private:
+    // Everything needed to go back to an earlier moment, as text.
+    struct Snapshot {
+        std::string text;
+        std::map<std::string, std::string> library;
+    };
+
+    std::string library_dir;
+    s7_scheme* scheme;  // used only to READ patch files, for now
+    Engine engine;
+    bool stale = true;  // does the engine need rebuilding?
+
+    // Library patches in use, by name: our version, and what is on the disk.
+    std::map<std::string, std::string> library, on_disk;
+
+    std::vector<Snapshot> history;  // history[at] is the present
+    size_t at = 0;
+    bool unrecorded = false;  // changed since the last checkpoint?
+    Snapshot saved;           // as it was when last saved or opened
+
+    std::vector<std::string> warnings;  // collected while loading
+
+    std::string library_file(const std::string& name) const;
+    const std::string& library_text(const std::string& name);
+    void sync_library(PatchBox& edited);
+    Snapshot snapshot() const;
+    void start_history();
+    bool restore(const Snapshot& s);
+    void report_warnings();
+};

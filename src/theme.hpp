@@ -1,0 +1,39 @@
+// theme.hpp - every colour and font in one place.
+//
+// The look follows the BuddhaBox patch editor: black ink on white paper,
+// hairline rules, serif headings, no colour. Emphasis comes from weight, line
+// thickness and type. Dark mode is the same thing inverted.
+#pragma once
+
+#include "imgui.h"
+
+struct Theme {
+    ImU32 paper;  // background
+    ImU32 ink;    // text, outlines, wires
+    ImU32 ink2;   // secondary text
+    ImU32 ink3;   // quiet text, captions
+    ImU32 line;   // hairlines
+    ImU32 wash;   // barely-there fill for hover
+};
+
+// A font left as nullptr means "keep whatever is current", so everything still
+// works if a font file is missing (and in the tests, which load none).
+struct Fonts {
+    ImFont* sans = nullptr;
+    ImFont* bold = nullptr;
+    ImFont* serif = nullptr;
+    ImFont* italic = nullptr;
+};
+
+const Theme& theme();
+Fonts& fonts();
+bool is_dark();
+void set_dark(bool dark);  // also restyles Dear ImGui
+void load_fonts();         // call once, after ImGui::CreateContext()
+
+// Draw a hairline under the input box just submitted, `width` pixels wide.
+void underline(float width);
+// A rounded button that inverts when the mouse is over it.
+bool pill(const char* label);
+// The Glider mark: the five live cells of a Life glider.
+void draw_glider(ImDrawList* draw, ImVec2 top_left, float size, ImU32 colour);

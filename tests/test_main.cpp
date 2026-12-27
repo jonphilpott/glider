@@ -1,0 +1,525 @@
+// Tests run without a window:  make test
+#include <cstdio>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include "app.hpp"
+#include "theme.hpp"
+#include "imgui_internal.h"  // lets the test ask what the mouse is over
+
+static int failures = 0;
+#define CHECK(x) \
+    do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
+
+static Box* put(Patch& p, const char* type, float x = 0, float y = 0) {
+    Box* b = p.add(make_box(type));
+    b->x = x;
+    b->y = y;
+    return b;
+}
+static double held(Box* b, int key = 0) {
+    const Value* v = b->input(key);
+    return v && v->number() ? *v->number() : -999;
+}
+
+// Counts how often it runs.
+struct Probe : Box {
+    int runs = 0;
+    Probe() {
+        type_name = "view";
+        add_input("a", Type::Any);
+        add_input("b", Type::Any);
+        add_input("quiet", Type::Any, false);
+    }
+    void process(Context&) override { ++runs; }
+};
+
+static void test_run_once() {
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    Box* n = put(p, "number");
+    Box* add = put(p, "add");
+    Probe* probe = static_cast<Probe*>(p.add(std::make_unique<Probe>()));
+    // The same number reaches the probe directly AND through "add".
+    CHECK(p.connect({n->id, 0, add->id, 0}));
+    CHECK(p.connect({n->id, 0, add->id, 1}));
+    CHECK(p.connect({n->id, 0, probe->id, 0}));
+    CHECK(p.connect({add->id, 0, probe->id, 1}));
+    *n->setting("value") = 21.0;
+    d.changed(p);
+    d.step(0);
+    CHECK(probe->runs == 1);
+    CHECK(held(probe, 0) == 21 && held(probe, 1) == 42);
+
+    // A store-only input must not run the box.
+    Box* other = put(p, "number");
+    CHECK(p.connect({other->id, 0, probe->id, 2}));
+    d.changed(p);
+    d.step(1);
+    d.step(2);
+    CHECK(probe->runs == 1);
+}
+
+static void test_types_and_loops() {
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    Box* noise = put(p, "noise");
+    Box* add = put(p, "add");
+    CHECK(!p.connect({noise->id, 0, add->id, 0}));  // grid into number
+
+    // counter -> add -> counter is a loop. It must not hang.
+    Box* clock = put(p, "clock");
+    Box* counter = put(p, "counter");
+    p.connect({clock->id, 0, counter->id, 0});
+    p.connect({counter->id, 0, add->id, 0});
+    p.connect({add->id, 0, counter->id, 1});
+    d.changed(p);
+    for (int i = 0; i < 20; ++i) d.step(i * 0.1);
+    CHECK(true);
+}
+
+static PatchBox* make_doubler(Patch& p) {
+    auto* pb = static_cast<PatchBox*>(put(p, "patch"));
+    Patch& in = *pb->contents;
+    Box* i = put(in, "in", 0);
+    Box* k = put(in, "param", 100);
+    Box* add = put(in, "add", 0, 100);
+    Box* o = put(in, "out", 0, 200);
+    in.connect({i->id, 0, add->id, 0});
+    in.connect({k->id, 0, add->id, 1});
+    in.connect({add->id, 0, o->id, 0});
+    refresh_ports(p);
+    return pb;
+}
+
+static void test_patches_library_and_files() {
+    std::filesystem::remove_all("build/test-lib");
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    Box* n = put(p, "number");
+    PatchBox* a = make_doubler(p);
+    Box* view = put(p, "view");
+    CHECK(a->inputs.size() == 1 && a->outputs.size() == 1 && a->settings.size() == 1);
+    CHECK(p.connect({n->id, 0, a->id, a->inputs[0].key}));
+    CHECK(p.connect({a->id, a->outputs[0].key, view->id, 0}));
+    *n->setting("value") = 5.0;
+    a->settings[0].value = 100.0;
+    d.changed(p);
+    d.step(0);
+    d.step(1);
+    CHECK(held(view) == 105);
+
+    // Save and load again.
+    CHECK(d.save("build/test.glider"));
+    Document e("build/test-lib");
+    CHECK(e.open("build/test.glider"));
+    CHECK(e.to_text(*e.root) == d.to_text(*d.root));
+    e.step(0);
+    e.step(1);
+    CHECK(held(e.root->find(view->id)) == 105);
+
+    // A bad file must be refused and must not destroy what is open.
+    std::string before = e.to_text(*e.root);
+    CHECK(!e.from_text("(patch (box", {}));
+    CHECK(!e.from_text("hello", {}));
+    CHECK(e.to_text(*e.root) == before);
+
+    // Library: two copies, edit one, the other follows but keeps its state.
+    CHECK(d.save_to_library(p, *a, "doubler"));
+    CHECK(!d.save_to_library(p, *a, "doubler"));      // never overwrite
+    CHECK(!d.save_to_library(p, *a, "../escape"));
+    PatchBox* b = d.add_from_library(p, "doubler");
+    CHECK(b != nullptr);
+    d.changed(p);
+    d.step(1.5);  // let the new copy run, so it has some state to lose
+    Box* counter = put(*b->contents, "counter");
+    d.changed(*b->contents);
+    CHECK(a->contents->find(counter->id) != nullptr);
+    Box* add_in_a = a->contents->find(3);
+    add_in_a->x = 77;
+    d.changed(*a->contents);
+    CHECK(b->contents->find(3)->x == 77);
+    CHECK(held(b->contents->find(3), 1) != -999);      // state survived
+    d.step(2);
+    d.step(3);
+    CHECK(held(view) == 105);
+    CHECK(!d.add_from_library(*a->contents, "doubler"));  // no self-containment
+
+    // Deleting an inner "in" box removes the outside port and its wire.
+    size_t wires = p.wires.size();
+    a->contents->remove(1);
+    d.changed(*a->contents);
+    CHECK(a->inputs.empty() && p.wires.size() == wires - 1);
+    d.step(4);
+}
+
+// Remembers every value it is given, and when.
+struct Recorder : Box {
+    std::vector<double> got, when;
+    std::vector<double> second;  // what input 1 held at the time
+    Recorder() {
+        type_name = "recorder";
+        add_input("in", Type::Any);
+        add_input("with", Type::Any, false);  // store only
+    }
+    void process(Context& ctx) override {
+        const Value* v = input(0);
+        got.push_back(v && v->number() ? *v->number() : -1);
+        when.push_back(ctx.now());
+        second.push_back(::held(this, 1));
+    }
+};
+// Sends a three-note chord, all at once.
+struct Chord : Box {
+    Chord(Flow flow) {
+        type_name = "chord";
+        add_input("go", Type::Bang);
+        add_output("note", Type::Number, flow);
+    }
+    void process(Context& ctx) override {
+        for (double n : {60.0, 64.0, 67.0}) ctx.emit(0, n);
+    }
+};
+using Numbers = std::vector<double>;
+
+static void test_events() {
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    Box* button = put(p, "button");
+    Box* chord = p.add(std::make_unique<Chord>(Flow::Event));
+    Box* slider = p.add(std::make_unique<Chord>(Flow::Value));
+    Box* add = put(p, "add");
+    Box* twelve = put(p, "number");
+    *twelve->setting("value") = 12.0;
+    auto* direct = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    auto* up = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    auto* latest = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({button->id, 0, chord->id, 0});
+    p.connect({button->id, 0, slider->id, 0});
+    p.connect({chord->id, 0, direct->id, 0});
+    p.connect({chord->id, 0, add->id, 0});
+    p.connect({twelve->id, 0, add->id, 1});
+    p.connect({add->id, 0, up->id, 0});
+    p.connect({chord->id, 0, up->id, 1});  // the original note, by another route
+    p.connect({slider->id, 0, latest->id, 0});
+    d.changed(p);
+    d.step(0);
+    direct->got.clear();
+    up->got.clear();
+    up->second.clear();
+    button->fire = true;
+    d.step(0.1);
+    CHECK((direct->got == Numbers{60, 64, 67}));  // every note, in order
+    CHECK((up->got == Numbers{72, 76, 79}));      // and through an ordinary box
+    CHECK((up->second == Numbers{60, 64, 67}));   // paired up with the originals
+    CHECK((latest->got == Numbers{67}));          // a Value output: latest only
+
+    CHECK(carries_events(p, {chord->id, 0, direct->id, 0}));
+    CHECK(!carries_events(p, {twelve->id, 0, add->id, 1}));
+}
+
+static void test_time() {
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    Box* clock = put(p, "clock");
+    auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({clock->id, 0, r->id, 0});
+    *clock->setting("seconds") = 0.01;  // faster than the screen refreshes
+    d.changed(p);
+    for (int i = 0; i <= 60; ++i) d.step(i / 60.0);
+    CHECK(r->when.size() == 100 || r->when.size() == 101);  // the last is on the boundary
+    for (size_t i = 1; i < r->when.size(); ++i) CHECK(std::fabs(r->when[i] - r->when[i - 1] - 0.01) < 1e-9);
+
+    // A long sleep is a pause, not thousands of ticks to catch up on.
+    r->when.clear();
+    d.step(3600);
+    CHECK(r->when.size() < 30);
+
+    // Stopping and restarting from the settings.
+    *clock->setting("running") = 0.0;
+    clock->fire = true;
+    d.step(3600.1);
+    r->when.clear();
+    d.step(3600.2);
+    CHECK(r->when.empty());
+    *clock->setting("running") = 1.0;
+    clock->fire = true;
+    d.step(3600.3);
+    CHECK(r->when.size() == 1);
+}
+
+static std::string slurp(const std::string& file) {
+    std::ifstream in(file);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+static void test_library_edits() {
+    std::filesystem::remove_all("build/test-lib");
+    Document d("build/test-lib");
+    Patch& p = *d.root;
+    auto* a = static_cast<PatchBox*>(put(p, "patch"));
+    Box* n = put(*a->contents, "number");
+    Box* o = put(*a->contents, "out");
+    a->contents->connect({n->id, 0, o->id, 0});
+    d.changed(*a->contents);
+    CHECK(d.save_to_library(p, *a, "seven"));
+    PatchBox* b = d.add_from_library(p, "seven");
+    Box* view = put(p, "view");
+    d.changed(p);
+    CHECK(p.connect({b->id, b->outputs[0].key, view->id, 0}));
+    d.changed(p);
+    d.step(0);
+    CHECK(d.save("build/lib-test.glider"));
+    std::string before = slurp("build/test-lib/seven.glider");
+
+    // Edit copy a. Copy b must SEND the new value, not just show it.
+    *n->setting("value") = 7.0;
+    n->fire = true;
+    d.changed(*a->contents);
+    d.step(0.1);
+    CHECK(held(view) == 7);
+
+    // The disk is untouched until we save.
+    CHECK(slurp("build/test-lib/seven.glider") == before);
+    Document other("build/test-lib");
+    CHECK(d.save("build/lib-test.glider"));
+    CHECK(slurp("build/test-lib/seven.glider") != before);
+
+    // Undo reaches back past the save, in every copy.
+    CHECK(d.undo());
+    d.step(0.2);
+    CHECK(d.dirty);
+    CHECK(held(d.root->find(view->id)) == 0);
+    CHECK(d.redo());
+    CHECK(!d.dirty);
+}
+
+static void test_forgiving_loading() {
+    std::filesystem::remove_all("build/test-lib");
+    {
+        std::ofstream f("build/odd.glider");
+        f << "(patch (box 1 \"number\" (set \"value\" 5))"
+             " (box 2 \"theremin\" (at 10 20) (set \"wobble\" 3) (tuning (1 2) \"odd\"))"
+             " (box 3 \"view\") (box 4 \"patch\" (library \"gone\") (set \"amount\" 9))"
+             " (wire 1 0 2 4) (wire 2 7 3 0) (wire 1 0 4 12) (wire 4 13 3 0) (wire 1 9 3 0))";
+    }
+    Document d("build/test-lib");
+    CHECK(d.open("build/odd.glider"));
+    CHECK(d.error.find("theremin") != std::string::npos);
+    CHECK(d.error.find("gone") != std::string::npos);
+    CHECK(d.error.find("1 wire ") != std::string::npos);
+    CHECK(d.root->boxes.size() == 4 && d.root->wires.size() == 4);
+    d.step(0);
+
+    // Work on it, save it, and nothing we didn't understand has been lost.
+    d.root->find(1)->x = 50;
+    d.changed(*d.root);
+    CHECK(d.save("build/odd2.glider"));
+    std::string text = slurp("build/odd2.glider");
+    for (const char* part : {"(set \"wobble\" 3)", "(tuning (1 2) \"odd\")", "(library \"gone\")", "(set \"amount\" 9)",
+                             "(wire 1 0 2 4)", "(wire 2 7 3 0)", "(wire 4 13 3 0)"})
+        CHECK(text.find(part) != std::string::npos);
+    CHECK(!std::filesystem::exists("build/test-lib/gone.glider"));
+
+    // Undo works with stand-ins about.
+    CHECK(d.undo());
+    CHECK(d.root->wires.size() == 4);
+    d.step(0.1);
+}
+
+static void test_undo() {
+    std::filesystem::remove_all("build/test-lib");
+    Document d("build/test-lib");
+    CHECK(!d.undo());
+    Box* clock = put(*d.root, "clock");
+    Box* counter = put(*d.root, "counter");
+    d.root->connect({clock->id, 0, counter->id, 0});
+    int counter_id = counter->id;
+    d.changed(*d.root);
+    d.checkpoint();
+    for (int i = 0; i < 130; ++i) d.step(i / 60.0);
+    double n = *counter->last_out[0].number();
+    CHECK(n >= 4);
+
+    // Delete a box, then bring it back WITH its wire.
+    d.root->remove(clock->id);
+    d.changed(*d.root);
+    d.checkpoint();
+    d.step(2.2);
+    CHECK(d.undo());
+    CHECK(d.root->boxes.size() == 2 && d.root->wires.size() == 1);
+    // The counter was never deleted, so undo must not have reset it.
+    CHECK(*d.root->find(counter_id)->last_out[0].number() == n);
+    CHECK(d.redo());
+    CHECK(d.root->boxes.size() == 1);
+    CHECK(!d.redo());
+
+    // Many small changes before a checkpoint are one step.
+    for (int i = 0; i < 10; ++i) {
+        d.root->boxes[0]->x += 1;
+        d.changed(*d.root);
+    }
+    CHECK(d.undo());
+    CHECK(d.root->boxes[0]->x == 0);
+
+    // Doing something new throws the redo away.
+    put(*d.root, "view");
+    d.changed(*d.root);
+    d.checkpoint();
+    CHECK(!d.can_redo());
+    while (d.undo()) d.step(3);
+    CHECK(d.root->boxes.empty() && !d.dirty);
+}
+
+// Drive the real interface with a pretend mouse.
+static void test_interface() {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1000, 700);
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;  // we draw nothing
+    {
+        set_dark(false);
+        App app("build/test-lib");
+        double t = 0;
+        auto frame = [&] {
+            io.DeltaTime = 1 / 60.0f;
+            ImGui::NewFrame();
+            app.frame(t += 1 / 60.0);
+            ImGui::Render();
+        };
+        auto move = [&](ImVec2 at) { io.AddMousePosEvent(at.x, at.y); frame(); frame(); };
+        auto press = [&](int button, bool down) { io.AddMouseButtonEvent(button, down); frame(); frame(); };
+        auto wait = [&] { for (int i = 0; i < 40; ++i) frame(); };  // no accidental double-clicks
+
+        Patch& p = *app.doc.root;
+        Box* n = put(p, "number", 100, 100);
+        Box* v = put(p, "view", 100, 300);
+        app.doc.changed(p);
+        frame();
+        frame();
+
+        // Where is the canvas? Ask for the window ImGui made for it.
+        ImVec2 origin(-1, -1);
+        io.AddMousePosEvent(500, 500);
+        frame();
+        ImGui::NewFrame();
+        app.frame(t);
+        ImGui::Render();
+        for (float y = 0; y < 120 && origin.y < 0; y += 1) {
+            io.AddMousePosEvent(500, y);
+            frame();
+            frame();
+            if (ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow)
+                if (std::string(w->Name).find("canvas") != std::string::npos) origin = w->Pos;
+        }
+        CHECK(origin.y >= 0);
+        auto at = [&](float x, float y) { return ImVec2(origin.x + 40 + x, origin.y + 40 + y); };
+
+        // Drag a box by its title.
+        move(at(115, 108));
+        press(0, true);
+        move(at(165, 128));
+        press(0, false);
+        CHECK(n->x == 150 && n->y == 120);
+        wait();
+
+        // Drag a wire from the number's output to the view's input. Both boxes
+        // have one port, in the middle; find the box widths by probing.
+        auto find_port = [&](Box* b, bool output) {
+            for (float dy = output ? 100.0f : 0.0f; dy >= -10; dy -= output ? 1 : 11)
+                for (float dx = 0; dx < 250; dx += 3) {
+                    move(at(b->x + dx, b->y + dy));
+                    ImGuiContext& g = *ImGui::GetCurrentContext();
+                    for (ImGuiWindow* w : g.Windows)
+                        if (w->Active && (w->Flags & ImGuiWindowFlags_Tooltip)) return at(b->x + dx, b->y + dy);
+                }
+            return ImVec2(-1, -1);
+        };
+        ImVec2 out = find_port(n, true);
+        ImVec2 in = find_port(v, false);
+        CHECK(out.x >= 0 && in.x >= 0);
+        move(out);
+        press(0, true);
+        move(in);
+        press(0, false);
+        if (p.wires.size() != 1)
+            std::printf("origin %g,%g  n %g,%g v %g,%g  out %g,%g  in %g,%g\n", origin.x, origin.y, n->x, n->y, v->x, v->y, out.x, out.y, in.x, in.y);
+        CHECK(p.wires.size() == 1);
+        wait();
+
+        // Select the box and press Delete.
+        move(at(n->x + 15, n->y + 8));
+        press(0, true);
+        press(0, false);
+        io.AddKeyEvent(ImGuiKey_Delete, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Delete, false);
+        frame();
+        CHECK(p.boxes.size() == 1 && p.wires.empty());
+        wait();
+
+        // Ctrl+Z brings it back, wire and all; then redo.
+        auto chord = [&](ImGuiKey key) {
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(key, true);
+            frame();
+            frame();
+            io.AddKeyEvent(key, false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            frame();
+            frame();
+        };
+        chord(ImGuiKey_Z);
+        CHECK(app.doc.root->boxes.size() == 2 && app.doc.root->wires.size() == 1);
+        chord(ImGuiKey_Y);
+        CHECK(app.doc.root->boxes.size() == 1);
+
+        // Double-click empty space, type a name, press Enter.
+        move(at(500, 100));
+        press(0, true);
+        press(0, false);
+        press(0, true);
+        press(0, false);
+        io.AddInputCharactersUTF8("patch");
+        frame();
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame();
+        CHECK(app.doc.root->boxes.size() == 2 && app.doc.root->boxes.back()->inner());
+        wait();
+
+        // Double-click the new patch box to open it.
+        if (app.doc.root->boxes.back()->inner()) {
+            Box* pb = app.doc.root->boxes.back().get();
+            move(at(pb->x + 15, pb->y + 8));
+            for (int i = 0; i < 2; ++i) { press(0, true); press(0, false); }
+            wait();
+        }
+        app.request_quit();
+        CHECK(!app.quit);  // unsaved changes: it must ask first
+        frame();
+    }
+    ImGui::DestroyContext();
+}
+
+int main() {
+    std::filesystem::create_directories("build");
+    test_run_once();
+    test_types_and_loops();
+    test_patches_library_and_files();
+    test_events();
+    test_time();
+    test_library_edits();
+    test_forgiving_loading();
+    test_undo();
+    test_interface();
+    std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
+    return failures != 0;
+}

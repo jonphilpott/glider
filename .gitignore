@@ -1,0 +1,6 @@
+# Everything "make" produces. It can always be rebuilt, so git shouldn't store it.
+/build/
+/glider
+
+# Remembers this machine's light/dark choice.
+/.glider-dark

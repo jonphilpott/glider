@@ -1,0 +1,131 @@
+// box.hpp - THE BOX API: the agreement between a box and the rest of Glider.
+//
+// To make a new kind of box you:
+//   1. inherit from Box
+//   2. describe its ports and settings in the constructor
+//   3. override whichever of process / wake / draw_face you need
+//   4. add it to the list in boxes.cpp
+#pragma once
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "value.hpp"
+
+struct Patch;
+class Box;
+
+// How an output behaves when it sends several things at the same instant.
+//
+//   Value - only the latest matters (a slider position, a picture)
+//   Event - every single one matters, in order (the notes of a chord, a bang)
+//   Auto  - "whatever I was given": Event if an event made the box run, Value
+//           otherwise. This is the default, so a chord can pass through "add"
+//           and come out as a chord without "add" knowing anything about it.
+enum class Flow { Auto, Value, Event };
+
+struct Port {
+    int key;          // stable ID that wires refer to (not the screen position)
+    std::string name;
+    Type type;
+    bool triggers;    // true: a value arriving here runs the box.
+                      // false: "store only" - remember it for next time.
+    Flow flow = Flow::Auto;  // only meaningful for outputs
+};
+
+// A setting is a named number or text that is saved with the patch.
+struct Setting {
+    std::string name;
+    Value value;
+};
+
+// What a box is handed when it runs: how it reads inputs and sends outputs.
+// This is an "abstract interface": the engine supplies the real implementation,
+// so boxes never need to know how wires work.
+class Context {
+public:
+    virtual ~Context() = default;
+    virtual void emit(int output_key, Value v) = 0;
+    // The time, in seconds, that this is MEANT to be happening. It is not the
+    // time on the wall: the screen only refreshes every 16 ms or so, but a clock
+    // tick due at 1.125 s sees exactly 1.125 here.
+    virtual double now() const = 0;
+    // Ask for wake() to be called at a later time. Replaces any earlier request.
+    virtual void wake_at(double time) = 0;
+};
+
+class Box {
+public:
+    virtual ~Box() = default;
+
+    // ---- identity and layout (saved in the patch file) ----
+    int id = 0;              // unique within its patch
+    std::string type_name;   // e.g. "clock"
+    float x = 0, y = 0;      // position on the canvas
+
+    std::vector<Port> inputs;
+    std::vector<Port> outputs;
+    std::vector<Setting> settings;
+
+    // ---- running state (NOT saved) ----
+    std::map<int, Value> held;      // latest value seen on each input
+    std::set<int> arrived;          // inputs that got something for THIS process() call
+    std::map<int, Value> last_out;  // latest value sent from each output
+    bool fire = false;              // "please call my wake() soon". Set by the UI, and
+                                    // whenever a setting is changed from outside.
+
+    // Runs when a triggering input receives something. If two inputs receive
+    // something from the same cause, this is called ONCE with both available.
+    // If several events arrive at the same instant, it is called once for each.
+    virtual void process(Context&) {}
+
+    // Runs after `fire` is set, or at a time requested with wake_at(). For boxes
+    // that start things off by themselves (clock, button, number).
+    virtual void wake(Context&) {}
+
+    // Draw the inside of the box. `zoom` scales any sizes you choose yourself.
+    // Return true if you changed a saved setting.
+    virtual bool draw_face(float /*zoom*/) { return false; }
+
+    // Only patch boxes contain another patch; everyone else returns nullptr.
+    virtual Patch* inner() { return nullptr; }
+
+    // ---- small helpers for box authors ----
+    void add_input(const std::string& name, Type t, bool triggers = true) {
+        inputs.push_back({(int)inputs.size(), name, t, triggers});
+    }
+    void add_output(const std::string& name, Type t, Flow flow = Flow::Auto) {
+        outputs.push_back({(int)outputs.size(), name, t, true, flow});
+    }
+    void add_setting(const std::string& name, Value v) { settings.push_back({name, std::move(v)}); }
+
+    const Value* input(int key) const {
+        auto it = held.find(key);
+        return it == held.end() ? nullptr : &it->second;
+    }
+    Value* setting(const std::string& name) {
+        for (auto& s : settings)
+            if (s.name == name) return &s.value;
+        return nullptr;
+    }
+    // Fetch a setting as a number or text, with a fallback if it's missing.
+    double num(const std::string& name, double fallback = 0) {
+        Value* v = setting(name);
+        return v && v->number() ? *v->number() : fallback;
+    }
+    std::string str(const std::string& name, const std::string& fallback = "") {
+        Value* v = setting(name);
+        return v && v->text() ? *v->text() : fallback;
+    }
+};
+
+// Create a native box by name; returns nullptr for an unknown name.
+std::unique_ptr<Box> make_box(const std::string& type_name);
+// Every native box name, for the "add box" menu.
+const std::vector<std::string>& box_types();
+// Draw any value in a way that suits its type (used by the "view" box).
+void draw_value(const Value& v, float zoom);
