@@ -1,7 +1,7 @@
 // controls.cpp - boxes you work with the mouse: slider, knob, toggle, menu, pad, keyboard.
 //
 // They all follow the same pattern:
-//   - what you've chosen is a SETTING, so it's saved with the patch;
+//   - what you've chosen is a SETTING, so it's saved with the document;
 //   - draw_face() changes the setting and returns true;
 //   - the canvas then sets `fire`, so wake() sends the new value;
 //   - a value that ARRIVES moves the control, just as if you had, and is passed on.

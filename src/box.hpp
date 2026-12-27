@@ -17,7 +17,7 @@
 
 #include "value.hpp"
 
-struct Patch;
+struct Group;
 class Box;
 struct Connection;
 class Unit;  // the half of a sound box that lives on the sound thread: see audio.hpp
@@ -41,7 +41,7 @@ struct Port {
     std::string about;       // what it's for, in a few words
 };
 
-// A setting is a named number or text that is saved with the patch.
+// A setting is a named number or text that is saved with the document.
 struct Setting {
     std::string name;
     Value value;
@@ -73,13 +73,13 @@ class Box {
 public:
     virtual ~Box() = default;
 
-    // ---- identity and layout (saved in the patch file) ----
-    int id = 0;              // unique within its patch
+    // ---- identity and layout (saved in the file) ----
+    int id = 0;              // unique within its group
     std::string type_name;   // e.g. "clock"
-    std::string name;        // e.g. "clock-1", unique within its patch. Wires use the
+    std::string name;        // e.g. "clock-1", unique within its group. Wires use the
                              // id, so a box can be renamed freely.
     float x = 0, y = 0;      // position on the canvas
-    Patch* home = nullptr;   // the patch we're in
+    Group* home = nullptr;   // the group we're in
 
     std::string about;       // what this kind of box does. Not saved: it describes the
                              // type, so it comes from the code.
@@ -118,8 +118,8 @@ public:
     // Return true if you changed a saved setting.
     virtual bool draw_face(float /*zoom*/) { return false; }
 
-    // Only patch boxes contain another patch; everyone else returns nullptr.
-    virtual Patch* inner() { return nullptr; }
+    // Only group boxes contain another group; everyone else returns nullptr.
+    virtual Group* inner() { return nullptr; }
 
     // Only for boxes with signal ports: those in synth.cpp, and Scheme boxes that ask.
     std::shared_ptr<Unit> unit;
@@ -172,10 +172,10 @@ public:
 
 // Ports of Scheme boxes, and any port saved by name, are identified by a number
 // worked out from the name. It is always large, so it can't be confused with the
-// 0, 1, 2... of native boxes or the ids used by patches.
+// 0, 1, 2... of native boxes or the ids used by groups.
 int port_key(const std::string& name);
 
-// Library names are limited to letters, numbers, space, - and _, so that a patch
+// Library names are limited to letters, numbers, space, - and _, so that a group
 // file can't point outside the library folder.
 bool valid_library_name(const std::string& name);
 
@@ -199,19 +199,19 @@ void draw_grid(const Grid& grid, ImVec2 at, float width, float height);
 struct Note;  // in audio.hpp
 extern void (*play_note)(const Note& note);
 
-// A line in the list of native boxes. The group is its place in the "add box" menu.
+// A line in the list of native boxes. The shelf is its place in the "add box" menu.
 struct BoxKind {
     const char* name;
     std::unique_ptr<Box> (*make)();
-    const char* group;
+    const char* shelf;
 };
 // "2026-12-26-221530", for naming files. Sorted by name, they're in order of age.
 std::string time_stamp();
 // Create a native box by name; returns nullptr for an unknown name.
 std::unique_ptr<Box> make_box(const std::string& type_name);
-// Every native box name, and the same arranged for the menu: (group, names).
+// Every native box name, and the same arranged for the menu: (shelf, names).
 const std::vector<std::string>& box_types();
-const std::vector<std::pair<std::string, std::vector<std::string>>>& box_groups();
+const std::vector<std::pair<std::string, std::vector<std::string>>>& box_shelves();
 // Draw any value in a way that suits its type (used by the "view" box).
 void draw_value(const Value& v, float zoom, float width = 0);  // text wraps at `width`
 // The same in a few words, on one line.

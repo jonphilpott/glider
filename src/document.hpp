@@ -1,4 +1,4 @@
-// document.hpp - the open patch, its library, and saving/loading.
+// document.hpp - the open document, its library, and saving/loading.
 // Nothing here draws anything, so it can all be tested without a window.
 #pragma once
 
@@ -10,7 +10,7 @@
 
 #include "engine.hpp"
 #include "listener.hpp"
-#include "patch.hpp"
+#include "group.hpp"
 #include "script.hpp"
 
 class NotebookBox;
@@ -20,7 +20,7 @@ public:
     explicit Document(std::string library_dir);
     Document(const Document&) = delete;
 
-    std::unique_ptr<Patch> root;
+    std::unique_ptr<Group> root;
     std::string path;    // "" until saved or opened
     std::string error;   // last problem or warning, for the status bar
     std::string note;    // good news, for the same place. The app shows it and clears it.
@@ -32,7 +32,7 @@ public:
     void step(double now);
 
     // Tell the document that boxes, wires or settings in `where` were edited.
-    void changed(Patch& where);
+    void changed(Group& where);
 
     // ---- undo ----
     // Call when the user has finished doing something (let go of the mouse, left
@@ -53,36 +53,36 @@ public:
     std::string write_code(const std::string& name, const std::string& text);
     std::string code_error(const std::string& name) const { return scripts.error(name); }
     // A notebook with a (box ...) in it can become a file in the library, and a box from the
-    // library can become a notebook, with its code in the patch.
+    // library can become a notebook, with its code in the document.
     bool save_to_library(NotebookBox& page, const std::string& name);
-    NotebookBox* bring_code_in(Patch& where, ScriptBox& box);
+    NotebookBox* bring_code_in(Group& where, ScriptBox& box);
     // What a kind of box does, for the "add box" menu.
     std::string about_type(const std::string& type);
 
     // ---- the listener panel (commands.cpp) ----
     // Run a line that can see and change `where`. Afterwards, `where` may have been
     // replaced by a new copy, so look it up again.
-    Entry evaluate(Patch& where, const std::string& source);
+    Entry evaluate(Group& where, const std::string& source);
 
-    // ---- code inside patches (commands.cpp) ----
-    // A patch file can hold Scheme, inside its notebooks. Just opening a file
+    // ---- code inside documents (commands.cpp) ----
+    // A document can hold Scheme, inside its notebooks. Just opening a file
     // must never run it, so those boxes wait until the user says so.
     bool code_waiting();
     void allow_code();
 
-    // ---- the library of reusable patches ----
-    // Edits to library patches update every open copy at once, but only reach the
+    // ---- the library of reusable groups ----
+    // Edits to library groups update every open copy at once, but only reach the
     // disk when the document is saved.
     std::vector<std::string> library_names() const;
-    bool save_to_library(Patch& parent, PatchBox& box, const std::string& name);
-    PatchBox* add_from_library(Patch& into, const std::string& name);
-    void detach_from_library(Patch& parent, PatchBox& box);
+    bool save_to_library(Group& parent, GroupBox& box, const std::string& name);
+    GroupBox* add_from_library(Group& into, const std::string& name);
+    void detach_from_library(Group& parent, GroupBox& box);
 
     // ---- text form ----
-    std::string to_text(const Patch& p) const;
-    // `in_use` holds the library patches we are already inside, so that a patch
+    std::string to_text(const Group& p) const;
+    // `in_use` holds the library groups we are already inside, so that a group
     // can't contain itself and recurse for ever.
-    std::unique_ptr<Patch> from_text(const std::string& text, std::set<std::string> in_use);
+    std::unique_ptr<Group> from_text(const std::string& text, std::set<std::string> in_use);
 
 private:
     // Everything needed to go back to an earlier moment, as text.
@@ -100,15 +100,15 @@ private:
     Kept panel_session;        // the names defined in the listener panel
     bool code_allowed = true;  // may notebooks run?
     struct Sending {
-        Patch* patch;
+        Group* group;
         int box, key;
         Value value;
     };
-    void apply(Patch& where, SCM change, std::vector<Sending>& sendings);
+    void apply(Group& where, SCM change, std::vector<Sending>& sendings);
     void rouse_notebooks();
     void introduce_boxes();
 
-    // Library patches in use, by name: our version, and what is on the disk.
+    // Library groups in use, by name: our version, and what is on the disk.
     std::map<std::string, std::string> library, on_disk;
 
     std::vector<Snapshot> history;  // history[at] is the present
@@ -120,10 +120,10 @@ private:
 
     std::string library_file(const std::string& name) const;
     const std::string& library_text(const std::string& name);
-    void sync_library(PatchBox& edited);
+    void sync_library(GroupBox& edited);
     void reload_scripts();
-    std::unique_ptr<Patch> read_patch(SCM form, const std::set<std::string>& in_use);
-    std::unique_ptr<Patch> load_library_patch(const std::string& name, const std::set<std::string>& in_use,
+    std::unique_ptr<Group> read_group(SCM form, const std::set<std::string>& in_use);
+    std::unique_ptr<Group> load_library_group(const std::string& name, const std::set<std::string>& in_use,
                                               std::string& reason);
     Snapshot snapshot() const;
     void start_history();

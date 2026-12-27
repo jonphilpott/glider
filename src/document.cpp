@@ -1,6 +1,6 @@
-// document.cpp - patch files are s-expressions, like this:
+// document.cpp - documents are saved as s-expressions, like this:
 //
-//   (patch
+//   (document
 //     (box 1 "clock" (at 40 40) (name "clock-1") (set "seconds" 0.5))
 //     (box 2 "view" (at 40 160) (name "view-1"))
 //     (wire 1 0 2 0))
@@ -9,7 +9,7 @@
 // (wire 1 0 2 "seed").
 //
 // We let Guile do the parsing, since reading nested brackets is what Scheme does
-// best. The patch file itself is only READ, never run. (The Scheme boxes it
+// best. The file itself is only READ, never run. (The Scheme boxes it
 // mentions do run, but only ones already in your library folder.)
 #include "document.hpp"
 
@@ -35,7 +35,7 @@ Document::Document(std::string dir) : library_dir(std::move(dir)), scripts(libra
 }
 
 void Document::clear() {
-    root = std::make_unique<Patch>();
+    root = std::make_unique<Group>();
     path.clear();
     error.clear();
     library.clear();
@@ -46,7 +46,7 @@ void Document::clear() {
     start_history();
 }
 
-static bool notebooks_reshaped(Patch& p);
+static bool notebooks_reshaped(Group& p);
 
 void Document::step(double now) {
     if (scripts.refresh()) reload_scripts();
@@ -89,8 +89,9 @@ static std::string port_text(const std::vector<Port>* ports, int key) {
     return std::to_string(key);
 }
 
-static void write_patch(std::ostringstream& out, const Patch& p, const std::string& indent) {
-    out << "(patch";
+// `heading` is "document" for the whole thing, and "group" for one inside it.
+static void write_group(std::ostringstream& out, const Group& p, const std::string& indent, const char* heading) {
+    out << "(" << heading;
     if (p.face_box) out << "\n" << indent << "  (face " << p.face_box << ")";
     for (auto& b : p.boxes) {
         out << "\n" << indent << "  (box " << b->id << " " << quote(b->type_name) << " (at " << number_text(b->x)
@@ -101,12 +102,12 @@ static void write_patch(std::ostringstream& out, const Patch& p, const std::stri
             else out << quote(s.value.text() ? *s.value.text() : "");
             out << ")";
         }
-        if (auto* pb = dynamic_cast<const PatchBox*>(b.get())) {
-            // A library patch is stored by name; a one-off is stored in full.
-            if (!pb->library.empty()) out << " (library " << quote(pb->library) << ")";
+        if (auto* gb = dynamic_cast<const GroupBox*>(b.get())) {
+            // A library group is stored by name; a one-off is stored in full.
+            if (!gb->library.empty()) out << " (library " << quote(gb->library) << ")";
             else {
                 out << "\n" << indent << "    ";
-                write_patch(out, *pb->contents, indent + "    ");
+                write_group(out, *gb->contents, indent + "    ", "group");
             }
         }
         if (auto* mystery = dynamic_cast<const MissingBox*>(b.get())) out << mystery->extras;
@@ -120,15 +121,15 @@ static void write_patch(std::ostringstream& out, const Patch& p, const std::stri
     out << ")";
 }
 
-std::string Document::to_text(const Patch& p) const {
+std::string Document::to_text(const Group& p) const {
     std::ostringstream out;
-    write_patch(out, p, "");
+    write_group(out, p, "", "document");
     out << "\n";
     return out.str();
 }
 
 // Write to a temporary file and then rename it over the old one, so a crash
-// half-way through can't leave a half-written patch.
+// half-way through can't leave a half-written file.
 static bool write_file(const std::string& file, const std::string& text) {
     std::string temp = file + ".tmp";
     {
@@ -159,7 +160,7 @@ static bool read_file(const std::string& file, std::string& text) {
 
 static SCM item(SCM list, int n) {
     for (; n > 0 && scm_is_pair(list); --n) list = scm_cdr(list);
-    if (!scm_is_pair(list)) throw std::runtime_error("patch file: something is missing");
+    if (!scm_is_pair(list)) throw std::runtime_error("document: something is missing");
     return scm_car(list);
 }
 
@@ -171,12 +172,12 @@ static std::string word(SCM list) {
 static double lerp(double a, double b, double t) { return a + (b - a) * t; }
 
 static double as_number(SCM p) {
-    if (!scm_is_real(p)) throw std::runtime_error("patch file: expected a number");
+    if (!scm_is_real(p)) throw std::runtime_error("document: expected a number");
     return scm_to_double(p);
 }
 
 static std::string as_text(SCM p) {
-    if (!scm_is_string(p)) throw std::runtime_error("patch file: expected some text");
+    if (!scm_is_string(p)) throw std::runtime_error("document: expected some text");
     return from_scheme_text(p);
 }
 
@@ -189,7 +190,7 @@ static std::string as_source(SCM p) {
 // Some boxes don't know their own ports: stand-ins, and Scheme boxes whose file
 // has never worked. Invent the ones their wires need.
 static bool ports_unknown(Box& box) {
-    if (auto* pb = dynamic_cast<PatchBox*>(&box)) return !pb->missing.empty();
+    if (auto* gb = dynamic_cast<GroupBox*>(&box)) return !gb->missing.empty();
     if (auto* sb = dynamic_cast<ScriptBox*>(&box)) return sb->broken();
     return dynamic_cast<MissingBox*>(&box) != nullptr;
 }
@@ -200,14 +201,18 @@ static void add_port_if_missing(Box& box, std::vector<Port>& ports, int key, con
     ports.push_back({key, name, Type::Any, true, Flow::Auto, "unknown"});
 }
 
-// Two kinds of trouble are treated differently. Text that isn't a patch at all
-// throws an error, and nothing is loaded. A patch that merely mentions something
+// What a list of boxes and wires begins with. Both used to be called patches, and files from
+// then still open.
+static bool is_heading(const std::string& word) { return word == "document" || word == "group" || word == "patch"; }
+
+// Two kinds of trouble are treated differently. Text that isn't a document at all
+// throws an error, and nothing is loaded. A document that merely mentions something
 // we don't have still loads, with a stand-in and a warning.
 //
-// `in_use` holds the library patches we are already inside.
-std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string>& in_use) {
-    if (!scm_is_pair(form) || word(form) != "patch") throw std::runtime_error("not a Glider patch");
-    auto patch = std::make_unique<Patch>();
+// `in_use` holds the library groups we are already inside.
+std::unique_ptr<Group> Document::read_group(SCM form, const std::set<std::string>& in_use) {
+    if (!scm_is_pair(form) || !is_heading(word(form))) throw std::runtime_error("not a Glider document");
+    auto group = std::make_unique<Group>();
     struct NamedWire {
         Wire wire;
         std::string from_name, to_name;
@@ -219,7 +224,7 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
         SCM entry = scm_car(rest);
         std::string kind = word(entry);
         if (kind == "face") {
-            patch->face_box = (int)as_number(item(entry, 1));
+            group->face_box = (int)as_number(item(entry, 1));
         } else if (kind == "wire") {
             // A port is a number, or a name.
             auto port = [&](int n, std::string& name) {
@@ -247,9 +252,9 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
                 mystery = static_cast<MissingBox*>(box.get());
                 warnings.push_back("unknown box \"" + type + "\"");
             }
-            if (id <= 0 || patch->find(id)) throw std::runtime_error("patch file: bad box id");
+            if (id <= 0 || group->find(id)) throw std::runtime_error("document: bad box id");
             box->id = id;
-            auto* pb = dynamic_cast<PatchBox*>(box.get());
+            auto* gb = dynamic_cast<GroupBox*>(box.get());
             double old_slider = -1;  // sliders used to save how far along they were, 0 to 1
 
             // Skip "box", the id and the type; what's left are the details.
@@ -269,32 +274,32 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
                     SCM v = item(detail, 2);
                     Value value = scm_is_string(v) ? Value(as_text(v)) : Value(as_number(v));
                     if (Value* existing = box->setting(name)) *existing = value;
-                    // Patches get their settings from inside, later on.
+                    // Groups get their settings from inside, later on.
                     // So do notebooks, if the box written in them has any.
-                    else if (pb || ports_unknown(*box) || dynamic_cast<NotebookBox*>(box.get())) box->add_setting(name, value);
+                    else if (gb || ports_unknown(*box) || dynamic_cast<NotebookBox*>(box.get())) box->add_setting(name, value);
                     else if (type == "slider" && name == "at" && value.number()) old_slider = *value.number();
-                } else if (what == "library" && pb) {
-                    pb->library = as_text(item(detail, 1));
-                    auto contents = load_library_patch(pb->library, in_use, pb->missing);
+                } else if (what == "library" && gb) {
+                    gb->library = as_text(item(detail, 1));
+                    auto contents = load_library_group(gb->library, in_use, gb->missing);
                     if (contents) {
-                        pb->contents = std::move(contents);
-                        pb->contents->owner = pb;
+                        gb->contents = std::move(contents);
+                        gb->contents->owner = gb;
                     } else {
-                        warnings.push_back("library patch \"" + pb->library + "\": " + pb->missing);
+                        warnings.push_back("library group \"" + gb->library + "\": " + gb->missing);
                     }
-                } else if (what == "patch" && pb) {
-                    pb->contents = read_patch(detail, in_use);
-                    pb->contents->owner = pb;
+                } else if (is_heading(what) && gb) {
+                    gb->contents = read_group(detail, in_use);
+                    gb->contents->owner = gb;
                 }
             }
             if (old_slider >= 0) *box->setting("value") = lerp(box->num("low"), box->num("high"), old_slider);
             box->restored();
-            patch->add(std::move(box));
+            group->add(std::move(box));
         }
     }
 
-    // 2. Now that inner patches are loaded, work out the patch boxes' ports.
-    refresh_ports(*patch);
+    // 2. Now that inner groups are loaded, work out the group boxes' ports.
+    refresh_ports(*group);
 
     // 3. Connect, counting any wires that no longer make sense.
     int lost = 0;
@@ -308,19 +313,19 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
     };
     for (NamedWire& n : wires) {
         Wire& w = n.wire;
-        if (Box* from = patch->find(w.from_box)) named(from->outputs, w.from_key, n.from_name);
-        if (Box* to = patch->find(w.to_box)) named(to->inputs, w.to_key, n.to_name);
-        if (Box* from = patch->find(w.from_box)) add_port_if_missing(*from, from->outputs, w.from_key, n.from_name);
-        if (Box* to = patch->find(w.to_box)) add_port_if_missing(*to, to->inputs, w.to_key, n.to_name);
-        bool duplicate = std::find(patch->wires.begin(), patch->wires.end(), w) != patch->wires.end();
-        if (!duplicate && !patch->connect(w)) ++lost;
+        if (Box* from = group->find(w.from_box)) named(from->outputs, w.from_key, n.from_name);
+        if (Box* to = group->find(w.to_box)) named(to->inputs, w.to_key, n.to_name);
+        if (Box* from = group->find(w.from_box)) add_port_if_missing(*from, from->outputs, w.from_key, n.from_name);
+        if (Box* to = group->find(w.to_box)) add_port_if_missing(*to, to->inputs, w.to_key, n.to_name);
+        bool duplicate = std::find(group->wires.begin(), group->wires.end(), w) != group->wires.end();
+        if (!duplicate && !group->connect(w)) ++lost;
     }
     if (lost) warnings.push_back(std::to_string(lost) + (lost == 1 ? " wire" : " wires") + " could not be reconnected");
-    return patch;
+    return group;
 }
 
-// Load a library patch by name, or return nullptr and say why.
-std::unique_ptr<Patch> Document::load_library_patch(const std::string& name, const std::set<std::string>& in_use,
+// Load a library group by name, or return nullptr and say why.
+std::unique_ptr<Group> Document::load_library_group(const std::string& name, const std::set<std::string>& in_use,
                                                     std::string& reason) {
     if (in_use.count(name)) {
         reason = "cannot contain itself";
@@ -338,12 +343,12 @@ std::unique_ptr<Patch> Document::load_library_patch(const std::string& name, con
     }
 }
 
-std::unique_ptr<Patch> Document::from_text(const std::string& text, std::set<std::string> in_use) {
+std::unique_ptr<Group> Document::from_text(const std::string& text, std::set<std::string> in_use) {
     static SCM reader = scheme_procedure("glider-read");
     // `form` is a local variable, so the garbage collector can see we're using it.
     SCM form = scm_call_1(reader, to_scheme_text(text));
     try {
-        return read_patch(form, in_use);
+        return read_group(form, in_use);
     } catch (const std::exception& e) {
         error = e.what();
         return nullptr;
@@ -367,24 +372,24 @@ std::vector<std::string> Document::script_names() const {
     return names;
 }
 
-static bool notebooks_reshaped(Patch& p) {
+static bool notebooks_reshaped(Group& p) {
     bool any = false;
     for (auto& b : p.boxes) {
         if (auto* n = dynamic_cast<NotebookBox*>(b.get())) {
             any = any || n->reshaped;
             n->reshaped = false;
         }
-        if (Patch* inside = b->inner()) any = notebooks_reshaped(*inside) || any;
+        if (Group* inside = b->inner()) any = notebooks_reshaped(*inside) || any;
     }
     return any;
 }
 
-// Bring every Scheme box in `p` up to date. Returns the patches that lost a wire,
+// Bring every Scheme box in `p` up to date. Returns the groups that lost a wire,
 // because its port was removed from the file or now carries something else.
-static void update_scripts(Patch& p, std::vector<Patch*>& lost) {
+static void update_scripts(Group& p, std::vector<Group*>& lost) {
     for (auto& b : p.boxes) {
         if (auto* s = dynamic_cast<ScriptBox*>(b.get())) s->update();
-        if (Patch* inside = b->inner()) update_scripts(*inside, lost);
+        if (Group* inside = b->inner()) update_scripts(*inside, lost);
     }
     std::vector<Wire> wires = std::move(p.wires);
     p.wires.clear();
@@ -393,12 +398,12 @@ static void update_scripts(Patch& p, std::vector<Patch*>& lost) {
 }
 
 void Document::reload_scripts() {
-    std::vector<Patch*> lost;
+    std::vector<Group*> lost;
     refresh_ports(*root);
     update_scripts(*root, lost);
     stale = true;
     if (lost.empty()) return;
-    changed(*lost[0]);  // rewriting other copies of a library patch may delete the rest
+    changed(*lost[0]);  // rewriting other copies of a library group may delete the rest
     error = "a Scheme box changed its ports, so some wires were removed";
 }
 
@@ -448,7 +453,7 @@ bool Document::save_to_library(NotebookBox& page, const std::string& name) {
 
 // The box is swapped for a notebook with the same code in it. Ports of both are identified
 // by name, so the wires don't notice.
-NotebookBox* Document::bring_code_in(Patch& where, ScriptBox& box) {
+NotebookBox* Document::bring_code_in(Group& where, ScriptBox& box) {
     std::string text;
     if (box.broken() || !read_code(box.script->name, text)) {
         error = "cannot use " + box.script->file;
@@ -493,7 +498,7 @@ bool Document::open(const std::string& file) {
         error = "cannot read " + file;
         return false;
     }
-    // Read library patches afresh, but be ready to put things back.
+    // Read library groups afresh, but be ready to put things back.
     auto old_library = std::move(library), old_disk = std::move(on_disk);
     library.clear();
     on_disk.clear();
@@ -502,7 +507,7 @@ bool Document::open(const std::string& file) {
     if (!loaded) {
         library = std::move(old_library);
         on_disk = std::move(old_disk);
-        return false;  // the current patch is untouched
+        return false;  // the current document is untouched
     }
     root = std::move(loaded);
     path = file;
@@ -517,16 +522,16 @@ bool Document::open(const std::string& file) {
 
 bool Document::save(const std::string& file) {
     checkpoint();
-    // 1. Any library patches we have edited.
+    // 1. Any library groups we have edited.
     for (auto& entry : library) {
         if (on_disk[entry.first] == entry.second) continue;
         if (!write_file(library_file(entry.first), entry.second)) {
-            error = "cannot write library patch " + entry.first;
+            error = "cannot write library group " + entry.first;
             return false;
         }
         on_disk[entry.first] = entry.second;
     }
-    // 2. The patch itself.
+    // 2. The document itself.
     if (!write_file(file, to_text(*root))) {
         error = "cannot write " + file;
         return false;
@@ -545,7 +550,7 @@ std::string Document::library_file(const std::string& name) const {
     return library_dir + "/" + name + ".glider";
 }
 
-// Our current version of a library patch, reading it from disk the first time.
+// Our current version of a library group, reading it from disk the first time.
 const std::string& Document::library_text(const std::string& name) {
     auto it = library.find(name);
     if (it != library.end()) return it->second;
@@ -564,23 +569,23 @@ std::vector<std::string> Document::library_names() const {
     return names;
 }
 
-// The names of the library patches that `p` sits inside.
-static std::set<std::string> enclosing_libraries(const Patch& p) {
+// The names of the library groups that `p` sits inside.
+static std::set<std::string> enclosing_libraries(const Group& p) {
     std::set<std::string> names;
-    for (PatchBox* o = p.owner; o; o = o->parent ? o->parent->owner : nullptr)
+    for (GroupBox* o = p.owner; o; o = o->parent ? o->parent->owner : nullptr)
         if (!o->library.empty()) names.insert(o->library);
     return names;
 }
 
-void Document::changed(Patch& where) {
+void Document::changed(Group& where) {
     dirty = true;
     stale = true;
     unrecorded = true;
     refresh_ports(*root);
-    // Is this edit inside a library patch? Find the nearest one.
-    for (PatchBox* o = where.owner; o; o = o->parent ? o->parent->owner : nullptr) {
+    // Is this edit inside a library group? Find the nearest one.
+    for (GroupBox* o = where.owner; o; o = o->parent ? o->parent->owner : nullptr) {
         if (o->library.empty()) continue;
-        // Never replace a library patch with the empty stand-in for it.
+        // Never replace a library group with the empty stand-in for it.
         if (o->missing.empty()) sync_library(*o);
         break;
     }
@@ -588,8 +593,8 @@ void Document::changed(Patch& where) {
 }
 
 // Make `fresh` take over the running state of `old`, so that editing one copy of
-// a library patch (or pressing undo) doesn't reset counters and pictures.
-static void keep_state(Patch& old, Patch& fresh) {
+// a library group (or pressing undo) doesn't reset counters and pictures.
+static void keep_state(Group& old, Group& fresh) {
     for (auto& slot : fresh.boxes) {
         if (ports_unknown(*slot) && !slot->inner()) continue;  // no state, and its ports may differ
         for (auto& previous : old.boxes) {
@@ -618,24 +623,24 @@ static void keep_state(Patch& old, Patch& fresh) {
     }
 }
 
-// Every patch box anywhere under `p` that uses the library patch `name`.
-static void find_copies(Patch& p, const std::string& name, std::vector<PatchBox*>& out) {
+// Every group box anywhere under `p` that uses the library group `name`.
+static void find_copies(Group& p, const std::string& name, std::vector<GroupBox*>& out) {
     for (auto& b : p.boxes)
-        if (auto* pb = dynamic_cast<PatchBox*>(b.get())) {
-            if (pb->library == name) out.push_back(pb);
-            else find_copies(*pb->contents, name, out);
+        if (auto* gb = dynamic_cast<GroupBox*>(b.get())) {
+            if (gb->library == name) out.push_back(gb);
+            else find_copies(*gb->contents, name, out);
         }
 }
 
-// One copy of a library patch was edited: refresh all the others.
-void Document::sync_library(PatchBox& edited) {
+// One copy of a library group was edited: refresh all the others.
+void Document::sync_library(GroupBox& edited) {
     std::string body = to_text(*edited.contents);
     if (library[edited.library] == body) return;
     library[edited.library] = body;
 
-    std::vector<PatchBox*> copies;
+    std::vector<GroupBox*> copies;
     find_copies(*root, edited.library, copies);
-    for (PatchBox* copy : copies) {
+    for (GroupBox* copy : copies) {
         if (copy == &edited || !copy->missing.empty()) continue;
         std::set<std::string> in_use = enclosing_libraries(*copy->parent);
         in_use.insert(copy->library);
@@ -645,10 +650,10 @@ void Document::sync_library(PatchBox& edited) {
         fresh->owner = copy;
         copy->contents = std::move(fresh);
     }
-    warnings.clear();  // already reported when the patch was opened
+    warnings.clear();  // already reported when the document was opened
 }
 
-bool Document::save_to_library(Patch& parent, PatchBox& box, const std::string& name) {
+bool Document::save_to_library(Group& parent, GroupBox& box, const std::string& name) {
     std::string body = to_text(*box.contents);
     try {
         std::string file = library_file(name);
@@ -667,9 +672,9 @@ bool Document::save_to_library(Patch& parent, PatchBox& box, const std::string& 
     return true;
 }
 
-PatchBox* Document::add_from_library(Patch& into, const std::string& name) {
-    auto box = make_box("patch");
-    auto* pb = static_cast<PatchBox*>(box.get());
+GroupBox* Document::add_from_library(Group& into, const std::string& name) {
+    auto box = make_box("group");
+    auto* gb = static_cast<GroupBox*>(box.get());
     warnings.clear();
     try {
         std::set<std::string> in_use = enclosing_libraries(into);
@@ -677,12 +682,12 @@ PatchBox* Document::add_from_library(Patch& into, const std::string& name) {
         in_use.insert(name);
         auto contents = from_text(library_text(name), in_use);
         if (!contents) return nullptr;
-        // The same trap one level down: a patch that contains a patch we're in.
+        // The same trap one level down: a group that contains a group we're in.
         for (const std::string& w : warnings)
             if (w.find("cannot contain itself") != std::string::npos) throw std::runtime_error(w);
-        contents->owner = pb;
-        pb->contents = std::move(contents);
-        pb->library = name;
+        contents->owner = gb;
+        gb->contents = std::move(contents);
+        gb->library = name;
     } catch (const std::exception& e) {
         error = e.what();
         warnings.clear();
@@ -690,17 +695,17 @@ PatchBox* Document::add_from_library(Patch& into, const std::string& name) {
     }
     report_warnings();
     into.add(std::move(box));
-    return pb;
+    return gb;
 }
 
-void Document::detach_from_library(Patch& parent, PatchBox& box) {
+void Document::detach_from_library(Group& parent, GroupBox& box) {
     if (!box.missing.empty()) return;  // there is nothing to detach
     box.library.clear();
     changed(parent);
 }
 
 // -------------------------------------------------------------------- undo ---
-// Patches are small, so the simplest scheme works well: remember the whole thing
+// Documents are small, so the simplest scheme works well: remember the whole thing
 // as text after every action. Undo loads the previous text, then keep_state()
 // hands over the running boxes so nothing visibly restarts.
 

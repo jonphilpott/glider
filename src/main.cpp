@@ -1,8 +1,8 @@
 // main.cpp - open a window and run the frame loop.
 //
-//   ./glider [--dark] [--scale 1.5] [patch.glider]
-//   ./glider --screenshot picture.png [patch.glider]   (draw the window, save, exit)
-//   ./glider --picture picture.png patch.glider        (the same, for the whole canvas)
+//   ./glider [--dark] [--scale 1.5] [document.glider]
+//   ./glider --screenshot picture.png [document.glider]   (draw the window, save, exit)
+//   ./glider --picture picture.png document.glider        (the same, for the whole canvas)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
     }
     // Don't wait for the screen's refresh ("vsync") before showing a frame. It's the usual way
     // to set the pace of a program like this, but it hands our timing over to the desktop, and
-    // the clocks in a patch run in the same loop as the drawing. Put the window on another
+    // the clocks in a document run in the same loop as the drawing. Put the window on another
     // desktop, or minimise it, and the desktop stops asking for frames: each wait then takes
     // 50 ms or more, and every note is late. (Audio::delay allows for about 20.) So we wait
     // by ourselves instead, at the end of the loop. The desktop puts whole frames together

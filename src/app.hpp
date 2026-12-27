@@ -17,7 +17,7 @@ public:
     void toggle_panel();
     void select_tab(int i) { select = i; }
     const Transcript& panel_page() const { return panel; }
-    void frame(double now);  // run the patch and draw everything once
+    void frame(double now);  // run the document and draw everything once
 
     // ---- a picture of the whole canvas (main.cpp takes it) ----
     std::string picture_file;             // if it isn't "", please take one and call this
@@ -46,7 +46,7 @@ private:
     std::string note;                     // good news, shown for a few seconds
     double note_until = 0;
 
-    std::vector<View> views{View{}};  // views[0] is the top patch
+    std::vector<View> views{View{}};  // views[0] is the document itself
     int current = 0;                  // which tab is showing
     int select = -1;                  // a tab we want to switch to
     Action waiting = Action::None;    // held while we ask "discard changes?"

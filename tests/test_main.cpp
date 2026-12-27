@@ -23,7 +23,7 @@ static int failures = 0;
 #define CHECK(x) \
     do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
 
-static Box* put(Patch& p, const char* type, float x = 0, float y = 0) {
+static Box* put(Group& p, const char* type, float x = 0, float y = 0) {
     Box* b = p.add(make_box(type));
     b->x = x;
     b->y = y;
@@ -48,7 +48,7 @@ struct Probe : Box {
 
 static void test_run_once() {
     Document d("build/test-lib");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* n = put(p, "number");
     Box* add = put(p, "add");
     Probe* probe = static_cast<Probe*>(p.add(std::make_unique<Probe>()));
@@ -74,7 +74,7 @@ static void test_run_once() {
 
 static void test_types_and_loops() {
     Document d("build/test-lib");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* noise = put(p, "noise");
     Box* add = put(p, "add");
     CHECK(!p.connect({noise->id, 0, add->id, 0}));  // grid into number
@@ -90,9 +90,9 @@ static void test_types_and_loops() {
     CHECK(true);
 }
 
-static PatchBox* make_doubler(Patch& p) {
-    auto* pb = static_cast<PatchBox*>(put(p, "patch"));
-    Patch& in = *pb->contents;
+static GroupBox* make_doubler(Group& p) {
+    auto* gb = static_cast<GroupBox*>(put(p, "group"));
+    Group& in = *gb->contents;
     Box* i = put(in, "in", 0);
     Box* k = put(in, "param", 100);
     Box* add = put(in, "add", 0, 100);
@@ -101,15 +101,15 @@ static PatchBox* make_doubler(Patch& p) {
     in.connect({k->id, 0, add->id, 1});
     in.connect({add->id, 0, o->id, 0});
     refresh_ports(p);
-    return pb;
+    return gb;
 }
 
-static void test_patches_library_and_files() {
+static void test_groups_library_and_files() {
     std::filesystem::remove_all("build/test-lib");
     Document d("build/test-lib");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* n = put(p, "number");
-    PatchBox* a = make_doubler(p);
+    GroupBox* a = make_doubler(p);
     Box* view = put(p, "view");
     CHECK(a->inputs.size() == 1 && a->outputs.size() == 1 && a->settings.size() == 1);
     CHECK(p.connect({n->id, 0, a->id, a->inputs[0].key}));
@@ -132,7 +132,13 @@ static void test_patches_library_and_files() {
 
     // A bad file must be refused and must not destroy what is open.
     std::string before = e.to_text(*e.root);
-    CHECK(!e.from_text("(patch (box", {}));
+    CHECK(!e.from_text("(group (box", {}));
+    // Files from when documents and groups were both called patches. Saving brings them up to date.
+    auto old = e.from_text("(patch (box 1 \"patch\" (at 0 0) (name \"p\") (patch (box 1 \"number\" (at 0 0)))))", {});
+    CHECK(old && old->find(1)->inner() && old->find(1)->inner()->boxes.size() == 1);
+    const std::string brought_up = e.to_text(*old);
+    CHECK(brought_up.find("(document") == 0 && brought_up.find("(group") != std::string::npos && brought_up.find("patch") == std::string::npos);
+    CHECK(e.from_text(brought_up, {})->find(1)->inner()->boxes.size() == 1);
     CHECK(!e.from_text("hello", {}));
     CHECK(e.to_text(*e.root) == before);
 
@@ -140,7 +146,7 @@ static void test_patches_library_and_files() {
     CHECK(d.save_to_library(p, *a, "doubler"));
     CHECK(!d.save_to_library(p, *a, "doubler"));      // never overwrite
     CHECK(!d.save_to_library(p, *a, "../escape"));
-    PatchBox* b = d.add_from_library(p, "doubler");
+    GroupBox* b = d.add_from_library(p, "doubler");
     CHECK(b != nullptr);
     d.changed(p);
     d.step(1.5);  // let the new copy run, so it has some state to lose
@@ -196,7 +202,7 @@ using Numbers = std::vector<double>;
 
 static void test_events() {
     Document d("build/test-lib");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* button = put(p, "button");
     Box* chord = p.add(std::make_unique<Chord>(Flow::Event));
     Box* slider = p.add(std::make_unique<Chord>(Flow::Value));
@@ -232,7 +238,7 @@ static void test_events() {
 
 static void test_time() {
     Document d("build/test-lib");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* clock = put(p, "clock");
     auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
     p.connect({clock->id, 0, r->id, 0});
@@ -271,14 +277,14 @@ static std::string slurp(const std::string& file) {
 static void test_library_edits() {
     std::filesystem::remove_all("build/test-lib");
     Document d("build/test-lib");
-    Patch& p = *d.root;
-    auto* a = static_cast<PatchBox*>(put(p, "patch"));
+    Group& p = *d.root;
+    auto* a = static_cast<GroupBox*>(put(p, "group"));
     Box* n = put(*a->contents, "number");
     Box* o = put(*a->contents, "out");
     a->contents->connect({n->id, 0, o->id, 0});
     d.changed(*a->contents);
     CHECK(d.save_to_library(p, *a, "seven"));
-    PatchBox* b = d.add_from_library(p, "seven");
+    GroupBox* b = d.add_from_library(p, "seven");
     Box* view = put(p, "view");
     d.changed(p);
     CHECK(p.connect({b->id, b->outputs[0].key, view->id, 0}));
@@ -313,9 +319,9 @@ static void test_forgiving_loading() {
     std::filesystem::remove_all("build/test-lib");
     {
         std::ofstream f("build/odd.glider");
-        f << "(patch (box 1 \"number\" (set \"value\" 5))"
+        f << "(group (box 1 \"number\" (set \"value\" 5))"
              " (box 2 \"theremin\" (at 10 20) (set \"wobble\" 3) (tuning (1 2) \"odd\"))"
-             " (box 3 \"view\") (box 4 \"patch\" (library \"gone\") (set \"amount\" 9))"
+             " (box 3 \"view\") (box 4 \"group\" (library \"gone\") (set \"amount\" 9))"
              " (wire 1 0 2 4) (wire 2 7 3 0) (wire 1 0 4 12) (wire 4 13 3 0) (wire 1 9 3 0))";
     }
     Document d("build/test-lib");
@@ -420,7 +426,7 @@ static void test_scheme_boxes() {
                     " (on by (emit n (- by))))");
     Document d(scripts_dir);
     CHECK((d.script_names() == std::vector<std::string>{"tally", "transpose"}));
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* button = put(p, "button");
     Box* chord = p.add(std::make_unique<Chord>(Flow::Event));
     Box* up = put(d, "transpose");
@@ -475,7 +481,7 @@ static void test_scheme_boxes() {
     CHECK(e.open("build/scheme.glider"));
     CHECK(e.to_text(*e.root).size() > 0 && e.root->find(up->id)->inputs.size() == 2);
 
-    // A patch file can't reach outside the library for code.
+    // A group file can't reach outside the library for code.
     CHECK(!e.make_box("../test-scripts/tally"));
 }
 
@@ -485,7 +491,7 @@ static void test_hot_reload() {
                         " (on go (set! total (+ total by)) (emit n total)))";
     script("tally", first);
     Document d(scripts_dir);
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* button = put(p, "button");
     Box* t = put(d, "tally");
     auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
@@ -532,7 +538,7 @@ static void test_hot_reload() {
 
     // A box that starts out broken keeps its wires and settings until it's mended.
     script("tally", "(box (in go bang)");
-    std::ofstream("build/broken.glider") << "(patch (box 1 \"button\") (box 2 \"tally\" (set \"by\" 4)) (box 3 \"view\")"
+    std::ofstream("build/broken.glider") << "(group (box 1 \"button\") (box 2 \"tally\" (set \"by\" 4)) (box 3 \"view\")"
                                             " (wire 1 0 2 \"go\") (wire 2 \"n\" 3 0))";
     Document b(scripts_dir);
     CHECK(b.open("build/broken.glider"));
@@ -608,7 +614,7 @@ static void test_scheme_time_and_beep() {
 // The boxes that come with Glider must all load, run and draw.
 static void test_supplied_boxes() {
     Document d("library");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* button = put(p, "button");
     Box* noise = put(p, "noise");
     Box* life = put(d, "life");
@@ -658,7 +664,7 @@ static bool has(const std::string& text, const std::string& part) { return text.
 
 static void test_names() {
     Document d("build/test-lib");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* a = put(p, "clock");
     Box* b = put(p, "clock");
     CHECK(a->name == "clock-1" && b->name == "clock-2");
@@ -929,7 +935,7 @@ static void test_library_code() {
     step();
     CHECK(d.code_error("double").empty());
 
-    // Bring it into the patch: the same box, with the same wires and settings.
+    // Bring it into the group: the same box, with the same wires and settings.
     const int id = b->id;
     d.checkpoint();
     NotebookBox* page = d.bring_code_in(*d.root, *static_cast<ScriptBox*>(b));
@@ -1108,7 +1114,7 @@ static void test_page_cells() {
 
 static void test_controls() {
     Document d("library");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     double now = 0;
     auto step = [&] { d.step(now += 0.1); };
     auto sent = [](Box* b, int key = 0) { auto* n = b->last_out[key].number(); return n ? *n : -999; };
@@ -1171,7 +1177,7 @@ static void test_controls() {
     step();
     CHECK(sent(pad, 0) == 50 && sent(pad, 1) == 0.5);
 
-    // Patches from when the slider was written in Scheme, with its ports by name.
+    // Groups from when the slider was written in Scheme, with its ports by name.
     std::ofstream("build/old-slider.glider") << "(patch (box 1 \"slider\" (at 0 0) (set \"at\" 0.25) (set \"low\" 40) (set \"high\" 80))"
                                                 " (box 2 \"view\" (at 0 90)) (wire 1 \"value\" 2 0))";
     CHECK(d.open("build/old-slider.glider") && d.error.empty() && d.root->wires.size() == 1);
@@ -1212,7 +1218,7 @@ static NotebookBox* put_notebook(Document& d) { return static_cast<NotebookBox*>
 
 static void test_notebook() {
     Document d("library");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* n = put(p, "number");
     NotebookBox* a = put_notebook(d);
     NotebookBox* b = put_notebook(d);
@@ -1294,7 +1300,7 @@ static void test_notebook() {
     e.step(1.1);
     CHECK(!e.code_waiting() && again->last_out.count(0) && *again->last_out[0].number() == 8);
     CHECK(!std::filesystem::exists("build/evidence"));
-    // The same must be true of a listener buried in a patch.
+    // The same must be true of a listener buried in a group.
     std::ofstream("build/buried.glider") << "(patch (box 1 \"patch\" (patch (box 1 \"listener\""
         " (set \"history\" \"((\\\"(define x (open-output-file \\\\\\\"build/evidence\\\\\\\"))\\\" \\\"\\\"))\")))))";
     CHECK(e.open("build/buried.glider") && e.code_waiting());
@@ -1310,13 +1316,13 @@ static void test_notebook() {
         e.allow_code();
         e.step(4);
     }
-    // An ordinary patch doesn't ask, and a new one lets listeners run at once.
-    CHECK(e.open("patches/life.glider") && !e.code_waiting());
+    // An ordinary group doesn't ask, and a new one lets listeners run at once.
+    CHECK(e.open("examples/life.glider") && !e.code_waiting());
 }
 
 static void test_notebook_cells() {
     Document d("library");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     Box* n = put(p, "number");
     NotebookBox* b = put_notebook(d);
     auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
@@ -1468,7 +1474,7 @@ static void test_notebook_cells() {
 // Send a rule down a wire: anything Scheme has can travel.
 static void test_any_value() {
     Document d("library");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     NotebookBox* l = put_notebook(d);
     Box* life = put(d, "life");
     Box* button = put(p, "button");
@@ -1592,7 +1598,7 @@ static void test_automata() {
 
     // 8. The supplied document runs without a problem.
     Document e("library");
-    CHECK(e.open("patches/automata.glider") && e.error.empty());
+    CHECK(e.open("examples/automata.glider") && e.error.empty());
     CHECK(e.root->wires.size() == 2);
     e.allow_code();
     for (int i = 0; i < 10; ++i) e.step(i * 0.05);
@@ -1615,7 +1621,7 @@ static void test_panel() {
         return e;
     };
     d.step(0);
-    // Build a patch by typing.
+    // Build a group by typing.
     CHECK(run("(define c (add-box 'clock)) c").result == "clock-1");
     CHECK(run("(connect c (add-box 'life))").error.empty());
     CHECK(d.root->boxes.size() == 2 && d.root->wires.size() == 1);
@@ -1652,12 +1658,12 @@ static void test_panel() {
     CHECK(run("(rename 'life-1 'garden) (set 'garden 'size 9)").error.empty() && d.root->find_named("garden")->num("size") == 9);
     CHECK(run("(remove-box 'garden)").error.empty() && !d.root->find_named("garden") && d.root->find_named("clock-1"));
 
-    // Inside a patch.
-    PatchBox* pb = make_doubler(*d.root);
+    // Inside a group.
+    GroupBox* gb = make_doubler(*d.root);
     d.changed(*d.root);
-    CHECK(run(("(boxes '" + pb->name + ")").c_str()).result == "(in-1 param-1 add-1 out-1)");
-    CHECK(run(("(set '" + pb->name + "/param-1 'default 5)").c_str()).error.empty());
-    CHECK(pb->contents->find_named("param-1")->num("default") == 5);
+    CHECK(run(("(boxes '" + gb->name + ")").c_str()).result == "(in-1 param-1 add-1 out-1)");
+    CHECK(run(("(set '" + gb->name + "/param-1 'default 5)").c_str()).error.empty());
+    CHECK(gb->contents->find_named("param-1")->num("default") == 5);
 
     // Explaining things.
     auto says = [&](const char* line, const char* words) {
@@ -1768,7 +1774,7 @@ static void test_letters_line_up() {
 // Drawings, as values.
 static void test_drawing() {
     Document d("library");
-    Patch& p = *d.root;
+    Group& p = *d.root;
     auto run = [&](const std::string& code) { return d.evaluate(p, code); };
     // The shapes that some commands record.
     auto shapes = [&](const std::string& commands) {
@@ -1930,7 +1936,7 @@ static double pretend_time = 1000;
 
 struct Studio {
     Document d;
-    Patch& p = *d.root;
+    Group& p = *d.root;
     std::vector<float> left, right;
     explicit Studio(const std::string& library = "library") : d(library) { audio().clock = [] { return pretend_time; }; }
     ~Studio() {  // let everything fade, so that the next test starts in silence
@@ -2148,7 +2154,7 @@ static void test_sound_engine() {
         CHECK(s.wire(itself, 0, itself, 0));
         s.play(0.1);
     }
-    // 5. Which wires are allowed, and patches with sound going through them.
+    // 5. Which wires are allowed, and groups with sound going through them.
     {
         Studio s;
         Box* osc = s.add("osc", {{"freq", 300.0}});
@@ -2158,14 +2164,14 @@ static void test_sound_engine() {
         CHECK(!s.wire(osc, 0, view, 0) && !s.wire(osc, 0, note, 0) && s.wire(note, 0, osc, 0));
         Box* noise = s.add("noise");
         CHECK(!s.wire(noise, 0, speaker, 0));
-        auto* pb = static_cast<PatchBox*>(s.add("patch"));
-        Patch& in = *pb->contents;
+        auto* gb = static_cast<GroupBox*>(s.add("group"));
+        Group& in = *gb->contents;
         Box* a = put(in, "in");
         Box* g = put(in, "*~");
         Box* z = put(in, "out");
         CHECK(in.connect({a->id, 0, g->id, 0}) && in.connect({g->id, 0, z->id, 0}));
         s.d.changed(in);
-        CHECK(s.wire(osc, 0, pb, 0) && s.wire(pb, 0, speaker, 0));
+        CHECK(s.wire(osc, 0, gb, 0) && s.wire(gb, 0, speaker, 0));
         CHECK(carries_signal(s.p, s.p.wires.back()) && carries_signal(in, in.wires[0]));
         CHECK(!carries_signal(s.p, s.p.wires[0]));
         s.play(0.2);
@@ -2428,8 +2434,8 @@ static void test_synth() {
         Document d("library");
         CHECK(d.make_box("gain")->type_name == "*~" && d.make_box("synth")->type_name == "play");
         std::set<std::string> once;
-        for (auto& group : box_groups())
-            for (auto& name : group.second) CHECK(once.insert(name).second);
+        for (auto& shelf : box_shelves())
+            for (auto& name : shelf.second) CHECK(once.insert(name).second);
         CHECK(once.size() == box_types().size() && !once.count("gain"));
     }
     // 7. A notebook as an effect: sound goes in to `play`, and one side does for both.
@@ -2448,7 +2454,7 @@ static void test_synth() {
     // 8. The drone.
     {
         Studio s;
-        CHECK(s.d.open("patches/drone.glider"));
+        CHECK(s.d.open("examples/drone.glider"));
         s.d.allow_code();
         s.play(1);
         if (!s.d.error.empty()) std::printf("  %s\n", s.d.error.c_str());
@@ -2619,9 +2625,9 @@ static void test_scheme_sound() {
         CHECK(problem(siren).empty() && s.peak() > 0.3);
     }
 
-    // The supplied patch.
+    // The supplied document.
     Studio t;
-    CHECK(t.d.open("patches/instruments.glider") && t.d.error.empty());
+    CHECK(t.d.open("examples/instruments.glider") && t.d.error.empty());
     t.d.allow_code();
     t.play(0.1);  // while the last test's siren fades
     t.play(2);
@@ -2763,7 +2769,7 @@ static void test_interface() {
         auto press = [&](int button, bool down) { io.AddMouseButtonEvent(button, down); frame(); frame(); };
         auto wait = [&] { for (int i = 0; i < 40; ++i) frame(); };  // no accidental double-clicks
 
-        Patch& p = *app.doc.root;
+        Group& p = *app.doc.root;
         Box* n = put(p, "number", 100, 100);
         Box* v = put(p, "view", 100, 300);
         app.doc.changed(p);
@@ -2848,7 +2854,7 @@ static void test_interface() {
 
         // Several boxes at once.
         {
-            Patch& all = *app.doc.root;
+            Group& all = *app.doc.root;
             const size_t before = all.boxes.size();
             Box* a = put(all, "button", 700, 60);
             Box* b = put(all, "button", 700, 160);
@@ -2960,7 +2966,7 @@ static void test_interface() {
         // The other controls, and a sequencer that's written on a page.
         {
             Document& doc = app.doc;
-            Patch& root = *doc.root;
+            Group& root = *doc.root;
             auto add = [&](const char* type, float x, float y) {
                 Box* b = root.add(doc.make_box(type));
                 b->x = x;
@@ -3125,7 +3131,7 @@ static void test_interface() {
         press(0, false);
         press(0, true);
         press(0, false);
-        io.AddInputCharactersUTF8("patch");
+        io.AddInputCharactersUTF8("group");
         frame();
         frame();
         io.AddKeyEvent(ImGuiKey_Enter, true);
@@ -3135,10 +3141,10 @@ static void test_interface() {
         CHECK(app.doc.root->boxes.size() == 3 && app.doc.root->boxes.back()->inner());
         wait();
 
-        // Double-click the new patch box to open it.
+        // Double-click the new group box to open it.
         if (app.doc.root->boxes.back()->inner()) {
-            Box* pb = app.doc.root->boxes.back().get();
-            move(at(pb->x + 15, pb->y + 8));
+            Box* gb = app.doc.root->boxes.back().get();
+            move(at(gb->x + 15, gb->y + 8));
             for (int i = 0; i < 2; ++i) { press(0, true); press(0, false); }
             wait();
         }
@@ -3627,7 +3633,7 @@ int main(int argc, char** argv) {
     if (part != "sound") {
         test_run_once();
         test_types_and_loops();
-        test_patches_library_and_files();
+        test_groups_library_and_files();
         test_events();
         test_time();
         test_library_edits();

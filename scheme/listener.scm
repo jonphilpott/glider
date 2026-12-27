@@ -1,11 +1,11 @@
-;;; listener.scm - typing Scheme while a patch runs.
+;;; listener.scm - typing Scheme while a document runs.
 ;;;
 ;;; There are two places to type, and both work the same way underneath:
 ;;;   - a NOTEBOOK box, a page of cells with an input and an output;
-;;;   - the listener PANEL (Ctrl+L), which can also see and change the whole patch.
+;;;   - the listener PANEL (Ctrl+L), which can also see and change the whole document.
 ;;;
 ;;; The same rule applies here as in glider.scm: while your code runs, Scheme never
-;;; calls into C++. The panel is handed a description of the patch before each line,
+;;; calls into C++. The panel is handed a description of the canvas before each line,
 ;;; and `connect`, `set` and friends only make a list of changes, which C++ carries
 ;;; out once the line has finished. A pleasant side effect is that a line works
 ;;; completely or not at all: if any of it goes wrong, nothing has been touched.
@@ -119,13 +119,13 @@
 (define (glider-about name)
   (or (false-if-exception (let ((card (find-card name))) (and card (card-about card)))) ""))
 
-;;; ---------------------------------------------------- the patch, as we see it ---
-;;; Before each line in the panel, C++ describes the open patch as
+;;; ---------------------------------------------------- the canvas, as we see it --
+;;; Before each line in the panel, C++ describes the canvas on show as
 ;;;   (boxes wires)
 ;;; where a box is #(name type about inputs outputs settings inside),
 ;;;       a port is (name type about value), with the value left off if there is none,
 ;;;       a setting is (name value about),
-;;;       `inside` is another (boxes wires), for a patch box, or #f,
+;;;       `inside` is another (boxes wires), for a group box, or #f,
 ;;;       a wire is (from-box output to-box input).
 
 (define *world* #f)
@@ -141,7 +141,7 @@
 (define (box-inside b) (vector-ref b 6))
 
 (define (need-panel)
-  (unless *world* (error "only the listener panel (Ctrl+L) can see the patch")))
+  (unless *world* (error "only the listener panel (Ctrl+L) can see the canvas")))
 
 ;; Names may be written 'life-1 or "life-1".
 (define (->name x)
@@ -149,7 +149,7 @@
         ((string? x) x)
         (else (error "expected a name, like 'life-1, but got" x))))
 
-;; 'patch-1/life-2 means the box life-2 inside patch-1.
+;; 'group-1/life-2 means the box life-2 inside group-1.
 (define (find-box name)
   (let loop ((world *world*) (parts (string-split name #\/)))
     (let ((b (and world (find (lambda (b) (string=? (box-name b) (car parts))) (car world)))))
@@ -166,18 +166,18 @@
 ;;; ----------------------------------------------- commands for the panel ---
 
 (document! 'boxes
-  "(boxes) or (boxes 'patch-1)"
-  "The names of the boxes in the patch on show, or inside a patch box. Panel only.")
+  "(boxes) or (boxes 'group-1)"
+  "The names of the boxes on the canvas on show, or inside a group box. Panel only.")
 (define* (boxes #:optional inside)
   (need-panel)
   (map (lambda (b) (string->symbol (box-name b)))
        (car (if inside
-                (or (box-inside (box-called inside)) (error "that isn't a patch:" inside))
+                (or (box-inside (box-called inside)) (error "that isn't a group:" inside))
                 *world*))))
 
 (document! 'wires
   "(wires)"
-  "Every wire in the patch on show, as (from-box output to-box input). Panel only.")
+  "Every wire on the canvas on show, as (from-box output to-box input). Panel only.")
 (define (wires)
   (need-panel)
   (map (lambda (w) (map string->symbol w)) (cadr *world*)))
@@ -227,7 +227,7 @@
 
 (document! 'add-box
   "(add-box 'type [x y])"
-  "Add a box and return its name, so you can write (connect (add-box 'clock) 'life-1). Works for saved patches too. Panel only.")
+  "Add a box and return its name, so you can write (connect (add-box 'clock) 'life-1). Works for saved groups too. Panel only.")
 (define* (add-box type #:optional x y)
   (need-panel)
   (let* ((base (string-map (lambda (c) (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_))) c #\-)) (->name type)))
@@ -376,7 +376,7 @@
         "(in freq number), (out note number), (on freq ...) and so on make the notebook a box of your own: see (describe 'on)."
         "In a notebook, `in` is the latest input. A cell's result goes to the output, or use (emit out value)."
         "(define speed (slider 1 20)) makes a slider. Live cells that use speed run again when it moves."
-        "The panel (Ctrl+L) can also see and change the patch: try (boxes)."
+        "The panel (Ctrl+L) can also see and change the canvas: try (boxes)."
         ""
         "Things to call:")
       (columns (map (lambda (n) (list (symbol->string n) "" (car (documentation n)))) (documented-names))))))
@@ -391,7 +391,7 @@
 ;; The other words that say what a page does. They aren't procedures: see `declare!` below.
 (for-each (match-lambda ((name example explanation) (document! name example explanation)))
   '((doc "(doc \"words\")" "On a page: what this box does, for the menu and (describe ...).")
-    (setting "(setting name start [\"about\"])" "On a page: a number or text that's shown as a knob and saved with the patch. Add hidden after the start to save it without showing it.")
+    (setting "(setting name start [\"about\"])" "On a page: a number or text that's shown as a knob and saved with the document. Add hidden after the start to save it without showing it.")
     (state "(state name start)" "On a page: a variable that keeps its value when the code is changed and run again, unless this line is what changed. Change it with (set! name value). It isn't saved.")
     (on "(on name do-something ...)" "On a page: do this when that input or setting changes. (on (a b) ...) waits for either.")
     (on-input "(on-input do-something ...)" "On a page: do this when anything arrives at one of its own inputs.")
@@ -456,7 +456,7 @@
 
 (document! 'show
   "(show 'life-1)"
-  "In a notebook: puts the working face of another box on the page. It must be in the same patch.")
+  "In a notebook: puts the working face of another box on the page. It must be on the same canvas.")
 (define (show box) (control! "show" (->name box)))
 
 ;;; --------------------------------------------------------------- sessions ---
@@ -676,7 +676,7 @@
     (_ #f)))
 (define (safe-forms text) (or (false-if-exception (map syntax->datum (glider-read-page text "-"))) '()))
 
-;; Does this text only define and declare things? That's what gets run again when a patch is
+;; Does this text only define and declare things? That's what gets run again when a document is
 ;; opened, so that the page works. So does anything else that shares a cell with a
 ;; declaration.
 (define (glider-definition? text)
@@ -825,7 +825,7 @@
 (define %most-output 4000)   ; letters of printed output to keep
 
 ;; Run some text, or a procedure from glider-prepare. `arriving` is the value of `in`
-;; as a list of one, or () to leave it alone. `world` describes the patch, or is #f.
+;; as a list of one, or () to leave it alone. `world` describes the canvas, or is #f.
 ;; `positions` are those of the cell's controls, or #f where they can't be used.
 ;; `cell` is the number of the cell, or #f for a line in the panel.
 ;; Returns #(error stopped? printed emits result-text result changes controls), where the

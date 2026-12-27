@@ -5,9 +5,9 @@
 // again from our own data, and ImGui tells us what was clicked.
 //
 // Two kinds of coordinates appear here:
-//   patch coordinates  - where a box is saved; unaffected by scrolling or zoom
+//   canvas coordinates  - where a box is saved; unaffected by scrolling or zoom
 //   screen coordinates - pixels in the window
-//   screen = canvas_origin + pan + patch * zoom
+//   screen = canvas_origin + pan + position * zoom
 #include "canvas.hpp"
 
 #include <algorithm>
@@ -110,8 +110,8 @@ void explain(const std::string& heading, const std::string& quiet, const std::st
 
 }  // namespace
 
-Patch* follow(Patch& root, const std::vector<int>& route) {
-    Patch* p = &root;
+Group* follow(Group& root, const std::vector<int>& route) {
+    Group* p = &root;
     for (int id : route) {
         Box* b = p->find(id);
         if (!b || !b->inner()) return nullptr;
@@ -120,7 +120,7 @@ Patch* follow(Patch& root, const std::vector<int>& route) {
     return p;
 }
 
-int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
+int draw_canvas(Document& doc, Group& group, View& view, bool still) {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -129,10 +129,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     const float z = view.zoom * ui_scale();  // ImGui's own sizes already include ui_scale
     int open_request = 0;
     bool edited = false;  // did anything change that needs saving?
-    Patch* edited_inside = nullptr;  // the same, for a patch box shown on this canvas
+    Group* edited_inside = nullptr;  // the same, for a group box shown on this canvas
 
     auto to_screen = [&](float x, float y) { return origin + view.pan + ImVec2(x, y) * z; };
-    auto to_patch = [&](ImVec2 s) { return (s - origin - view.pan) * (1.0f / z); };
+    auto to_canvas = [&](ImVec2 s) { return (s - origin - view.pan) * (1.0f / z); };
 
     // --- 1. Paper and dot grid ----------------------------------------------
     draw->AddRectFilled(origin, origin + area, theme().paper);
@@ -140,7 +140,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     for (float x = std::fmod(view.pan.x, step); x < area.x; x += step)
         for (float y = std::fmod(view.pan.y, step); y < area.y; y += step)
             draw->AddRectFilled(origin + ImVec2(x, y), origin + ImVec2(x + 1.5f, y + 1.5f), theme().line);
-    if (patch.boxes.empty() && !still) {
+    if (group.boxes.empty() && !still) {
         // Something friendlier than a blank page.
         ImVec2 centre = origin + area * 0.5f;
         draw_glider(draw, centre - ImVec2(60, 80), 120, theme().line);
@@ -171,7 +171,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, style.ItemInnerSpacing * view.zoom);
 
     const ImVec2 margin(8 * z, 8 * z);  // the ports stick out over the edges
-    for (auto& owned : patch.boxes) {
+    for (auto& owned : group.boxes) {
         Box& box = *owned;
         // PushID keeps widgets with the same label in different boxes apart.
         ImGui::PushID(box.id);
@@ -194,7 +194,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         draw->ChannelsSetCurrent(1);
         ImGui::SetCursorScreenPos(top_left + pad);
         ImGui::BeginGroup();
-        // Title in bold; a library patch adds its name in quiet italics.
+        // Title in bold; a library group adds its name in quiet italics.
         float size = ImGui::GetStyle().FontSizeBase * view.zoom;
         ImGui::PushFont(fonts().bold, size);
         // A notebook that's folded up goes by its own name, like any other box.
@@ -202,11 +202,11 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         ImGui::TextUnformatted(page && page->folded() ? box.name.c_str() : box.type_name.c_str());
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) title_hit = &box;
         ImGui::PopFont();
-        if (auto* pb = dynamic_cast<PatchBox*>(&box))
-            if (!pb->library.empty()) {
+        if (auto* gb = dynamic_cast<GroupBox*>(&box))
+            if (!gb->library.empty()) {
                 ImGui::PushFont(fonts().italic, size);
                 ImGui::PushStyleColor(ImGuiCol_Text, theme().ink3);
-                ImGui::TextUnformatted(pb->library.c_str());
+                ImGui::TextUnformatted(gb->library.c_str());
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
             }
@@ -222,9 +222,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         bool face_changed = box.draw_face(z);
         ImGui::EndGroup();
         const ImVec2 face = ImGui::GetItemRectSize();
-        if (auto* pb = dynamic_cast<PatchBox*>(&box)) {
+        if (auto* gb = dynamic_cast<GroupBox*>(&box)) {
             // Settings that came from "param" boxes inside.
-            for (auto& s : pb->settings) {
+            for (auto& s : gb->settings) {
                 ImGui::PushID(s.name.c_str());
                 ImGui::SetNextItemWidth(90 * z);
                 if (auto* n = s.value.number()) {
@@ -317,15 +317,15 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         ImGui::PopID();
 
         if (face_changed) {
-            // Widgets on a patch box's face belong to the patch INSIDE. For a
-            // library patch the value is just this copy's, so the shared
+            // Widgets on a group box's face belong to the group INSIDE. For a
+            // library group the value is just this copy's, so the shared
             // version is left alone.
-            auto* pb = dynamic_cast<PatchBox*>(&box);
-            if (!pb) {
+            auto* gb = dynamic_cast<GroupBox*>(&box);
+            if (!gb) {
                 box.fire = true;  // let the box act on its new setting
                 edited = true;
-            } else if (pb->library.empty()) {
-                edited_inside = pb->inner();
+            } else if (gb->library.empty()) {
+                edited_inside = gb->inner();
             }
         }
     }
@@ -358,7 +358,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         include(r.second.min);
         include(r.second.max);
     }
-    for (const Wire& w : patch.wires) {
+    for (const Wire& w : group.wires) {
         const PortHit* a = port_at(w.from_box, w.from_key, true);
         const PortHit* b = port_at(w.to_box, w.to_key, false);
         if (!a || !b) continue;
@@ -369,14 +369,14 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         bool selected = view.wire_selected && view.selected_wire == w;
         // Cables carrying events are dotted; everything else is a solid line.
         // Those carrying sound are thick, like the leads they are.
-        bool event = carries_events(patch, w), sound = carries_signal(patch, w);
+        bool event = carries_events(group, w), sound = carries_signal(group, w);
         draw_curve(draw, c, theme().ink, ((selected ? 3.0f : 1.4f) + (sound ? 1.8f : 0)) * z, 2 * z, event ? 4 * z : 0);
         if (near_curve(mouse, c, 6)) wire_under_mouse = &w;
     }
 
-    if (!patch.boxes.empty()) {
-        view.all_from = to_patch(low);
-        view.all_to = to_patch(high);
+    if (!group.boxes.empty()) {
+        view.all_from = to_canvas(low);
+        view.all_to = to_canvas(high);
     }
     if (still) return 0;
 
@@ -386,7 +386,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
 
     const PortHit* port_hit = nullptr;
     int box_hit = 0;
-    for (auto& owned : patch.boxes) {  // later boxes are drawn on top, so they win
+    for (auto& owned : group.boxes) {  // later boxes are drawn on top, so they win
         if (rects[owned->id].contains(mouse)) {
             box_hit = owned->id;
             port_hit = nullptr;  // any port we'd found is underneath this box
@@ -404,7 +404,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
 
     // Boxes can go without our deleting them: by undo, or from the listener. Forget those, so
     // that "delete these 3 boxes" is always the truth.
-    for (auto it = view.selected.begin(); it != view.selected.end();) it = patch.find(*it) ? std::next(it) : view.selected.erase(it);
+    for (auto it = view.selected.begin(); it != view.selected.end();) it = group.find(*it) ? std::next(it) : view.selected.erase(it);
 
     // --- 5. Mouse -----------------------------------------------------------
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -429,7 +429,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
             view.pressed_box = io.KeyShift ? 0 : box_hit;
             if (!on_widget && view.selected.count(box_hit)) view.drag = View::Drag::Box;
         } else if (io.KeyShift) {
-            view.select_from = to_patch(mouse);
+            view.select_from = to_canvas(mouse);
             view.drag = View::Drag::Select;
         } else if (wire_under_mouse) {
             view.wire_selected = true;
@@ -448,14 +448,14 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     if (down && view.drag == View::Drag::Box && (delta.x != 0 || delta.y != 0)) {
         // Every chosen box moves by the same amount, so they stay in formation.
         for (int id : view.selected)
-            if (Box* b = patch.find(id)) {
+            if (Box* b = group.find(id)) {
                 b->x += delta.x / z;
                 b->y += delta.y / z;
                 view.moved = true;
             }
     }
     if (view.drag == View::Drag::Select) {
-        // The corner we started from is remembered in patch coordinates, so it stays put if
+        // The corner we started from is remembered in canvas coordinates, so it stays put if
         // the wheel moves the canvas halfway through.
         const ImVec2 from = to_screen(view.select_from.x, view.select_from.y);
         const Rect area_chosen{ImVec2(std::min(from.x, mouse.x), std::min(from.y, mouse.y)),
@@ -497,9 +497,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
                 w.from_box = port_hit->box;
                 w.from_key = port_hit->key;
             }
-            if (patch.connect(w)) edited = true;
+            if (group.connect(w)) edited = true;
         }
-        // Moving boxes matters: left-to-right order decides patch port order.
+        // Moving boxes matters: left-to-right order decides group port order.
         if (view.drag == View::Drag::Box && view.moved) edited = true;
         // A click on one of several, without dragging, chooses just that one.
         else if (view.drag == View::Drag::Box && view.pressed_box) view.selected = {view.pressed_box};
@@ -509,7 +509,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     // Zoom with Ctrl and the wheel, keeping the point under the mouse where it is. ImGui
     // never scrolls while Ctrl is down, so this works over a scrolling box as well.
     if (io.KeyCtrl && io.MouseWheel != 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
-        ImVec2 keep = to_patch(mouse);
+        ImVec2 keep = to_canvas(mouse);
         view.zoom = std::clamp(view.zoom * std::pow(1.1f, io.MouseWheel), 0.4f, 2.5f);
         view.pan = mouse - origin - keep * (view.zoom * ui_scale());
     } else if (hovered) {
@@ -521,29 +521,29 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     }
 
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !on_widget && !port_hit) {
-        Box* b = patch.find(box_hit);
-        auto* pb = dynamic_cast<PatchBox*>(b);
+        Box* b = group.find(box_hit);
+        auto* gb = dynamic_cast<GroupBox*>(b);
         // Notebooks and library boxes open only by their titles, as the rest is for working in.
         bool title = b && mouse.y < rects[b->id].min.y + 28 * z;
-        if ((pb && pb->missing.empty()) || (title && (dynamic_cast<NotebookBox*>(b) || dynamic_cast<ScriptBox*>(b)))) {
+        if ((gb && gb->missing.empty()) || (title && (dynamic_cast<NotebookBox*>(b) || dynamic_cast<ScriptBox*>(b)))) {
             open_request = b->id;
         } else if (!box_hit && !wire_under_mouse) {
-            view.popup_at = to_patch(mouse);
+            view.popup_at = to_canvas(mouse);
             view.filter.clear();
             ImGui::OpenPopup("add box");
         }
         view.drag = View::Drag::None;
     }
-    auto* page_hit = dynamic_cast<NotebookBox*>(patch.find(box_hit));
+    auto* page_hit = dynamic_cast<NotebookBox*>(group.find(box_hit));
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !(page_hit && page_hit->over_mark)) {
         if (box_hit) {
             view.menu_box = box_hit;
             if (!view.selected.count(box_hit)) view.selected = {box_hit};
             view.library_name.clear();
-            if (Box* b = patch.find(box_hit)) view.new_name = b->name;
+            if (Box* b = group.find(box_hit)) view.new_name = b->name;
             ImGui::OpenPopup("box menu");
         } else {
-            view.popup_at = to_patch(mouse);
+            view.popup_at = to_canvas(mouse);
             view.filter.clear();
             ImGui::OpenPopup("add box");
         }
@@ -556,7 +556,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput) {
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
             if (view.wire_selected) {
-                patch.disconnect(view.selected_wire);
+                group.disconnect(view.selected_wire);
                 view.wire_selected = false;
                 edited = true;
             } else {
@@ -565,7 +565,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         }
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
             view.wire_selected = false;
-            for (auto& owned : patch.boxes) view.selected.insert(owned->id);
+            for (auto& owned : group.boxes) view.selected.insert(owned->id);
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) view.selected.clear();
     }
@@ -587,25 +587,25 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         };
 
         // 1. Everything there is. Those in the library are written in Scheme, and saved
-        //    patches are made of other boxes. Both are parts you can make yourself.
-        auto groups = box_groups();
-        groups.push_back({"library", doc.script_names()});
-        const std::string saved = "saved patches";
-        groups.push_back({saved, doc.library_names()});
-        auto row = [&](const std::string& group, const std::string& name) {
-            ImGui::PushID(group.c_str());
-            if (group == saved ? ImGui::Selectable(name.c_str()) : offer(name)) {
+        //    groups are made of other boxes. Both are parts you can make yourself.
+        auto shelves = box_shelves();
+        shelves.push_back({"library", doc.script_names()});
+        const std::string saved = "saved groups";
+        shelves.push_back({saved, doc.library_names()});
+        auto row = [&](const std::string& shelf, const std::string& name) {
+            ImGui::PushID(shelf.c_str());
+            if (shelf == saved ? ImGui::Selectable(name.c_str()) : offer(name)) {
                 chosen = name;
-                from_library = group == saved;
+                from_library = shelf == saved;
             }
             ImGui::PopID();
         };
 
-        // 2. With nothing typed, a menu for each group.
+        // 2. With nothing typed, a menu for each shelf.
         if (view.filter.empty()) {
-            for (auto& group : groups)
-                if (!group.second.empty() && ImGui::BeginMenu(group.first.c_str())) {
-                    for (const std::string& name : group.second) row(group.first, name);
+            for (auto& shelf : shelves)
+                if (!shelf.second.empty() && ImGui::BeginMenu(shelf.first.c_str())) {
+                    for (const std::string& name : shelf.second) row(shelf.first, name);
                     ImGui::EndMenu();
                 }
         } else {
@@ -613,18 +613,18 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
             //    in their description. So typing "volume" finds the right box. Enter takes the first.
             bool any = false;
             for (bool by_name : {true, false})
-                for (auto& group : groups)
-                    for (const std::string& name : group.second) {
+                for (auto& shelf : shelves)
+                    for (const std::string& name : shelf.second) {
                         const bool named = name.find(view.filter) != std::string::npos;
-                        if (by_name ? !named : named || group.first == saved ||
+                        if (by_name ? !named : named || shelf.first == saved ||
                                                    doc.about_type(name).find(view.filter) == std::string::npos)
                             continue;
                         if (enter && !any) {
                             chosen = name;
-                            from_library = group.first == saved;
+                            from_library = shelf.first == saved;
                         }
                         any = true;
-                        row(group.first, name);
+                        row(shelf.first, name);
                     }
             if (!any) ImGui::TextDisabled("nothing like that");
         }
@@ -637,9 +637,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
         if (inside.x != at.x || inside.y != at.y) ImGui::SetWindowPos(inside);
 
         if (!chosen.empty()) {
-            Box* added = from_library ? doc.add_from_library(patch, chosen) : nullptr;
+            Box* added = from_library ? doc.add_from_library(group, chosen) : nullptr;
             if (!from_library)
-                if (auto made = doc.make_box(chosen)) added = patch.add(std::move(made));
+                if (auto made = doc.make_box(chosen)) added = group.add(std::move(made));
             if (added) {
                 added->x = view.popup_at.x;
                 added->y = view.popup_at.y;
@@ -652,14 +652,14 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     }
 
     if (ImGui::BeginPopup("box menu")) {
-        Box* b = patch.find(view.menu_box);
+        Box* b = group.find(view.menu_box);
         if (b) {
             ImGui::SetNextItemWidth(150 * ui_scale());
             bool named = ImGui::InputText("##name", &view.new_name, ImGuiInputTextFlags_EnterReturnsTrue);
             underline(150 * ui_scale());
             ImGui::SameLine();
             if (ImGui::Button("rename") || named) {
-                if (patch.rename(*b, view.new_name)) edited = true;
+                if (group.rename(*b, view.new_name)) edited = true;
                 else doc.error = "names can use letters, numbers, - and _, and must be different";
                 ImGui::CloseCurrentPopup();
             }
@@ -734,19 +734,19 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
                 }
                 ImGui::NewLine();
             }
-            if (auto* pb = dynamic_cast<PatchBox*>(b)) {
-                if (pb->missing.empty() && ImGui::Selectable("open")) open_request = pb->id;
-                if (pb->library.empty()) {
+            if (auto* gb = dynamic_cast<GroupBox*>(b)) {
+                if (gb->missing.empty() && ImGui::Selectable("open")) open_request = gb->id;
+                if (gb->library.empty()) {
                     ImGui::SetNextItemWidth(150 * ui_scale());
                     bool enter = ImGui::InputTextWithHint("##lib", "library name", &view.library_name,
                                                           ImGuiInputTextFlags_EnterReturnsTrue);
                     ImGui::SameLine();
                     if ((ImGui::Button("save to library") || enter) && !view.library_name.empty()) {
-                        doc.save_to_library(patch, *pb, view.library_name);
+                        doc.save_to_library(group, *gb, view.library_name);
                         ImGui::CloseCurrentPopup();
                     }
-                } else if (pb->missing.empty() && ImGui::Selectable("detach from library")) {
-                    doc.detach_from_library(patch, *pb);
+                } else if (gb->missing.empty() && ImGui::Selectable("detach from library")) {
+                    doc.detach_from_library(group, *gb);
                 }
             }
             if (auto* script = dynamic_cast<ScriptBox*>(b)) {
@@ -755,10 +755,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
                 if (ImGui::Selectable("restart")) script->restart();
                 if (!script->broken() && ImGui::Selectable("detach from library, as a notebook")) detach = b->id;
             }
-            if (patch.owner && (!b->inner())) {
-                bool shown = patch.face_box == b->id;
+            if (group.owner && (!b->inner())) {
+                bool shown = group.face_box == b->id;
                 if (ImGui::MenuItem("show on parent", nullptr, shown)) {
-                    patch.face_box = shown ? 0 : b->id;
+                    group.face_box = shown ? 0 : b->id;
                     edited = true;
                 }
             }
@@ -774,14 +774,14 @@ int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
 
     // --- 8. Apply changes ---------------------------------------------------
     if (edited_inside) doc.changed(*edited_inside);
-    if (auto* script = dynamic_cast<ScriptBox*>(patch.find(detach))) doc.bring_code_in(patch, *script);
+    if (auto* script = dynamic_cast<ScriptBox*>(group.find(detach))) doc.bring_code_in(group, *script);
     // Deleting is left until last, so nothing above holds a dead pointer.
     for (int id : delete_boxes)
-        if (patch.find(id)) {
-            patch.remove(id);
+        if (group.find(id)) {
+            group.remove(id);
             edited = true;
         }
     if (!delete_boxes.empty()) view.selected.clear();
-    if (edited) doc.changed(patch);
+    if (edited) doc.changed(group);
     return open_request;
 }

@@ -7,19 +7,19 @@
 #include <vector>
 
 #include "audio.hpp"
-#include "patch.hpp"
+#include "group.hpp"
 
 class Engine {
 public:
-    // Call after ANY change to boxes or wires (including inside sub-patches).
-    void rebuild(Patch& root);
-    // Bring the patch up to date with the real time `now`, in seconds.
+    // Call after ANY change to boxes or wires (including inside groups).
+    void rebuild(Group& root);
+    // Bring everything up to date with the real time `now`, in seconds.
     void step(double now);
     // Send a value to one input, as though down a wire. It arrives at the next step.
-    void send(Patch& p, int box, int in_key, const Value& v);
+    void send(Group& p, int box, int in_key, const Value& v);
 
 private:
-    // One connection between two ordinary boxes. Patch, in and out boxes have
+    // One connection between two ordinary boxes. Group, in and out boxes have
     // already been "seen through", so the engine never deals with them.
     struct Edge {
         int out_key;
@@ -44,7 +44,7 @@ private:
     class Run;  // the Context handed to boxes
 
     std::map<Box*, Node> nodes;
-    std::vector<Box*> order;                 // the boxes in patch order
+    std::vector<Box*> order;                 // the boxes in canvas order
     std::set<std::pair<int, Box*>> pending;  // (rank, box) - a sorted to-do list
     std::vector<Delivery> later;
     std::map<Box*, double> wakes;            // who asked to be woken, and when
@@ -57,10 +57,10 @@ private:
 
     bool started = false;
     double last_real = 0;  // real time at the previous step
-    double time = 0;       // patch time: how far we have got
+    double time = 0;       // document time: how far we have got
 
-    void collect(Patch& p);
-    void resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
+    void collect(Group& p);
+    void resolve(Group& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
     void visit(Box* b, std::vector<Box*>& finished);
     void deliver(Box* to, int in_key, const Value& v, bool event);
     void wave(double at, double end, const std::vector<Box*>& woken, bool by_hand);

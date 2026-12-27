@@ -1,4 +1,4 @@
-(patch
+(document
   (box 1 "clock" (at 0 0) (set "seconds" 0.15) (set "running" 1))
   (box 2 "life" (at 0 140) (set "size" 48))
   (box 3 "view" (at 0 260))

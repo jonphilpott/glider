@@ -13,7 +13,7 @@
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "notebook.hpp"
-#include "patch.hpp"
+#include "group.hpp"
 #include "synth.hpp"
 #include "theme.hpp"
 
@@ -313,13 +313,13 @@ struct BeepBox : Box {
     }
 };
 
-// ------------------------------------------------ boxes used inside patches ---
+// ------------------------------------------------ boxes used inside groups ---
 // "in" and "out" do nothing when run: the engine sees straight through them.
 
 struct InBox : Box {
     InBox() {
-        about = "Inside a patch: makes an input on the patch box.";
-        add_output("from outside", Type::Any, "whatever reaches the patch box here");
+        about = "Inside a group: makes an input on the group box.";
+        add_output("from outside", Type::Any, "whatever reaches the group box here");
         add_setting("name", "in", "what to call the input");
     }
     bool draw_face(float zoom) override { return text_widget(*this, "name", zoom); }
@@ -327,18 +327,18 @@ struct InBox : Box {
 
 struct OutBox : Box {
     OutBox() {
-        about = "Inside a patch: makes an output on the patch box.";
-        add_input("to outside", Type::Any, "sent out of the patch box here");
+        about = "Inside a group: makes an output on the group box.";
+        add_input("to outside", Type::Any, "sent out of the group box here");
         add_setting("name", "out", "what to call the output");
     }
     bool draw_face(float zoom) override { return text_widget(*this, "name", zoom); }
 };
 
-// Like "in", but the value is typed into the patch box on the outside, so each
-// copy of a patch can be set up differently.
+// Like "in", but the value is typed into the group box on the outside, so each
+// copy of a group can be set up differently.
 struct ParamBox : Box {
     ParamBox() {
-        about = "Inside a patch: makes a setting on the patch box, so each copy can differ.";
+        about = "Inside a group: makes a setting on the group box, so each copy can differ.";
         add_output("value", Type::Any, "the setting, whenever it changes");
         add_setting("name", "param", "what to call the setting");
         add_setting("default", 0.0, "its value until someone changes it");
@@ -372,21 +372,21 @@ static std::unique_ptr<Box> create() {
 
 // To add a box, add one line here. (Sliders and
 // so on are listed in controls.cpp, and those that make sound in synth.cpp.) The
-// menu shows the groups in the order they first appear.
+// menu shows the shelves in the order they first appear.
 static const BoxKind registry[] = {
     {"button", create<ButtonBox>, "control"},   {"number", create<NumberBox>, "control"},
     {"clock", create<ClockBox>, "time"},        {"counter", create<CounterBox>, "time"},
     {"add", create<AddBox>, "values"},          {"mtof", create<MtofBox>, "values"},
     {"noise", create<NoiseBox>, "values"},      {"view", create<ViewBox>, "values"},
     {"notebook", create<NotebookBox>, "pages"}, {"note", create<NoteBox>, "pages"},
-    {"patch", create<PatchBox>, "patches"},     {"in", create<InBox>, "patches"},
-    {"out", create<OutBox>, "patches"},         {"param", create<ParamBox>, "patches"},
+    {"group", create<GroupBox>, "groups"},     {"in", create<InBox>, "groups"},
+    {"out", create<OutBox>, "groups"},         {"param", create<ParamBox>, "groups"},
     {"beep", create<BeepBox>, "sound: sources"},
 };
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {
-    // Boxes that have been renamed. Old patches still open, and are saved with the new name.
-    static const std::map<std::string, std::string> renamed = {{"gain", "*~"}, {"synth", "play"}};
+    // Boxes that have been renamed. Old files still open, and are saved with the new name.
+    static const std::map<std::string, std::string> renamed = {{"gain", "*~"}, {"synth", "play"}, {"patch", "group"}};
     auto now = renamed.find(type_name);
     const std::string& name = now == renamed.end() ? type_name : now->second;
 
@@ -404,12 +404,12 @@ std::unique_ptr<Box> make_box(const std::string& type_name) {
     return nullptr;
 }
 
-const std::vector<std::pair<std::string, std::vector<std::string>>>& box_groups() {
-    static const auto groups = [] {
+const std::vector<std::pair<std::string, std::vector<std::string>>>& box_shelves() {
+    static const auto shelves = [] {
         std::vector<std::pair<std::string, std::vector<std::string>>> all;
         auto add = [&](const BoxKind& kind) {
-            auto at = std::find_if(all.begin(), all.end(), [&](auto& g) { return g.first == kind.group; });
-            if (at == all.end()) at = all.insert(all.end(), {kind.group, {}});
+            auto at = std::find_if(all.begin(), all.end(), [&](auto& g) { return g.first == kind.shelf; });
+            if (at == all.end()) at = all.insert(all.end(), {kind.shelf, {}});
             at->second.push_back(kind.name);
         };
         for (const BoxKind& kind : registry) add(kind);
@@ -417,13 +417,13 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& box_groups(
         for (const BoxKind& kind : sound_boxes()) add(kind);
         return all;
     }();
-    return groups;
+    return shelves;
 }
 
 const std::vector<std::string>& box_types() {
     static const std::vector<std::string> names = [] {
         std::vector<std::string> n;
-        for (auto& group : box_groups()) n.insert(n.end(), group.second.begin(), group.second.end());
+        for (auto& shelf : box_shelves()) n.insert(n.end(), shelf.second.begin(), shelf.second.end());
         return n;
     }();
     return names;

@@ -86,8 +86,8 @@ inline const char* type_name_of(Type t) {
 
 // May a wire run from an output of type `from` to an input of type `to`?
 inline bool can_connect(Type from, Type to) {
-    // Sound only goes where sound is wanted. (Patch::connect also lets it through the
-    // edge of a patch.) But a port for sound takes numbers and bangs as well.
+    // Sound only goes where sound is wanted. (Group::connect also lets it through the
+    // edge of a group.) But a port for sound takes numbers and bangs as well.
     if (from == Type::Signal) return to == Type::Signal;
     if (to == Type::Signal) return from == Type::Number || from == Type::Bang || from == Type::Any;
     // A bang input treats any arriving value as "go", so it accepts everything.

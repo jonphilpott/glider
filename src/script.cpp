@@ -292,7 +292,7 @@ void read_definition(Script& script, SCM d) {
     script.version++;
 
     // Ports are identified by a number made from their name, so that adding or
-    // reordering them in the file doesn't rewire anybody's patch.
+    // reordering them in the file doesn't rewire anybody's document.
     script.inputs.clear();
     for (SCM l = item(d, 1); scm_is_pair(l); l = scm_cdr(l)) {
         std::string name = from_scheme_text(nth(scm_car(l), 0));
@@ -345,7 +345,7 @@ static bool touched(Script& script) {
 std::unique_ptr<Box> Scripts::make(const std::string& name) {
     auto it = loaded.find(name);
     if (it == loaded.end()) {
-        // A patch file must not be able to run code from outside the library.
+        // A document must not be able to run code from outside the library.
         std::error_code ec;
         std::string file = folder + "/" + name + ".scm";
         if (!valid_library_name(name) || !fs::is_regular_file(file, ec)) return nullptr;

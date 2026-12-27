@@ -9,7 +9,7 @@
 (setting root 60 "the bottom row, as a MIDI note; 60 is middle C")
 
 ;; For each step, the rows that are switched on. Only settings are saved with the
-;; patch, and a setting must be a number or text, so the list is kept as text.
+;; document, and a setting must be a number or text, so the list is kept as text.
 ;; Handily, Scheme can turn a list into text and back by itself.
 (setting pattern "((0) (2) (4) (7) (4) (2) (0 3) ())" hidden "the rows that are on, for each step")
 (define (steps) (call-with-input-string pattern read))

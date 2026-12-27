@@ -1,4 +1,4 @@
-// listener.hpp - typing Scheme while a patch runs.
+// listener.hpp - typing Scheme while a document runs.
 //
 // The Scheme half is scheme/listener.scm. This file has the listener panel's page, and
 // what it shares with notebooks (notebook.cpp). commands.cpp runs the panel's lines.
@@ -46,7 +46,7 @@ void draw_answer(const Entry& e, float width, float zoom, bool faded);
 bool brackets_closed(const std::string& text);
 
 // Run Scheme text, or a prepared procedure, and fill in `entry`. Whatever it sent
-// with (emit out ...) is added to `sent`, and patch changes to `changes`. `positions` are
+// with (emit out ...) is added to `sent`, and changes to the canvas to `changes`. `positions` are
 // for its controls, or SCM_BOOL_F if it can't have any. `cell` is a notebook cell's number.
 struct Outcome {
     bool stopped = false;      // it took too long

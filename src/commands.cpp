@@ -1,7 +1,7 @@
-// commands.cpp - how the listener panel sees and changes the patch.
+// commands.cpp - how the listener panel sees and changes the canvas.
 //
 // Scheme never calls C++ while it is running (see script.cpp). So each line goes:
-//   1. describe the patch, as plain Scheme data
+//   1. describe the canvas, as plain Scheme data
 //   2. run the line, which may ask for changes
 //   3. make the changes, in order
 // If any change can't be made, all of them are undone. A line works completely or
@@ -13,8 +13,8 @@
 #include "document.hpp"
 #include "notebook.hpp"
 
-// ------------------------------------------------- 1. describing the patch ---
-// The shapes are explained in listener.scm, under "the patch, as we see it".
+// ------------------------------------------------- 1. describing the canvas --
+// The shapes are explained in listener.scm, under "the canvas, as we see it".
 
 static SCM text(const std::string& s) { return to_scheme_text(s); }
 
@@ -30,7 +30,7 @@ static SCM describe_ports(const std::vector<Port>& ports, const std::map<int, Va
     return list;
 }
 
-static SCM describe_patch(const Patch& p) {
+static SCM describe_group(const Group& p) {
     SCM boxes = SCM_EOL, wires = SCM_EOL;
     for (size_t i = p.boxes.size(); i-- > 0;) {
         Box& b = *p.boxes[i];
@@ -38,7 +38,7 @@ static SCM describe_patch(const Patch& p) {
         for (size_t s = b.settings.size(); s-- > 0;)
             settings = scm_cons(scm_list_3(text(b.settings[s].name), to_scheme(b.settings[s].value), text(b.settings[s].about)),
                                 settings);
-        SCM inside = b.inner() ? describe_patch(*b.inner()) : SCM_BOOL_F;
+        SCM inside = b.inner() ? describe_group(*b.inner()) : SCM_BOOL_F;
         boxes = scm_cons(scm_vector(scm_list_n(text(b.name), text(b.type_name), text(b.about),
                                                describe_ports(b.inputs, b.held), describe_ports(b.outputs, b.last_out),
                                                settings, inside, SCM_UNDEFINED)),
@@ -64,8 +64,8 @@ static SCM describe_patch(const Patch& p) {
 
 using Trouble = std::runtime_error;
 
-// "patch-1/life-2" is the box life-2 inside patch-1. `home` becomes the patch it's in.
-static Box& locate(Patch& start, const std::string& path, Patch*& home) {
+// "group-1/life-2" is the box life-2 inside group-1. `home` becomes the group it's in.
+static Box& locate(Group& start, const std::string& path, Group*& home) {
     home = &start;
     size_t from = 0;
     while (true) {
@@ -73,7 +73,7 @@ static Box& locate(Patch& start, const std::string& path, Patch*& home) {
         Box* b = home->find_named(path.substr(from, slash - from));
         if (!b) throw Trouble("there is no box called " + path);
         if (slash == std::string::npos) return *b;
-        if (!b->inner()) throw Trouble(b->name + " isn't a patch, so there is nothing inside it");
+        if (!b->inner()) throw Trouble(b->name + " isn't a group, so there is nothing inside it");
         home = b->inner();
         from = slash + 1;
     }
@@ -88,13 +88,13 @@ static Port port_called(const Box& b, const std::vector<Port>& ports, const std:
     throw Trouble(message);
 }
 
-void Document::apply(Patch& where, SCM change, std::vector<Sending>& sendings) {
+void Document::apply(Group& where, SCM change, std::vector<Sending>& sendings) {
     SCM items[6];
     int count = 0;
     for (SCM l = change; scm_is_pair(l) && count < 6; l = scm_cdr(l)) items[count++] = scm_car(l);
     auto word = [&](int n) { return n < count ? from_scheme_text(items[n]) : std::string(); };
     const std::string what = word(0);
-    Patch* home = &where;
+    Group* home = &where;
 
     if (what == "add") {
         // Beside whatever is furthest right, unless we were told where.
@@ -115,10 +115,10 @@ void Document::apply(Patch& where, SCM change, std::vector<Sending>& sendings) {
         added->x = scm_is_real(items[3]) ? (float)scm_to_double(items[3]) : x;
         added->y = scm_is_real(items[4]) ? (float)scm_to_double(items[4]) : y;
     } else if (what == "connect" || what == "disconnect") {
-        Patch* other;
+        Group* other;
         Box& from = locate(where, word(1), home);
         Box& to = locate(where, word(3), other);
-        if (home != other) throw Trouble(from.name + " and " + to.name + " are in different patches");
+        if (home != other) throw Trouble(from.name + " and " + to.name + " are in different groups");
         const Port out = port_called(from, from.outputs, word(2), "output");
         const Port in = port_called(to, to.inputs, word(4), "input");
         Wire w{from.id, out.key, to.id, in.key};
@@ -138,7 +138,7 @@ void Document::apply(Patch& where, SCM change, std::vector<Sending>& sendings) {
             if (!old) throw Trouble(b.name + " has no setting called " + word(2));
             Value value = from_scheme(items[3]);
             // Changing the kind would confuse the box, which expects one or the other.
-            // Settings of patch boxes can hold either.
+            // Settings of group boxes can hold either.
             if (value.data.index() != old->data.index() && !b.inner())
                 throw Trouble(word(2) + " must be " + (old->text() ? "text" : "a number"));
             *old = value;
@@ -146,7 +146,7 @@ void Document::apply(Patch& where, SCM change, std::vector<Sending>& sendings) {
         } else if (what == "send") {
             const Port in = port_called(b, b.inputs, word(2), "input");
             sendings.push_back({home, b.id, in.key, from_scheme(items[3])});
-            return;  // nothing about the patch itself has changed
+            return;  // nothing about the canvas itself has changed
         } else if (what == "remove") {
             home->remove(b.id);
         } else if (what == "rename") {
@@ -160,14 +160,14 @@ void Document::apply(Patch& where, SCM change, std::vector<Sending>& sendings) {
     changed(*home);
 }
 
-Entry Document::evaluate(Patch& where, const std::string& source) {
+Entry Document::evaluate(Group& where, const std::string& source) {
     Entry entry;
     entry.source = source;
     checkpoint();  // whatever came before is its own undo step
     if (!panel_session) panel_session = Kept(scm_call_0(listener_procedure("glider-session")));
 
     const int limit = 5000;  // more patient than with boxes, as this happens only once
-    Outcome out = run_scheme(panel_session, to_scheme_text(source), nullptr, last_time, describe_patch(where), SCM_BOOL_F, limit,
+    Outcome out = run_scheme(panel_session, to_scheme_text(source), nullptr, last_time, describe_group(where), SCM_BOOL_F, limit,
                              entry);
     if (!entry.error.empty() || !scm_is_pair(out.changes)) return entry;
 
@@ -178,23 +178,23 @@ Entry Document::evaluate(Patch& where, const std::string& source) {
     } catch (const std::exception& e) {
         entry.error = std::string(e.what()) + ". Nothing was changed.";
         entry.value.reset();
-        // Careful: this replaces the whole patch, so `where` no longer exists.
+        // Careful: this replaces the whole document, so `where` no longer exists.
         restore(before);
         unrecorded = false;
         return entry;
     }
     for (const Sending& s : sendings)
-        if (s.patch->find(s.box)) engine.send(*s.patch, s.box, s.key, s.value);
+        if (s.group->find(s.box)) engine.send(*s.group, s.box, s.key, s.value);
     checkpoint();
     return entry;
 }
 
 // ----------------------------------------------- permission to run notebooks ---
 
-static void find_notebooks(Patch& p, std::vector<NotebookBox*>& out) {
+static void find_notebooks(Group& p, std::vector<NotebookBox*>& out) {
     for (auto& b : p.boxes) {
         if (auto* l = dynamic_cast<NotebookBox*>(b.get())) out.push_back(l);
-        if (Patch* inside = b->inner()) find_notebooks(*inside, out);
+        if (Group* inside = b->inner()) find_notebooks(*inside, out);
     }
 }
 

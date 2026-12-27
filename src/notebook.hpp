@@ -60,7 +60,7 @@ public:
     // The full page, in its own tab. Like draw_face, true if something changed.
     bool draw_page();
 
-    // A saved patch can contain code. It must not run just because the file was
+    // A saved document can contain code. It must not run just because the file was
     // opened, so a notebook stays asleep until the document lets it start.
     bool asleep();
     void rouse();
@@ -118,7 +118,7 @@ private:
     Kept session;           // our private Scheme names
     std::string written;    // the "cells" setting as we last read or wrote it
     bool awake = false, rousing = false, all = false;
-    bool changed = false;   // we altered our setting, so the patch needs saving
+    bool changed = false;   // we altered our setting, so the document needs saving
     int next_id = 1;
     int focus = 0;          // the id of the cell to put the cursor in, or 0
     int landing = 0;        // where to put it: 1 for the start, 2 for the end, 0 for anywhere

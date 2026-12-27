@@ -1,4 +1,4 @@
-// canvas.hpp - draws one patch and turns mouse and keys into edits.
+// canvas.hpp - draws one canvas: a document, or the inside of a group, and turns mouse and keys into edits.
 #pragma once
 
 #include <set>
@@ -8,13 +8,13 @@
 #include "document.hpp"
 #include "imgui.h"
 
-// What we remember about one tab. A tab is identified by the chain of patch box
-// ids leading to it (empty = the top patch), NOT by a pointer: boxes can be
+// What we remember about one tab. A tab is identified by the chain of group box
+// ids leading to it (empty = the document itself), NOT by a pointer: boxes can be
 // deleted or reloaded at any time, which would leave a pointer "dangling"
 // (pointing at memory that has been freed).
 struct View {
     std::vector<int> route;
-    int page = 0;  // a notebook box in that patch, if this tab shows its page
+    int page = 0;  // a notebook box in that group, if this tab shows its page
     std::string code;  // or a library box, if it shows that one's code
     ImVec2 pan{40, 40};
     float zoom = 1.0f;
@@ -29,24 +29,24 @@ struct View {
     bool from_output = true;   // which end we started from
     bool moved = false;
     int pressed_box = 0;         // the box the mouse went down on
-    ImVec2 select_from{0, 0};    // where a selection rectangle began, in patch coordinates
+    ImVec2 select_from{0, 0};    // where a selection rectangle began, in canvas coordinates
     ImVec2 resize_from{0, 0};  // the size of a box when its corner was picked up
 
-    ImVec2 popup_at{0, 0};     // patch position for a newly added box
+    ImVec2 popup_at{0, 0};     // canvas position for a newly added box
     int menu_box = 0;          // box the right-click menu is about
     std::string filter;        // text typed into the "add box" menu
     std::string library_name;  // text typed into "save to library"
     std::string new_name;      // text typed into "rename"
 
     // The corners of the area that everything on the canvas fits in, as of the last frame, in
-    // patch coordinates. For taking a picture of it all.
+    // canvas coordinates. For taking a picture of it all.
     ImVec2 all_from{0, 0}, all_to{0, 0};
 };
 
-// Find the patch a route leads to; nullptr if it no longer exists.
-Patch* follow(Patch& root, const std::vector<int>& route);
+// Find the group a route leads to; nullptr if it no longer exists.
+Group* follow(Group& root, const std::vector<int>& route);
 
 // Draw the canvas into the current ImGui window. If the user asks to open a
-// patch box, a notebook or a library box, its id is returned; otherwise 0. `still` is for
+// group box, a notebook or a library box, its id is returned; otherwise 0. `still` is for
 // taking a picture: everything is drawn, but the mouse and the keys do nothing.
-int draw_canvas(Document& doc, Patch& patch, View& view, bool still = false);
+int draw_canvas(Document& doc, Group& group, View& view, bool still = false);

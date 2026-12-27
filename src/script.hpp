@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "box.hpp"
-#include "patch.hpp"
+#include "group.hpp"
 
 // GARBAGE COLLECTION. Scheme frees memory by itself once nothing refers to it. To
 // find out, it searches its own data and our stack (local variables), but it can't

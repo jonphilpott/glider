@@ -18,7 +18,7 @@
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #include "markdown.hpp"
-#include "patch.hpp"
+#include "group.hpp"
 #include "syntax.hpp"
 #include "theme.hpp"
 
@@ -59,7 +59,7 @@ NoteBox::NoteBox() {
 //   ((text "# Notes") (code "(+ 1 2)" "3") (live "(* in 2)") (folded (code "(slider 1 20)" "5" 5.0)))
 // After a cell's answer come the positions of its controls, with #t for a shown box.
 // A live cell's answer isn't saved, as it could change many times a second and each
-// change would count as an edit to the patch.
+// change would count as an edit to the document.
 
 static SCM symbol(const char* name) { return scm_from_utf8_symbol(name); }
 
@@ -94,7 +94,7 @@ void NotebookBox::write_cells() {
     changed = true;
 }
 
-// The setting may change behind our back: when a patch is opened, or by undo.
+// The setting may change behind our back: when a document is opened, or by undo.
 void NotebookBox::read_cells() {
     const std::string now = str("cells");
     if (now == written) return;
@@ -104,7 +104,7 @@ void NotebookBox::read_cells() {
     std::vector<Cell> old = std::move(cells);
     cells.clear();
 
-    // Careful here: a patch file could contain anything.
+    // Careful here: a file could contain anything.
     for (SCM l = scm_call_1(reader, to_scheme_text(now)); scm_is_pair(l); l = scm_cdr(l)) {
         SCM c = scm_car(l);
         if (!scm_is_pair(c)) continue;
@@ -695,7 +695,7 @@ void NotebookBox::wake(Context& ctx) {
         scm_call_2(keep, session.get(), ids);
     }
 
-    // 2. Opening a patch, or running everything. When opening, only definitions, live
+    // 2. Opening a document, or running everything. When opening, only definitions, live
     //    cells and those with controls run: enough for the page to work. The rest stays
     //    as it was, since nobody wants last week's (delete-file ...) to happen again.
     std::vector<int> waiting_cells;

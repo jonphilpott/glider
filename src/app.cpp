@@ -11,7 +11,7 @@
 #include "theme.hpp"
 
 // Anything that would throw work away goes through here first. Library code belongs to no
-// patch in particular, so it's only in danger from leaving altogether.
+// document in particular, so it's only in danger from leaving altogether.
 void App::start(Action a) {
     if (doc.dirty || (a == Action::Quit && !unsaved_code().empty())) {
         waiting = a;
@@ -28,7 +28,7 @@ void App::perform(Action a) {
         current = 0;
     } else if (a == Action::Open) {
         saving = false;
-        path_text = "patches/";
+        path_text = "examples/";
         ask_path = true;
     } else if (a == Action::Quit) {
         quit = true;
@@ -44,13 +44,13 @@ void App::save() {
 
 void App::save_as() {
     saving = true;
-    path_text = doc.path.empty() ? "patches/untitled.glider" : doc.path;
+    path_text = doc.path.empty() ? "examples/untitled.glider" : doc.path;
     ask_path = true;
 }
 
 // The notebook a tab is showing, or nullptr if it's an ordinary canvas.
-static NotebookBox* notebook_of(Patch& root, const View& view) {
-    Patch* p = view.page ? follow(root, view.route) : nullptr;
+static NotebookBox* notebook_of(Group& root, const View& view) {
+    Group* p = view.page ? follow(root, view.route) : nullptr;
     return p ? dynamic_cast<NotebookBox*>(p->find(view.page)) : nullptr;
 }
 
@@ -136,7 +136,7 @@ void App::draw_code(const std::string& name) {
     bool save = false;
     ImGui::BeginDisabled(c.text == c.saved && !c.changed_elsewhere);
     if (pill(c.changed_elsewhere ? "Save this one" : "Save")) save = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shift+Enter. Every %s box changes at once, in every patch.", name.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shift+Enter. Every %s box changes at once, in every document.", name.c_str());
     ImGui::SameLine();
     if (pill(c.changed_elsewhere ? "Take the other" : "Undo all changes")) {
         doc.read_code(name, c.saved);
@@ -149,7 +149,7 @@ void App::draw_code(const std::string& name) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", c.changed_elsewhere ? "The file has been changed by something else as well."
                               : c.text != c.saved ? "not saved yet"
-                                                  : "in the library, for every patch to use");
+                                                  : "in the library, for every document to use");
     ImGui::PopFont();
 
     // 3. What's wrong with it, if anything. The last version that worked is still running.
@@ -173,7 +173,7 @@ void App::draw_code(const std::string& name) {
 // The whole canvas, including whatever is off the screen. main.cpp calls draw_picture()
 // where it would usually call frame(), having pretended that the window is just big enough.
 
-static constexpr float picture_margin = 30;  // in patch units
+static constexpr float picture_margin = 30;  // in canvas units
 
 void App::ask_for_picture() {
     std::string base = doc.path.empty() ? "untitled" : std::filesystem::path(doc.path).stem().string();
@@ -191,7 +191,7 @@ ImVec2 App::picture_size() const {
 }
 
 void App::draw_picture() {
-    Patch* p = follow(*doc.root, views[current].route);
+    Group* p = follow(*doc.root, views[current].route);
     if (!p) return;
     View view = views[current];  // a copy, so that where you were looking isn't disturbed
     view.zoom = 1;
@@ -233,7 +233,7 @@ void App::toggle_panel() {
     panel.focus = show_panel;
 }
 
-// A place to type Scheme that can see and change the patch on show.
+// A place to type Scheme that can see and change the canvas on show.
 void App::draw_panel() {
     // 1. The rule along the top, which can be dragged to change the height.
     ImVec2 at = ImGui::GetCursorScreenPos();
@@ -250,7 +250,7 @@ void App::draw_panel() {
     ImGui::BeginChild("listener", ImVec2(0, 0));
     if (panel.entries.empty()) {
         ImGui::PushFont(fonts().italic, 0);
-        ImGui::TextDisabled("This listener can see and change the patch. Try (boxes), or (help).");
+        ImGui::TextDisabled("This listener can see and change the canvas. Try (boxes), or (help).");
         ImGui::PopFont();
     }
     ImVec2 room = ImGui::GetContentRegionAvail();
@@ -258,7 +258,7 @@ void App::draw_panel() {
     ImGui::EndChild();
 
     if (line.empty()) return;
-    if (Patch* p = follow(*doc.root, views[current].route)) panel.entries.push_back(doc.evaluate(*p, line));
+    if (Group* p = follow(*doc.root, views[current].route)) panel.entries.push_back(doc.evaluate(*p, line));
 }
 
 // The top bar: mark, serif title, pill buttons, the file name, and an ink rule.
@@ -273,7 +273,7 @@ void App::draw_header() {
     ImGui::TextUnformatted("Glider");
     ImGui::PopFont();
     ImGui::SameLine(0, 24 * s);
-    // A patch's own Scheme waits for this, so that merely opening a file can't run it. It
+    // A document's own Scheme waits for this, so that merely opening a file can't run it. It
     // comes first so that it's never off the edge of a narrow window, and is greyed out
     // instead of vanishing, as otherwise "New" would jump under the mouse.
     ImGui::BeginDisabled(!doc.code_waiting());
@@ -305,7 +305,7 @@ void App::draw_header() {
     if (pill("Listener")) toggle_panel();
     ImGui::SameLine();
     const View& view = views[current];
-    Patch* shown = view.page || !view.code.empty() ? nullptr : follow(*doc.root, view.route);
+    Group* shown = view.page || !view.code.empty() ? nullptr : follow(*doc.root, view.route);
     ImGui::BeginDisabled(!shown || shown->boxes.empty());
     if (pill("Picture")) ask_for_picture();
     ImGui::EndDisabled();
@@ -378,7 +378,7 @@ void App::frame(double now) {
     draw_header();
 
     // --- tabs ---
-    // Close tabs whose patch box has gone (deleted, or a different file opened).
+    // Close tabs whose group box has gone (deleted, or a different file opened).
     for (size_t i = views.size(); i-- > 1;)
         if (!follow(*doc.root, views[i].route) || (views[i].page && !notebook_of(*doc.root, views[i]))) views.erase(views.begin() + i);
 
@@ -390,7 +390,7 @@ void App::frame(double now) {
             View& view = views[i];
             std::string label = "top";
             for (size_t n = 0; n < view.route.size(); ++n) label += " / " + std::to_string(view.route[n]);
-            if (Patch* p = follow(*doc.root, view.route))
+            if (Group* p = follow(*doc.root, view.route))
                 if (p->owner && !p->owner->library.empty()) label += " " + p->owner->library;
             NotebookBox* notebook = notebook_of(*doc.root, view);
             if (notebook) label = notebook->name;
@@ -405,7 +405,7 @@ void App::frame(double now) {
             ImGuiTabItemFlags flags = select == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(label.c_str(), i == 0 ? nullptr : &keep, flags)) {
                 current = (int)i;
-                Patch* p = follow(*doc.root, view.route);
+                Group* p = follow(*doc.root, view.route);
                 if (!view.code.empty()) {
                     ImGui::PushID(view.code.c_str());
                     ImGui::BeginChild("code", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0));
@@ -438,8 +438,8 @@ void App::frame(double now) {
     }
     if (show_panel) draw_panel();
     if (opened) {
-        // Notebooks and library boxes open as a page; a patch box as another canvas.
-        Patch* p = follow(*doc.root, opened_from);
+        // Notebooks and library boxes open as a page; a group box as another canvas.
+        Group* p = follow(*doc.root, opened_from);
         if (auto* script = p ? dynamic_cast<ScriptBox*>(p->find(opened)) : nullptr) {
             open_code(script->script->name);
         } else
@@ -458,7 +458,7 @@ void App::frame(double now) {
     }
     if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const std::string code = waiting == Action::Quit ? unsaved_code() : "";
-        if (doc.dirty || code.empty()) ImGui::TextUnformatted("Throw away the changes to this patch?");
+        if (doc.dirty || code.empty()) ImGui::TextUnformatted("Throw away the changes to this document?");
         if (!code.empty()) ImGui::Text("Throw away the changes to library code: %s?", code.c_str());
         if (ImGui::Button("Discard")) {
             ImGui::CloseCurrentPopup();
@@ -474,7 +474,7 @@ void App::frame(double now) {
         ask_path = false;
     }
     if (ImGui::BeginPopupModal("File", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(saving ? "Save patch as:" : "Open patch:");
+        ImGui::TextUnformatted(saving ? "Save document as:" : "Open document:");
         ImGui::SetNextItemWidth(400 * ui_scale());
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool ok = ImGui::InputText("##path", &path_text, ImGuiInputTextFlags_EnterReturnsTrue);

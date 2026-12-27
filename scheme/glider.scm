@@ -5,7 +5,7 @@
 ;;;      The README lists them all, and so does typing (help) in a listener.
 ;;;   2. src/script.cpp, which calls the `glider-...` procedures at the bottom.
 ;;;
-;;; Its companion, listener.scm, is for typing Scheme while a patch runs.
+;;; Its companion, listener.scm, is for typing Scheme while a document runs.
 ;;;
 ;;; HOW THE TWO HALVES TALK. While a box is running, Scheme never calls into C++.
 ;;; It just makes a note of what the box wants ("emit this", "wake me then") and
@@ -1561,7 +1561,7 @@
       ;; where we were.
       (lambda (key . args) (set! line (line-in-progress))))))
 
-;; Read a patch file: data only, never run. #f if the brackets are wrong.
+;; Read a document file: data only, never run. #f if the brackets are wrong.
 (define (glider-read string)
   (catch #t (lambda () (call-with-input-string string read)) (lambda _ #f)))
 (define (glider-write data) (object->string data))

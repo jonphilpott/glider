@@ -1,4 +1,7 @@
-// patch.hpp - a patch is boxes plus wires. A patch can also BE a box.
+// group.hpp - boxes, and the wires between them.
+//
+// A document is one big group. A group can also be put in a box of its own, so that it can be
+// used like any other box: that's a GroupBox.
 #pragma once
 
 #include <memory>
@@ -15,14 +18,14 @@ struct Wire {
     }
 };
 
-class PatchBox;
+class GroupBox;
 
-struct Patch {
+struct Group {
     std::vector<std::unique_ptr<Box>> boxes;
     std::vector<Wire> wires;
     int next_id = 1;
     int face_box = 0;            // which inner box is "shown on parent" (0 = none)
-    PatchBox* owner = nullptr;   // the box that contains us; nullptr for the top patch
+    GroupBox* owner = nullptr;   // the box that contains us; nullptr for the document itself
 
     Box* find(int id) const;
     Box* find_named(const std::string& name) const;
@@ -34,17 +37,17 @@ struct Patch {
     void disconnect(const Wire& w);
 };
 
-// A box that contains a patch. Its ports mirror the "in", "out" and "param"
+// A box that contains a group. Its ports mirror the "in", "out" and "param"
 // boxes placed inside it.
-class PatchBox : public Box {
+class GroupBox : public Box {
 public:
-    std::unique_ptr<Patch> contents;
-    std::string library;        // library name, or "" for a one-off patch
-    std::string missing;        // why the library patch couldn't be loaded, or ""
-    Patch* parent = nullptr;    // the patch this box sits in
+    std::unique_ptr<Group> contents;
+    std::string library;        // library name, or "" for a one-off group
+    std::string missing;        // why the library group couldn't be loaded, or ""
+    Group* parent = nullptr;    // the group this box sits in
 
-    PatchBox();
-    Patch* inner() override { return contents.get(); }
+    GroupBox();
+    Group* inner() override { return contents.get(); }
     bool draw_face(float zoom) override;
 };
 
@@ -53,23 +56,23 @@ public:
 bool valid_box_name(const std::string& name);
 
 // Stands in for a box whose type we don't know. It does nothing, but it keeps its
-// wires and details, so saving the patch again loses nothing.
+// wires and details, so saving the group again loses nothing.
 class MissingBox : public Box {
 public:
     std::string extras;  // the parts of the file we didn't understand, as text
     bool draw_face(float zoom) override;
 };
 
-// Does this wire carry events? Looks through patch boundaries to find out.
+// Does this wire carry events? Looks through group boundaries to find out.
 // (Only used for drawing: event cables are dotted.)
-bool carries_events(const Patch& patch, const Wire& wire);
+bool carries_events(const Group& group, const Wire& wire);
 
 // Does this wire carry sound? (Drawn as a thicker cable.)
-bool carries_signal(const Patch& patch, const Wire& wire);
+bool carries_signal(const Group& group, const Wire& wire);
 
 // Settings only ever hold numbers or text; are these two the same?
 bool same_setting(const Value& a, const Value& b);
 
-// Rebuild a patch box's ports and settings from what is inside it, then remove
+// Rebuild a group box's ports and settings from what is inside it, then remove
 // any wires that now point at a port which no longer exists. Works recursively.
-void refresh_ports(Patch& patch);
+void refresh_ports(Group& group);

@@ -1,22 +1,24 @@
 # Glider
 
-A patching canvas for exploring ideas: boxes, wires, patches inside patches, and
-boxes you write yourself in a few lines of Scheme, without leaving the canvas.
+A place for experimenting with computation, and for thinking by making things. A document is
+an endless canvas of boxes: pages of notes and live Scheme, controls, pictures and sounds,
+with wires between them. Any page can become a box, and everything is made without leaving
+the canvas.
 
 ## Running it
 
     sudo apt install g++ make libsdl3-dev guile-3.0-dev
     make
-    ./glider patches/automata.glider # rule 30, Life and Langton's ant, from one function
-    ./glider patches/life.glider     # Life and a sequencer, playing notes
-    ./glider patches/notebook.glider # tune an automaton from a notebook
-    ./glider patches/sound.glider    # Life plays the strings, with drums and a drone
-    ./glider patches/drawing.glider  # shapes, and a kaleidoscope
-    ./glider patches/instruments.glider # a sequencer, a synth and an effect, written in the patch
-    ./glider patches/demo.glider
+    ./glider examples/automata.glider # rule 30, Life and Langton's ant, from one function
+    ./glider examples/life.glider     # Life and a sequencer, playing notes
+    ./glider examples/notebook.glider # tune an automaton from a notebook
+    ./glider examples/sound.glider    # Life plays the strings, with drums and a drone
+    ./glider examples/drawing.glider  # shapes, and a kaleidoscope
+    ./glider examples/instruments.glider # a sequencer, a synth and an effect, written in the document
+    ./glider examples/demo.glider
     make test
 
-Run it from this folder, as patch paths are relative to where you start it.
+Run it from this folder, as paths are relative to where you start it.
 
 ## Using the canvas
 
@@ -32,12 +34,12 @@ Run it from this folder, as patch paths are relative to where you start it.
 - Drag the bottom right corner of a `notebook`, `note`, `view` or `scope` to resize it. Double-click
   the corner to let it choose its own height again.
 - Delete: choose some boxes or a wire, press Delete.
-- Open a patch, a notebook or a library box: double-click its title.
+- Open a group, a notebook or a library box: double-click its title.
 - Box menu (right-click a box): rename, inspect its values, delete, save to library,
   detach, show on parent, restart (library boxes), folded and run all
   (notebooks). Some boxes keep a few settings there too, such as the options of a `menu`.
 - The Picture button saves the whole canvas as a PNG file in `pictures/`, including
-  whatever is off the screen. So does `./glider --picture file.png patch.glider`.
+  whatever is off the screen. So does `./glider --picture file.png document.glider`.
 - Rest the mouse on a port or a box's title to see what it's for and its latest value.
 - Ctrl+N, Ctrl+O, Ctrl+S: new, open, save.
 - Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y): undo, redo.
@@ -63,14 +65,14 @@ Run it from this folder, as patch paths are relative to where you start it.
     `smooth`
   - listening: `speaker`, `recorder`, `scope`
 - `beep`: plays a MIDI note number (60 is middle C), with nothing to set up
-- `patch`: a box made of boxes
-- `in`, `out`, `param`: used inside a patch to make its ports and settings
+- `group`: a box made of boxes
+- `in`, `out`, `param`: used inside a group to make its ports and settings
 - Library, written in Scheme: `life`, `scan` (plays a grid), `sequencer`,
   `kaleidoscope`, `acid` (a bass synth), `wah` (an effect)
 
 ## Sound
 
-Try `patches/sound.glider`. The smallest patch that makes a noise is `osc` into `speaker`.
+Try `examples/sound.glider`. The smallest document that makes a noise is `osc` into `speaker`.
 
 - It works like a modular synthesizer. **Thick wires carry sound**, which flows all the
   time; the thin ones carry numbers and bangs, which arrive now and then. One thick wire is
@@ -99,12 +101,12 @@ Try `patches/sound.glider`. The smallest patch that makes a noise is `osc` into 
   button. Each recording is a new WAV file in `recordings/`. It keeps the sound exactly, as
   32-bit floats, before the limiter. Its `record` input takes 1 to start and 0 to stop, so a
   `toggle` or a clock can do it. It carries on if the window is hidden.
-- Sound can go in and out of patches. A limiter protects your ears if things get too loud.
-- `gain` is now called `*~`, and `synth` is `play`. Old patches still open.
+- Sound can go in and out of groups. A limiter protects your ears if things get too loud.
+- `gain` is now called `*~`, and `synth` is `play`. Old files still open.
 
 ### Sounds written in Scheme
 
-Try `patches/drone.glider`: a whole instrument on one page. Plug a notebook into `play`,
+Try `examples/drone.glider`: a whole instrument on one page. Plug a notebook into `play`,
 and that into a `speaker`. Then type a sound into a live cell:
 
 ```scheme
@@ -132,7 +134,7 @@ and that into a `speaker`. Then type a sound into a live cell:
 
 A `notebook` box is a page of cells, some Scheme and some text. On the canvas it's a box
 like any other. Double-click its title to open it as a full page in its own tab. Try
-`patches/notebook.glider`.
+`examples/notebook.glider`.
 
 - **Enter** starts a new line, **Shift+Enter** runs the cell. You can change any cell and
   run it again. An answer turns faint when it no longer matches its cell.
@@ -152,7 +154,7 @@ like any other. Double-click its title to open it as a full page in its own tab.
   `(choice '(a b c))`. Moving one runs its cell again, then the live cells that use it.
   They also work in the middle of something:
   `(let ((n (slider 1 40))) (make-grid n n 1))`.
-- `(show 'life-1)` puts the working face of another box from the same patch on the page.
+- `(show 'life-1)` puts the working face of another box from the same canvas on the page.
 - `in` is the latest value to arrive. Each cell's result goes to the output as it runs, or
   use `(emit out value)`, which can send several things at once, such as a chord.
   `(when test value)` sends nothing if the test fails.
@@ -169,7 +171,7 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - **Right-click a notebook or note** on the canvas to choose its paper: white, yellow,
   green, pink or blue.
 - **Escape** stops editing, and keeps what you've written.
-- Opening a patch never runs the Scheme inside it until you press **Run**. Then
+- Opening a document never runs the Scheme inside it until you press **Run**. Then
   definitions, live cells and cells with controls run, but the rest keep their old answers.
 
 ### A notebook is a box
@@ -189,7 +191,7 @@ that a box can have. Put these in a notebook, in one cell or several:
 ```
 
 Now it's a box that moves notes up or down. It can also have knobs, a face to click on, and
-sound. "Writing a box in Scheme", below, has all the words. Try `patches/instruments.glider`,
+sound. "Writing a box in Scheme", below, has all the words. Try `examples/instruments.glider`,
 where a sequencer, a synth and an effect are all written on the canvas.
 
 - Every cell can use the names declared in the others: try `(list note amount)` in a new
@@ -200,15 +202,15 @@ where a sequencer, a synth and an effect are all written on the canvas.
 - `(on ...)`, `(face ...)` and `(sound ...)` always see the latest value of a slider. A
   **live** cell also runs when an input or setting that it uses changes.
 - The plain `in` goes when you declare an input, and `out` when you declare an output.
-- **Save to library**, in its menu, puts it in the "add box" menu for every patch. The file
+- **Save to library**, in its menu, puts it in the "add box" menu for every document. The file
   gets the page's declarations and definitions, with its text as comments. There are no
   sliders in the library, so each becomes a setting. Tick boxes and menus stay as they are now.
 - The other way round, **detach from library** turns a library box into a notebook, with its
-  code in the patch.
+  code in the document.
 
 ## The listener panel
 
-Press Ctrl+L for a prompt that can see and change the patch on show. Enter runs the line,
+Press Ctrl+L for a prompt that can see and change the canvas on show. Enter runs the line,
 or starts a new one if a bracket is still open. The up arrow brings back earlier ones.
 
 ```scheme
@@ -219,8 +221,8 @@ or starts a new one if a bracket is still open. The up arrow brings back earlier
 (send 'life-1 'go)
 ```
 
-Also `wires`, `disconnect`, `remove-box`, `rename` and `move`. A box inside a patch is
-`'patch-1/life-2`. Changes are made when the line finishes, as one undo step. If any of
+Also `wires`, `disconnect`, `remove-box`, `rename` and `move`. A box inside a group is
+`'group-1/life-2`. Changes are made when the line finishes, as one undo step. If any of
 them can't be made, none are.
 
 **Everything explains itself**, here and in notebooks: `(help)`, `(describe 'life)`,
@@ -258,9 +260,9 @@ on. Any other editor will do as well: Glider notices when a file changes.
   below). Use `any` for
   everything else, such as procedures.
 - `(setting name start-value)`: a number or text, editable on the box and saved with
-  the patch. Add `hidden` to save it without showing it.
+  the document. Add `hidden` to save it without showing it.
 - `(state name start-value)`: a private variable. It survives edits to the code, but
-  is not saved with the patch. (In a notebook, changing this line itself starts it afresh, and
+  is not saved with the document. (In a notebook, changing this line itself starts it afresh, and
   so does Run all.) Change it with `(set! name value)`.
 - `(define ...)`: helpers, which can use all of the above.
 - `(on name ...)` or `(on (name name) ...)`: do this when that input or setting
@@ -292,7 +294,7 @@ Every name must be different: an input and an output can't both be `cells`.
   don't trouble Scheme. Give one to an `envelope~`, `pluck~` or drum and it plays a note for
   each number that arrives.
 - `(emit output sound)` works too, if you'd rather decide when.
-- `acid`, in the library, is an instrument, and `wah` an effect. `patches/instruments.glider`
+- `acid`, in the library, is an instrument, and `wah` an effect. `examples/instruments.glider`
   has both on the canvas.
 
 **What you can call**
@@ -311,7 +313,7 @@ Every name must be different: an input and an output can't both be `cells`.
 
 **Automata, and anything else that goes step by step**
 
-Try `patches/automata.glider`, which makes all 256 of Wolfram's rules, Life and Langton's
+Try `examples/automata.glider`, which makes all 256 of Wolfram's rules, Life and Langton's
 ant.
 
 - `(evolve world view rule)` is one generation. The world is a list, a vector or a grid.
@@ -333,7 +335,7 @@ ant.
 
 **Drawing**
 
-In the style of Processing, phosphor and luaplot. Try `patches/drawing.glider`.
+In the style of Processing, phosphor and luaplot. Try `examples/drawing.glider`.
 
 ```scheme
 (draw 300 300
@@ -375,13 +377,13 @@ in a Scheme box uses the same commands, without the `draw`.
 - Whole numbers arrive as exact integers, so `(vector-ref v n)` just works.
 - A box that runs for more than a second is stopped, and stays stopped until you save
   the file or choose "restart".
-- Port names are saved in patch files, so reordering ports is safe, but renaming one
+- Port names are saved in the files, so reordering ports is safe, but renaming one
   drops its wires.
 - Scheme boxes are ordinary programs and can do anything you can. Only put `.scm` files
-  you trust in `library/`. Opening a patch only runs boxes that are in there. Scheme in
+  you trust in `library/`. Opening a document only runs boxes that are in there. Scheme in
   its notebooks waits until you press Run.
 
-## How patches behave
+## How documents behave
 
 - Any input runs a box, unless the box marks it "store only" (grey ring).
 - A change that reaches a box by two routes runs it once.
@@ -392,16 +394,16 @@ in a Scheme box uses the same commands, without the `draw`.
   a chord. Cables from outputs that declare events are dotted.
 - **Time.** Clock ticks happen at their exact due time, even several between two
   screen refreshes, and boxes are told that time. If the program is held up for
-  more than a quarter of a second, the patch pauses instead of racing to catch up.
+  more than a quarter of a second, everything pauses instead of racing to catch up.
 - A loop is allowed; the value going round arrives at the next tick or frame.
 - `in` and `out` ports are ordered left to right by their position.
-- Editing a library patch updates every open copy at once, but the library file is
+- Editing a library group updates every open copy at once, but the library file is
   only written when you save.
-- A file that mentions an unknown box or a missing library patch still opens. A
+- A file that mentions an unknown box or a missing library group still opens. A
   stand-in keeps its wires and details, so saving again loses nothing.
-- Undo covers library patches too, and never restarts boxes that didn't change.
+- Undo covers library groups too, and never restarts boxes that didn't change.
 - A value changed through a face shown on the parent belongs to that copy only,
-  and for library patches it is not saved.
+  and for library groups it is not saved.
 
 ## Reading the code, in order
 
@@ -412,9 +414,9 @@ in a Scheme box uses the same commands, without the `draw`.
 5. `scheme/glider.scm`, `src/script.cpp` - the two halves of Scheme boxes
 6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp`, `src/syntax.cpp` - typing
    Scheme, and explaining things
-7. `src/patch.cpp` - patches inside patches
+7. `src/group.cpp` - groups: boxes made of boxes
 8. `src/document.cpp` - files, the library and undo
-9. `src/commands.cpp` - how the listener panel changes the patch
+9. `src/commands.cpp` - how the listener panel changes the canvas
 10. `src/canvas.cpp`, `src/app.cpp`, `src/inspector.cpp` - drawing and the mouse
 11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` -
     the sound boxes; add your own here. `src/player.cpp` - sounds described in Scheme. `src/recorder.cpp` - WAV files.
@@ -424,7 +426,7 @@ in a Scheme box uses the same commands, without the `draw`.
 
 ## Plan
 
-1. Canvas, box API, patches, saving (done)
+1. Canvas, box API, groups, saving (done)
 2. Events, exact timing, undo, forgiving loading (done)
 3. Scheme boxes with Guile, plus one crude beep (done)
 4. Notebooks, sticky notes, the listener panel, self-documentation (done)

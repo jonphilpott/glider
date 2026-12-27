@@ -1,12 +1,12 @@
-(patch
+(document
   (box 1 "clock" (at 0 0) (set "seconds" 0.5) (set "running" 1))
   (box 2 "counter" (at 0 130))
   (box 3 "view" (at 0 240))
   (box 4 "noise" (at 220 130) (set "size" 24) (set "density" 0.35))
   (box 5 "view" (at 220 280))
   (box 6 "number" (at 480 40) (set "value" 5))
-  (box 7 "patch" (at 480 160) (set "amount" 100)
-    (patch
+  (box 7 "group" (at 480 160) (set "amount" 100)
+    (group
       (box 1 "in" (at 0 0) (set "name" "in"))
       (box 2 "param" (at 160 0) (set "name" "amount") (set "default" 1))
       (box 3 "add" (at 60 120))

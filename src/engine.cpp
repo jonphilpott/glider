@@ -1,6 +1,6 @@
 // engine.cpp
 //
-// Everything happens in "waves". A wave is one instant of patch time: some boxes
+// Everything happens in "waves". A wave is one instant of document time: some boxes
 // wake up, and whatever they send ripples downstream until nothing is left to do.
 //
 // RUN ONCE. If one change reaches a box by two routes, the box runs once, after
@@ -66,10 +66,10 @@ void Engine::deliver(Box* to, int in_key, const Value& v, bool event) {
         if (p.key == in_key && p.triggers) pending.insert({node.rank, to});
 }
 
-// Gather every ordinary box, including those buried inside sub-patches.
-void Engine::collect(Patch& p) {
+// Gather every ordinary box, including those buried inside groups.
+void Engine::collect(Group& p) {
     for (auto& b : p.boxes) {
-        if (Patch* in = b->inner())
+        if (Group* in = b->inner())
             collect(*in);
         else if (b->type_name != "in" && b->type_name != "out") {
             nodes[b.get()] = {};
@@ -78,8 +78,8 @@ void Engine::collect(Patch& p) {
     }
 }
 
-// Follow one wire until it reaches real boxes, stepping into and out of patches.
-void Engine::resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_key,
+// Follow one wire until it reaches real boxes, stepping into and out of groups.
+void Engine::resolve(Group& p, const Wire& w, std::vector<Edge>& out, int out_key,
                      std::set<std::pair<Box*, int>>& seen) {
     Box* to = p.find(w.to_box);
     if (!to) return;
@@ -87,14 +87,14 @@ void Engine::resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_ke
     // for ever.
     if (!seen.insert({to, w.to_key}).second) return;
 
-    if (Patch* inside = to->inner()) {
-        // Entering a patch: the port key is the id of the "in" box inside.
+    if (Group* inside = to->inner()) {
+        // Entering a group: the port key is the id of the "in" box inside.
         for (const Wire& next : inside->wires)
             if (next.from_box == w.to_key) resolve(*inside, next, out, out_key, seen);
     } else if (to->type_name == "out") {
-        // Leaving a patch: carry on from the matching port on the outside.
-        PatchBox* owner = p.owner;
-        if (!owner || !owner->parent) return;  // an "out" in the top patch goes nowhere
+        // Leaving a group: carry on from the matching port on the outside.
+        GroupBox* owner = p.owner;
+        if (!owner || !owner->parent) return;  // an "out" in the document itself goes nowhere
         for (const Wire& next : owner->parent->wires)
             if (next.from_box == owner->id && next.from_key == to->id)
                 resolve(*owner->parent, next, out, out_key, seen);
@@ -118,7 +118,7 @@ void Engine::visit(Box* b, std::vector<Box*>& finished) {
     finished.push_back(b);
 }
 
-void Engine::rebuild(Patch& root) {
+void Engine::rebuild(Group& root) {
     // 1. Forget the old graph. Values waiting on a loop, and wake-up requests, are
     //    kept only if their box still exists.
     std::vector<Delivery> old_later = std::move(later);
@@ -131,12 +131,12 @@ void Engine::rebuild(Patch& root) {
     collect(root);
 
     // 3. Work out where each box's wires really end up. We need each box's
-    //    enclosing patch, so walk the patches again.
-    std::vector<Patch*> patches{&root};
-    for (size_t i = 0; i < patches.size(); ++i) {
-        Patch& p = *patches[i];
+    //    enclosing group, so walk the groups again.
+    std::vector<Group*> groups{&root};
+    for (size_t i = 0; i < groups.size(); ++i) {
+        Group& p = *groups[i];
         for (auto& b : p.boxes)
-            if (b->inner()) patches.push_back(b->inner());
+            if (b->inner()) groups.push_back(b->inner());
         for (const Wire& w : p.wires) {
             Box* from = p.find(w.from_box);
             if (!from || !nodes.count(from)) continue;  // pass-throughs are handled by resolve
@@ -210,8 +210,8 @@ void Engine::connect_sounds() {
     audio().connect(units, wires);
 }
 
-void Engine::send(Patch& p, int box, int in_key, const Value& v) {
-    // Follow an imaginary wire, so that sending to a patch box reaches what's inside.
+void Engine::send(Group& p, int box, int in_key, const Value& v) {
+    // Follow an imaginary wire, so that sending to a group box reaches what's inside.
     std::vector<Edge> edges;
     std::set<std::pair<Box*, int>> seen;
     resolve(p, Wire{0, 0, box, in_key}, edges, 0, seen);
