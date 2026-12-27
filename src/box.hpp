@@ -54,6 +54,9 @@ public:
     // time on the wall: the screen only refreshes every 16 ms or so, but a clock
     // tick due at 1.125 s sees exactly 1.125 here.
     virtual double now() const = 0;
+    // How many seconds ago that was. Sound uses this to put a note exactly where it
+    // belongs, instead of wherever the screen refresh happened to fall.
+    virtual double late() const { return 0; }
     // Ask for wake() to be called at a later time. Replaces any earlier request.
     virtual void wake_at(double time) = 0;
 };
@@ -122,6 +125,31 @@ public:
         return v && v->text() ? *v->text() : fallback;
     }
 };
+
+// Ports of Scheme boxes, and any port saved by name, are identified by a number
+// worked out from the name. It is always large, so it can't be confused with the
+// 0, 1, 2... of native boxes or the ids used by patches.
+int port_key(const std::string& name);
+
+// Library names are limited to letters, numbers, space, - and _, so that a patch
+// file can't point outside the library folder.
+bool valid_library_name(const std::string& name);
+
+// Edit a setting with the mouse or keyboard; true if it changed.
+bool number_widget(Box& box, const char* name, float zoom, float speed = 0.1f);
+bool text_widget(Box& box, const char* name, float zoom);
+// Paint a grid's live cells into a rectangle of the screen (sizes in pixels).
+struct ImVec2;
+void draw_grid(const Grid& grid, ImVec2 at, float width, float height);
+
+// How the "beep" box makes a noise. main.cpp plugs in the real sound code; the
+// tests plug in something silent. `late` is how long ago the note was due.
+struct Note {
+    double pitch;    // MIDI note number: 60 is middle C, 69 is 440 Hz
+    double seconds, volume;
+    double late;
+};
+extern void (*play_note)(const Note& note);
 
 // Create a native box by name; returns nullptr for an unknown name.
 std::unique_ptr<Box> make_box(const std::string& type_name);

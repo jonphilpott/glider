@@ -10,14 +10,12 @@
 
 #include "engine.hpp"
 #include "patch.hpp"
-
-struct s7_scheme;
+#include "script.hpp"
 
 class Document {
 public:
     explicit Document(std::string library_dir);
-    ~Document();
-    Document(const Document&) = delete;  // it owns a Scheme interpreter
+    Document(const Document&) = delete;
 
     std::unique_ptr<Patch> root;
     std::string path;    // "" until saved or opened
@@ -41,6 +39,12 @@ public:
     bool can_undo() const { return at > 0; }
     bool can_redo() const { return at + 1 < history.size(); }
 
+    // ---- making boxes ----
+    // Any kind of box by name, native or Scheme; nullptr if there's no such thing.
+    std::unique_ptr<Box> make_box(const std::string& type_name);
+    // The Scheme boxes in the library folder.
+    std::vector<std::string> script_names() const;
+
     // ---- the library of reusable patches ----
     // Edits to library patches update every open copy at once, but only reach the
     // disk when the document is saved.
@@ -63,7 +67,7 @@ private:
     };
 
     std::string library_dir;
-    s7_scheme* scheme;  // used only to READ patch files, for now
+    Scripts scripts;
     Engine engine;
     bool stale = true;  // does the engine need rebuilding?
 
@@ -80,6 +84,10 @@ private:
     std::string library_file(const std::string& name) const;
     const std::string& library_text(const std::string& name);
     void sync_library(PatchBox& edited);
+    void reload_scripts();
+    std::unique_ptr<Patch> read_patch(SCM form, const std::set<std::string>& in_use);
+    std::unique_ptr<Patch> load_library_patch(const std::string& name, const std::set<std::string>& in_use,
+                                              std::string& reason);
     Snapshot snapshot() const;
     void start_history();
     bool restore(const Snapshot& s);

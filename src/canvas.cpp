@@ -388,6 +388,15 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
             if (matches(name)) {
                 if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) chosen = name;
             }
+        // Scheme boxes and saved patches are both reusable parts you made yourself.
+        std::vector<std::string> scripts = doc.script_names();
+        if (!scripts.empty()) ImGui::SeparatorText("scheme");
+        for (const std::string& name : scripts)
+            if (matches(name)) {
+                ImGui::PushID("scheme");
+                if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) chosen = name;
+                ImGui::PopID();
+            }
         std::vector<std::string> library = doc.library_names();
         if (!library.empty()) ImGui::SeparatorText("library");
         for (const std::string& name : library)
@@ -401,7 +410,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
             }
 
         if (!chosen.empty()) {
-            Box* added = from_library ? doc.add_from_library(patch, chosen) : patch.add(make_box(chosen));
+            Box* added = from_library ? doc.add_from_library(patch, chosen) : nullptr;
+            if (!from_library)
+                if (auto made = doc.make_box(chosen)) added = patch.add(std::move(made));
             if (added) {
                 added->x = view.popup_at.x;
                 added->y = view.popup_at.y;
@@ -430,6 +441,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
                 } else if (pb->missing.empty() && ImGui::Selectable("detach from library")) {
                     doc.detach_from_library(patch, *pb);
                 }
+            }
+            if (auto* script = dynamic_cast<ScriptBox*>(b)) {
+                ImGui::TextDisabled("%s", script->script->file.c_str());
+                if (ImGui::Selectable("restart")) script->restart();
             }
             if (patch.owner && (!b->inner())) {
                 bool shown = patch.face_box == b->id;

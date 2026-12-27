@@ -1,30 +1,38 @@
-# make          build ./glider
+# make          build everything
 # make run      build and start it
 # make test     build and run the tests (no window needed)
 # make clean    delete everything that was built
 
 CXX      ?= g++
-CC       ?= gcc
-INCLUDES  = -Isrc -Ithird_party/imgui -Ithird_party/s7
+INCLUDES  = -Isrc -Ithird_party/imgui
 SDL_CFLAGS := $(shell pkg-config --cflags sdl3)
 SDL_LIBS   := $(shell pkg-config --libs sdl3)
+# -isystem instead of -I: don't warn about code in Guile's own headers.
+GUILE_CFLAGS := $(patsubst -I%,-isystem %,$(shell pkg-config --cflags guile-3.0))
+GUILE_LIBS   := $(shell pkg-config --libs guile-3.0)
 
 # -MMD -MP makes the compiler note which headers each file uses, so that
 # changing a header rebuilds the right files.
-CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -MMD -MP $(INCLUDES) $(SDL_CFLAGS)
-CFLAGS   = -O2 -MMD -MP $(INCLUDES)
+CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -MMD -MP $(INCLUDES) $(SDL_CFLAGS) $(GUILE_CFLAGS)
 
 IMGUI = imgui imgui_draw imgui_tables imgui_widgets imgui_stdlib
-CORE  = theme boxes patch engine document canvas app
+CORE  = theme boxes patch script engine document canvas app
 
-CORE_OBJ  = $(CORE:%=build/%.o) $(IMGUI:%=build/%.o) build/s7.o
-MAIN_OBJ  = build/main.o build/imgui_impl_sdl3.o build/imgui_impl_sdlrenderer3.o
+CORE_OBJ  = $(CORE:%=build/%.o) $(IMGUI:%=build/%.o)
+MAIN_OBJ  = build/main.o build/sound.o build/imgui_impl_sdl3.o build/imgui_impl_sdlrenderer3.o
 
-glider: $(CORE_OBJ) $(MAIN_OBJ)
-	$(CXX) $^ -o $@ $(SDL_LIBS) -ldl -lm
+# The part after the | is needed, but isn't something to link into the program.
+glider: $(CORE_OBJ) $(MAIN_OBJ) | build/scheme/glider.go
+	$(CXX) $^ -o $@ $(SDL_LIBS) $(GUILE_LIBS) -lm
 
-build/tests: build/test_main.o $(CORE_OBJ)
-	$(CXX) $^ -o $@ -ldl -lm
+build/tests: build/test_main.o $(CORE_OBJ) | build/scheme/glider.go
+	$(CXX) $^ -o $@ $(GUILE_LIBS) -lm
+
+# The Scheme half of Scheme boxes, compiled ahead of time so we start quickly.
+build/scheme/glider.go: scheme/glider.scm
+	mkdir -p build/scheme
+	guild compile -O2 -Wunbound-variable -Warity-mismatch -o $@ $<
+all: glider build/scheme/glider.go
 
 build/%.o: src/%.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -32,20 +40,19 @@ build/%.o: third_party/imgui/%.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 build/test_main.o: tests/test_main.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
-build/s7.o: third_party/s7/s7.c | build
-	$(CC) $(CFLAGS) -c $< -o $@
 
 build:
 	mkdir -p build
 
-run: glider
+run: all
 	./glider
 
-test: build/tests
+test: build/tests build/scheme/glider.go
 	./build/tests
 
 clean:
 	rm -rf build glider
 
-.PHONY: run test clean
+.DEFAULT_GOAL := all
+.PHONY: all run test clean
 -include $(wildcard build/*.d)

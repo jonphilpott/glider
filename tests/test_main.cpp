@@ -375,6 +375,272 @@ static void test_undo() {
     CHECK(d.root->boxes.empty() && !d.dirty);
 }
 
+// ---------------------------------------------------------- Scheme boxes ---
+
+static const std::string scripts_dir = "build/test-scripts";
+static void script(const std::string& name, const std::string& text) {
+    std::filesystem::create_directories(scripts_dir);
+    std::ofstream(scripts_dir + "/" + name + ".scm") << text;
+}
+static Box* put(Document& d, const char* type) {
+    auto made = d.make_box(type);
+    if (!made) return nullptr;
+    return d.root->add(std::move(made));
+}
+static int in_key(Box* b, const std::string& name) {
+    for (auto& p : b->inputs) if (p.name == name) return p.key;
+    return -1;
+}
+static int out_key(Box* b, const std::string& name) {
+    for (auto& p : b->outputs) if (p.name == name) return p.key;
+    return -1;
+}
+static std::string problem(Box* b) {
+    auto* s = dynamic_cast<ScriptBox*>(b);
+    return !s ? "not a script" : s->script->error.empty() ? s->error : s->script->error;
+}
+
+static void test_scheme_boxes() {
+    std::filesystem::remove_all(scripts_dir);
+    script("transpose", "(box (in note number) (in amount number 12) (out result number)\n"
+                        " (on note (emit result (+ note amount))))");
+    script("tally", "(box (in go bang) (out n number) (setting by 1) (state total 0)\n"
+                    " (on go (set! total (+ total by)) (emit n total))\n"
+                    " (on by (emit n (- by))))");
+    Document d(scripts_dir);
+    CHECK((d.script_names() == std::vector<std::string>{"tally", "transpose"}));
+    Patch& p = *d.root;
+    Box* button = put(p, "button");
+    Box* chord = p.add(std::make_unique<Chord>(Flow::Event));
+    Box* up = put(d, "transpose");
+    Box* amount = put(p, "number");
+    auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({button->id, 0, chord->id, 0});
+    CHECK(p.connect({chord->id, 0, up->id, in_key(up, "note")}));
+    CHECK(p.connect({up->id, out_key(up, "result"), r->id, 0}));
+    CHECK(up->inputs[0].triggers && !up->inputs[1].triggers);  // nothing waits "on" amount
+    d.changed(p);
+    d.step(0);
+    r->got.clear();
+    button->fire = true;
+    d.step(0.1);
+    CHECK((r->got == Numbers{72, 76, 79}));  // the start value, 12, applies; every note arrives
+
+    // A stored input is up to date by the time something else runs the box.
+    *amount->setting("value") = 1.0;
+    amount->fire = true;
+    CHECK(p.connect({amount->id, 0, up->id, in_key(up, "amount")}));
+    d.changed(p);
+    d.step(0.2);
+    d.step(0.3);
+    r->got.clear();
+    button->fire = true;
+    d.step(0.4);
+    CHECK((r->got == Numbers{61, 65, 68}));
+
+    // State, settings, and two boxes of one kind that don't share either.
+    Box* t1 = put(d, "tally");
+    Box* t2 = put(d, "tally");
+    auto* r1 = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({button->id, 0, t1->id, in_key(t1, "go")});
+    p.connect({t1->id, out_key(t1, "n"), r1->id, 0});
+    *t1->setting("by") = 10.0;
+    d.changed(p);
+    t1->fire = true;
+    d.step(0.5);
+    r1->got.clear();
+    for (int i = 0; i < 3; ++i) { button->fire = true; d.step(0.6 + i * 0.1); }
+    CHECK((r1->got == Numbers{10, 20, 30}));
+    CHECK(t2->last_out.empty());
+    *t1->setting("by") = 5.0;  // editing a setting runs (on by ...)
+    t1->fire = true;
+    d.step(0.9);
+    CHECK(r1->got.back() == -5);
+
+    // Save and load: ports are written by name.
+    CHECK(d.save("build/scheme.glider"));
+    CHECK(slurp("build/scheme.glider").find("\"amount\")") != std::string::npos);
+    Document e(scripts_dir);
+    CHECK(e.open("build/scheme.glider"));
+    CHECK(e.to_text(*e.root).size() > 0 && e.root->find(up->id)->inputs.size() == 2);
+
+    // A patch file can't reach outside the library for code.
+    CHECK(!e.make_box("../test-scripts/tally"));
+}
+
+static void test_hot_reload() {
+    std::filesystem::remove_all(scripts_dir);
+    std::string first = "(box (in go bang) (out n number) (setting by 1) (state total 0)"
+                        " (on go (set! total (+ total by)) (emit n total)))";
+    script("tally", first);
+    Document d(scripts_dir);
+    Patch& p = *d.root;
+    Box* button = put(p, "button");
+    Box* t = put(d, "tally");
+    auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({button->id, 0, t->id, in_key(t, "go")});
+    p.connect({t->id, out_key(t, "n"), r->id, 0});
+    d.changed(p);
+    double now = 0;
+    auto go = [&] { r->got.clear(); button->fire = true; d.step(now += 0.1); d.step(now += 0.1); };
+    go();
+    go();
+    CHECK(r->got.back() == 2);
+
+    // Edit the file: new behaviour, new port, a new setting, and the same total.
+    script("tally", "(box (in extra number) (in go bang) (out n number) (setting by 1) (setting times 100) (state total 0)"
+                    " (on go (set! total (+ total by)) (emit n (* times total))))");
+    go();
+    CHECK(r->got.back() == 300);
+    CHECK(t->inputs.size() == 2 && t->setting("times") && p.wires.size() == 2);
+
+    // Break it: the old version carries on and the box says why.
+    script("tally", "(box (in go bang) (out n number) (on go (emit n");
+    go();
+    CHECK(r->got.back() == 400);
+    CHECK(problem(t).find("tally.scm") != std::string::npos);
+
+    // Mend it, and we're back where we were.
+    script("tally", first);
+    go();
+    CHECK(r->got.back() == 5 && problem(t).empty());
+
+    // An error while running names the line, and the box survives.
+    script("tally", "(box (in go bang) (out n number) (state total 0)\n (on go\n  (set! total (+ total 1))\n"
+                    "  (emit n total)\n  (car total)))");
+    go();
+    CHECK(r->got.back() == 6);
+    CHECK(problem(t).find("line 5") != std::string::npos);
+    go();
+    CHECK(r->got.back() == 7);
+
+    // Remove a port that has a wire: the wire goes, and we are told.
+    script("tally", "(box (in go bang) (out other number) (on go (emit other 1)))");
+    d.step(now += 0.1);
+    CHECK(p.wires.size() == 1 && !d.error.empty());
+
+    // A box that starts out broken keeps its wires and settings until it's mended.
+    script("tally", "(box (in go bang)");
+    std::ofstream("build/broken.glider") << "(patch (box 1 \"button\") (box 2 \"tally\" (set \"by\" 4)) (box 3 \"view\")"
+                                            " (wire 1 0 2 \"go\") (wire 2 \"n\" 3 0))";
+    Document b(scripts_dir);
+    CHECK(b.open("build/broken.glider"));
+    b.step(0);
+    CHECK(b.root->wires.size() == 2 && !problem(b.root->find(2)).empty());
+    std::string text = b.to_text(*b.root);
+    CHECK(text.find("(set \"by\" 4)") != std::string::npos && text.find("(wire 1 0 2 \"go\")") != std::string::npos);
+    script("tally", first);
+    b.step(0.1);
+    b.root->find(1)->fire = true;
+    b.step(0.2);
+    CHECK(b.root->wires.size() == 2 && held(b.root->find(3)) == 4);
+}
+
+static void test_runaways() {
+    std::filesystem::remove_all(scripts_dir);
+    script("spin", "(box (in go bang) (out n number) (on go (emit n 1) (let loop () (loop))))");
+    script("deep", "(box (in go bang)\n (define (dig) (+ 1 (dig)))\n (on go (dig)))");
+    Document d(scripts_dir);
+    Box* button = put(*d.root, "button");
+    Box* spin = put(d, "spin");
+    Box* deep = put(d, "deep");
+    d.root->connect({button->id, 0, spin->id, in_key(spin, "go")});
+    d.root->connect({button->id, 0, deep->id, in_key(deep, "go")});
+    d.changed(*d.root);
+    d.step(0);
+    button->fire = true;
+    d.step(0.1);  // this must come back
+    CHECK(problem(spin).find("too long") != std::string::npos);
+    CHECK(spin->last_out.size() == 1);  // what it sent before getting stuck still counts
+    CHECK(problem(deep).find("too many") != std::string::npos);
+
+    // Once stopped it stays stopped, rather than freezing on every tick...
+    spin->last_out.clear();
+    button->fire = true;
+    d.step(0.2);
+    CHECK(spin->last_out.empty());
+    // ...until the file is mended.
+    script("spin", "(box (in go bang) (out n number) (on go (emit n 2)))");
+    d.step(0.3);
+    button->fire = true;
+    d.step(0.4);
+    CHECK(problem(spin).empty() && spin->last_out.size() == 1);
+}
+
+static std::vector<Note> notes;
+
+static void test_scheme_time_and_beep() {
+    std::filesystem::remove_all(scripts_dir);
+    script("pulse", "(box (out note number event) (state n 0) (on-start (wake-in 0.01))\n"
+                    " (on-wake (set! n (+ n 1)) (emit note 60) (emit note 64) (wake-in 0.01)))");
+    Document d(scripts_dir);
+    Box* pulse = put(d, "pulse");
+    Box* beep = put(*d.root, "beep");
+    auto* r = static_cast<Recorder*>(d.root->add(std::make_unique<Recorder>()));
+    d.root->connect({pulse->id, out_key(pulse, "note"), beep->id, 0});
+    d.root->connect({pulse->id, out_key(pulse, "note"), r->id, 0});
+    d.changed(*d.root);
+    notes.clear();
+    play_note = [](const Note& n) { notes.push_back(n); };
+    std::vector<double> heard;
+    for (int i = 0; i <= 60; ++i) {
+        size_t before = notes.size();
+        d.step(i / 60.0);
+        for (size_t n = before; n < notes.size(); ++n) heard.push_back(i / 60.0 - notes[n].late);
+    }
+    play_note = nullptr;
+    CHECK(r->got.size() >= 196 && r->got[0] == 60 && r->got[1] == 64);
+    // Allowing for lateness, the notes land exactly 10 ms apart.
+    for (size_t i = 2; i < heard.size(); ++i) CHECK(std::fabs(heard[i] - heard[i - 2] - 0.01) < 1e-9);
+}
+
+// The boxes that come with Glider must all load, run and draw.
+static void test_supplied_boxes() {
+    Document d("library");
+    Patch& p = *d.root;
+    Box* button = put(p, "button");
+    Box* noise = put(p, "noise");
+    Box* life = put(d, "life");
+    Box* scan = put(d, "scan");
+    Box* sequencer = put(d, "sequencer");
+    Box* slider = put(d, "slider");
+    auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    auto* tune = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    CHECK(p.connect({button->id, 0, life->id, in_key(life, "go")}));
+    CHECK(p.connect({life->id, out_key(life, "cells"), scan->id, in_key(scan, "cells")}));
+    CHECK(p.connect({button->id, 0, scan->id, in_key(scan, "step")}));
+    CHECK(p.connect({scan->id, out_key(scan, "note"), r->id, 0}));
+    CHECK(p.connect({button->id, 0, sequencer->id, in_key(sequencer, "step")}));
+    CHECK(p.connect({sequencer->id, out_key(sequencer, "note"), tune->id, 0}));
+    d.changed(p);
+    d.step(0);
+    CHECK(*slider->last_out.begin()->second.number() == 0.5);
+    for (int i = 1; i <= 8; ++i) { button->fire = true; d.step(i * 0.1); }
+    // Rows 0 2 4 7 4 2 (0 3) of the scale, then a rest.
+    CHECK((tune->got == Numbers{60, 64, 69, 76, 69, 64, 60, 67}));
+    CHECK(!r->got.empty());
+
+    // Does Life really play Life? A "blinker" must turn on its side and back.
+    auto grid = std::make_shared<Grid>();
+    grid->width = grid->height = 5;
+    grid->cells.assign(25, 0);
+    grid->cells[11] = grid->cells[12] = grid->cells[13] = 1;
+    noise->last_out[0] = GridPtr(grid);
+    p.connect({noise->id, 0, life->id, in_key(life, "seed")});
+    d.changed(p);
+    d.step(1);
+    auto cells = [&] { return (*life->last_out.begin()->second.grid())->cells; };
+    button->fire = true;
+    d.step(1.1);
+    std::vector<uint8_t> upright(25, 0);
+    upright[7] = upright[12] = upright[17] = 1;
+    CHECK(cells() == upright);
+    button->fire = true;
+    d.step(1.2);
+    CHECK(cells() == grid->cells);
+    for (Box* b : {life, scan, sequencer, slider}) CHECK(problem(b).empty());
+}
+
 // Drive the real interface with a pretend mouse.
 static void test_interface() {
     ImGui::CreateContext();
@@ -384,7 +650,7 @@ static void test_interface() {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;  // we draw nothing
     {
         set_dark(false);
-        App app("build/test-lib");
+        App app("library");
         double t = 0;
         auto frame = [&] {
             io.DeltaTime = 1 / 60.0f;
@@ -479,6 +745,40 @@ static void test_interface() {
         chord(ImGuiKey_Y);
         CHECK(app.doc.root->boxes.size() == 1);
 
+        // Click a slider written in Scheme, then drag it.
+        {
+            Document& doc = app.doc;
+            Box* s = doc.root->add(doc.make_box("slider"));
+            s->x = 600;
+            s->y = 300;
+            doc.changed(*doc.root);
+            frame();
+            frame();
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_Escape, false);
+            // Search down the box for its face, which is the last thing in it.
+            ImVec2 spot(-1, -1);
+            double before = s->num("at");
+            for (float y = 130; y > 20 && s->num("at") == before; y -= 4) {
+                spot = at(600 + 12 + 30, 300 + y);
+                move(spot);
+                press(0, true);
+                press(0, false);
+                wait();
+            }
+            CHECK(std::fabs(s->num("at") - 0.25) < 0.02);  // 30 along a face 120 wide
+            CHECK(doc.can_undo());
+            float x = s->x;
+            move(spot);
+            press(0, true);
+            move(ImVec2(spot.x + 60, spot.y));
+            press(0, false);
+            CHECK(std::fabs(s->num("at") - 0.75) < 0.02);
+            CHECK(s->x == x);  // it was the slider that moved, not the box
+            CHECK(std::fabs(*s->last_out.begin()->second.number() - 0.75) < 0.02);
+        }
+
         // Double-click empty space, type a name, press Enter.
         move(at(500, 100));
         press(0, true);
@@ -492,7 +792,7 @@ static void test_interface() {
         frame();
         io.AddKeyEvent(ImGuiKey_Enter, false);
         frame();
-        CHECK(app.doc.root->boxes.size() == 2 && app.doc.root->boxes.back()->inner());
+        CHECK(app.doc.root->boxes.size() == 3 && app.doc.root->boxes.back()->inner());
         wait();
 
         // Double-click the new patch box to open it.
@@ -519,6 +819,11 @@ int main() {
     test_library_edits();
     test_forgiving_loading();
     test_undo();
+    test_scheme_boxes();
+    test_hot_reload();
+    test_runaways();
+    test_scheme_time_and_beep();
+    test_supplied_boxes();
     test_interface();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures != 0;

@@ -1,5 +1,6 @@
 // boxes.cpp - the built-in boxes. Each is also a worked example of the Box API.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <random>
 
@@ -9,10 +10,26 @@
 #include "patch.hpp"
 #include "theme.hpp"
 
+// ---------------------------------------------------------- names and keys ---
+
+// "FNV-1a", a well-known small hash: it stirs the letters of the name into a
+// number, so that different names very nearly always give different numbers.
+int port_key(const std::string& name) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : name) h = (h ^ c) * 16777619u;
+    return (int)((h & 0x3fffffff) | 0x40000000);  // large, but never negative
+}
+
+bool valid_library_name(const std::string& name) {
+    for (unsigned char c : name)
+        if (!std::isalnum(c) && c != '-' && c != '_' && c != ' ') return false;
+    return !name.empty();
+}
+
 // ---------------------------------------------------------------- widgets ---
 // Little helpers that edit a setting and report whether it changed.
 
-static bool number_widget(Box& box, const char* name, float zoom, float speed = 0.1f) {
+bool number_widget(Box& box, const char* name, float zoom, float speed) {
     Value* v = box.setting(name);
     double d = box.num(name);
     ImGui::SetNextItemWidth(90 * zoom);
@@ -23,7 +40,7 @@ static bool number_widget(Box& box, const char* name, float zoom, float speed = 
     return changed;
 }
 
-static bool text_widget(Box& box, const char* name, float zoom) {
+bool text_widget(Box& box, const char* name, float zoom) {
     Value* v = box.setting(name);
     std::string s = box.str(name);
     ImGui::SetNextItemWidth(90 * zoom);
@@ -181,6 +198,27 @@ struct ViewBox : Box {
     }
 };
 
+void (*play_note)(const Note& note) = nullptr;
+
+// A crude beep, so that timing can be judged by ear. Proper sound comes later.
+struct BeepBox : Box {
+    BeepBox() {
+        add_input("note", Type::Number);
+        add_setting("seconds", 0.3);
+        add_setting("volume", 0.3);
+    }
+    void process(Context& ctx) override {
+        const Value* v = input(0);
+        if (!v || !v->number() || !play_note) return;
+        play_note({*v->number(), num("seconds"), num("volume"), ctx.late()});
+    }
+    bool draw_face(float zoom) override {
+        bool seconds = number_widget(*this, "seconds", zoom, 0.01f);
+        bool volume = number_widget(*this, "volume", zoom, 0.01f);
+        return seconds || volume;
+    }
+};
+
 // ------------------------------------------------ boxes used inside patches ---
 // "in" and "out" do nothing when run: the engine sees straight through them.
 
@@ -240,7 +278,7 @@ static const std::pair<const char*, std::unique_ptr<Box> (*)()> registry[] = {
     {"button", create<ButtonBox>}, {"number", create<NumberBox>}, {"clock", create<ClockBox>},
     {"counter", create<CounterBox>}, {"add", create<AddBox>},     {"noise", create<NoiseBox>},
     {"view", create<ViewBox>},     {"patch", create<PatchBox>},   {"in", create<InBox>},
-    {"out", create<OutBox>},       {"param", create<ParamBox>},
+    {"out", create<OutBox>},       {"param", create<ParamBox>},   {"beep", create<BeepBox>},
 };
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {
@@ -265,6 +303,28 @@ const std::vector<std::string>& box_types() {
 
 // ----------------------------------------------------------- showing values ---
 
+void draw_grid(const Grid& grid, ImVec2 at, float width, float height) {
+    if (grid.width <= 0 || grid.height <= 0) return;
+    float w = width / grid.width, h = height / grid.height;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (int y = 0; y < grid.height; ++y) {
+        const uint8_t* row = &grid.cells[(size_t)y * grid.width];
+        for (int x = 0; x < grid.width;) {
+            if (!row[x]) {
+                ++x;
+                continue;
+            }
+            // Draw a run of neighbouring live cells as one rectangle: far fewer
+            // shapes, and no hairline gaps between them.
+            int end = x;
+            while (end < grid.width && row[end]) ++end;
+            draw->AddRectFilled(ImVec2(at.x + x * w, at.y + y * h), ImVec2(at.x + end * w, at.y + (y + 1) * h),
+                                theme().ink);
+            x = end;
+        }
+    }
+}
+
 void draw_value(const Value& v, float zoom) {
     if (v.is_bang()) {
         ImGui::TextUnformatted("bang");
@@ -283,12 +343,7 @@ void draw_value(const Value& v, float zoom) {
         ImVec2 size(cell * grid.width, cell * grid.height);
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->AddRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), theme().line);
-        for (int y = 0; y < grid.height; ++y)
-            for (int x = 0; x < grid.width; ++x)
-                if (grid.cells[(size_t)y * grid.width + x]) {
-                    ImVec2 a(origin.x + x * cell, origin.y + y * cell);
-                    draw->AddRectFilled(a, ImVec2(a.x + cell, a.y + cell), theme().ink);
-                }
+        draw_grid(grid, origin, size.x, size.y);
         ImGui::Dummy(size);  // tell ImGui how much room the picture took
     }
 }

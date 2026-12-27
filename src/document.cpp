@@ -5,8 +5,12 @@
 //     (box 2 "view" (at 40 160))
 //     (wire 1 0 2 0))
 //
-// We let s7 do the parsing, since reading nested brackets is what Scheme does
-// best. The file is only READ, never run.
+// Native ports are numbered; ports of Scheme boxes are written by name, as in
+// (wire 1 0 2 "seed").
+//
+// We let Guile do the parsing, since reading nested brackets is what Scheme does
+// best. The patch file itself is only READ, never run. (The Scheme boxes it
+// mentions do run, but only ones already in your library folder.)
 #include "document.hpp"
 
 #include <algorithm>
@@ -19,21 +23,12 @@
 #include <sstream>
 #include <stdexcept>
 
-#include "s7.h"
-
 namespace fs = std::filesystem;
 
-Document::Document(std::string dir) : library_dir(std::move(dir)), scheme(s7_init()) {
-    // A tiny Scheme function that reads one expression from a string and returns
-    // #f instead of failing if the brackets are wrong.
-    s7_eval_c_string(scheme,
-                     "(define (glider-read text)"
-                     "  (catch #t (lambda () (with-input-from-string text read))"
-                     "            (lambda args #f)))");
+Document::Document(std::string dir) : library_dir(std::move(dir)), scripts(library_dir) {
+    start_scheme();
     clear();
 }
-
-Document::~Document() { s7_free(scheme); }
 
 void Document::clear() {
     root = std::make_unique<Patch>();
@@ -47,6 +42,7 @@ void Document::clear() {
 }
 
 void Document::step(double now) {
+    if (scripts.refresh()) reload_scripts();
     if (stale) {
         engine.rebuild(*root);
         stale = false;
@@ -73,6 +69,14 @@ static std::string number_text(double d) {
     return buffer;
 }
 
+// A port is written by name if its key was made from its name, else as a number.
+static std::string port_text(const std::vector<Port>* ports, int key) {
+    if (ports)
+        for (const Port& p : *ports)
+            if (p.key == key && key == port_key(p.name)) return quote(p.name);
+    return std::to_string(key);
+}
+
 static void write_patch(std::ostringstream& out, const Patch& p, const std::string& indent) {
     out << "(patch";
     if (p.face_box) out << "\n" << indent << "  (face " << p.face_box << ")";
@@ -96,8 +100,11 @@ static void write_patch(std::ostringstream& out, const Patch& p, const std::stri
         if (auto* mystery = dynamic_cast<const MissingBox*>(b.get())) out << mystery->extras;
         out << ")";
     }
-    for (const Wire& w : p.wires)
-        out << "\n" << indent << "  (wire " << w.from_box << " " << w.from_key << " " << w.to_box << " " << w.to_key << ")";
+    for (const Wire& w : p.wires) {
+        Box *from = p.find(w.from_box), *to = p.find(w.to_box);
+        out << "\n" << indent << "  (wire " << w.from_box << " " << port_text(from ? &from->outputs : nullptr, w.from_key)
+            << " " << w.to_box << " " << port_text(to ? &to->inputs : nullptr, w.to_key) << ")";
+    }
     out << ")";
 }
 
@@ -133,72 +140,87 @@ static bool read_file(const std::string& file, std::string& text) {
 }
 
 // ----------------------------------------------------------------- reading ---
-// s7 gives us a linked list. s7_car is "the first item" and s7_cdr is "the
-// rest of the list".
+// Guile gives us a linked list. scm_car is "the first item" and scm_cdr is "the
+// rest of the list". Asking for the scm_car of something that isn't a list would
+// raise a Scheme error, which must never happen here (see script.cpp), so
+// everything goes through these careful helpers instead.
 
-static s7_pointer item(s7_pointer list, int n) {
-    for (; n > 0 && s7_is_pair(list); --n) list = s7_cdr(list);
-    if (!s7_is_pair(list)) throw std::runtime_error("patch file: something is missing");
-    return s7_car(list);
+static SCM item(SCM list, int n) {
+    for (; n > 0 && scm_is_pair(list); --n) list = scm_cdr(list);
+    if (!scm_is_pair(list)) throw std::runtime_error("patch file: something is missing");
+    return scm_car(list);
 }
 
-static std::string word(s7_pointer list) {
-    s7_pointer head = item(list, 0);
-    return s7_is_symbol(head) ? s7_symbol_name(head) : "";
+static std::string word(SCM list) {
+    SCM head = item(list, 0);
+    return scm_is_symbol(head) ? from_scheme_text(scm_symbol_to_string(head)) : "";
 }
 
-static double as_number(s7_scheme* sc, s7_pointer p) {
-    if (!s7_is_real(p)) throw std::runtime_error("patch file: expected a number");
-    return s7_number_to_real(sc, p);
+static double as_number(SCM p) {
+    if (!scm_is_real(p)) throw std::runtime_error("patch file: expected a number");
+    return scm_to_double(p);
 }
 
-static std::string as_text(s7_pointer p) {
-    if (!s7_is_string(p)) throw std::runtime_error("patch file: expected some text");
-    return s7_string(p);
+static std::string as_text(SCM p) {
+    if (!scm_is_string(p)) throw std::runtime_error("patch file: expected some text");
+    return from_scheme_text(p);
 }
 
 // Turn a piece of Scheme data back into text.
-static std::string as_source(s7_scheme* sc, s7_pointer p) {
-    char* c = s7_object_to_c_string(sc, p);  // s7 hands us memory we must free
-    std::string s = c ? c : "";
-    std::free(c);
-    return s;
+static std::string as_source(SCM p) {
+    static SCM writer = scheme_procedure("glider-write");
+    return from_scheme_text(scm_call_1(writer, p));
 }
 
-// A stand-in box has no ports of its own, so invent the ones its wires need.
-static void add_port_if_missing(Box& box, std::vector<Port>& ports, int key) {
-    auto* pb = dynamic_cast<PatchBox*>(&box);
-    if (!dynamic_cast<MissingBox*>(&box) && !(pb && !pb->missing.empty())) return;
+// Some boxes don't know their own ports: stand-ins, and Scheme boxes whose file
+// has never worked. Invent the ones their wires need.
+static bool ports_unknown(Box& box) {
+    if (auto* pb = dynamic_cast<PatchBox*>(&box)) return !pb->missing.empty();
+    if (auto* sb = dynamic_cast<ScriptBox*>(&box)) return sb->broken();
+    return dynamic_cast<MissingBox*>(&box) != nullptr;
+}
+static void add_port_if_missing(Box& box, std::vector<Port>& ports, int key, const std::string& name) {
+    if (!ports_unknown(box)) return;
     for (const Port& p : ports)
         if (p.key == key) return;
-    ports.push_back({key, "?", Type::Any});
+    ports.push_back({key, name, Type::Any, true});
 }
 
-// `load_library` turns a library name into its contents, or returns nullptr and
-// fills in the reason.
-//
 // Two kinds of trouble are treated differently. Text that isn't a patch at all
 // throws an error, and nothing is loaded. A patch that merely mentions something
 // we don't have still loads, with a stand-in and a warning.
-template <class Loader>
-static std::unique_ptr<Patch> read_patch(s7_scheme* sc, s7_pointer form, Loader& load_library,
-                                         std::vector<std::string>& warnings) {
-    if (!s7_is_pair(form) || word(form) != "patch") throw std::runtime_error("not a Glider patch");
+//
+// `in_use` holds the library patches we are already inside.
+std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string>& in_use) {
+    if (!scm_is_pair(form) || word(form) != "patch") throw std::runtime_error("not a Glider patch");
     auto patch = std::make_unique<Patch>();
-    std::vector<Wire> wires;
+    struct NamedWire {
+        Wire wire;
+        std::string from_name, to_name;
+    };
+    std::vector<NamedWire> wires;
 
     // 1. Read every entry. Wires wait until all the ports exist.
-    for (s7_pointer rest = s7_cdr(form); s7_is_pair(rest); rest = s7_cdr(rest)) {
-        s7_pointer entry = s7_car(rest);
+    for (SCM rest = scm_cdr(form); scm_is_pair(rest); rest = scm_cdr(rest)) {
+        SCM entry = scm_car(rest);
         std::string kind = word(entry);
         if (kind == "face") {
-            patch->face_box = (int)as_number(sc, item(entry, 1));
+            patch->face_box = (int)as_number(item(entry, 1));
         } else if (kind == "wire") {
-            int n[4];
-            for (int i = 0; i < 4; ++i) n[i] = (int)as_number(sc, item(entry, i + 1));
-            wires.push_back({n[0], n[1], n[2], n[3]});
+            // A port is a number, or a name.
+            auto port = [&](int n, std::string& name) {
+                SCM p = item(entry, n);
+                name = scm_is_string(p) ? as_text(p) : "?";
+                return scm_is_string(p) ? port_key(name) : (int)as_number(p);
+            };
+            NamedWire w;
+            w.wire.from_box = (int)as_number(item(entry, 1));
+            w.wire.from_key = port(2, w.from_name);
+            w.wire.to_box = (int)as_number(item(entry, 3));
+            w.wire.to_key = port(4, w.to_name);
+            wires.push_back(w);
         } else if (kind == "box") {
-            int id = (int)as_number(sc, item(entry, 1));
+            int id = (int)as_number(item(entry, 1));
             std::string type = as_text(item(entry, 2));
             std::unique_ptr<Box> box = make_box(type);
             MissingBox* mystery = nullptr;
@@ -213,23 +235,24 @@ static std::unique_ptr<Patch> read_patch(s7_scheme* sc, s7_pointer form, Loader&
             auto* pb = dynamic_cast<PatchBox*>(box.get());
 
             // Skip "box", the id and the type; what's left are the details.
-            for (s7_pointer d = s7_cdr(s7_cdr(s7_cdr(entry))); s7_is_pair(d); d = s7_cdr(d)) {
-                s7_pointer detail = s7_car(d);
+            for (SCM d = scm_cdr(scm_cdr(scm_cdr(entry))); scm_is_pair(d); d = scm_cdr(d)) {
+                SCM detail = scm_car(d);
                 std::string what = word(detail);
                 if (what == "at") {
-                    box->x = (float)as_number(sc, item(detail, 1));
-                    box->y = (float)as_number(sc, item(detail, 2));
+                    box->x = (float)as_number(item(detail, 1));
+                    box->y = (float)as_number(item(detail, 2));
                 } else if (mystery) {
-                    mystery->extras += " " + as_source(sc, detail);  // keep it word for word
+                    mystery->extras += " " + as_source(detail);  // keep it word for word
                 } else if (what == "set") {
                     std::string name = as_text(item(detail, 1));
-                    s7_pointer v = item(detail, 2);
-                    Value value = s7_is_string(v) ? Value(as_text(v)) : Value(as_number(sc, v));
+                    SCM v = item(detail, 2);
+                    Value value = scm_is_string(v) ? Value(as_text(v)) : Value(as_number(v));
                     if (Value* existing = box->setting(name)) *existing = value;
-                    else if (pb) box->add_setting(name, value);
+                    // Patches get their settings from inside, later on.
+                    else if (pb || ports_unknown(*box)) box->add_setting(name, value);
                 } else if (what == "library" && pb) {
                     pb->library = as_text(item(detail, 1));
-                    auto contents = load_library(pb->library, pb->missing);
+                    auto contents = load_library_patch(pb->library, in_use, pb->missing);
                     if (contents) {
                         pb->contents = std::move(contents);
                         pb->contents->owner = pb;
@@ -237,7 +260,7 @@ static std::unique_ptr<Patch> read_patch(s7_scheme* sc, s7_pointer form, Loader&
                         warnings.push_back("library patch \"" + pb->library + "\": " + pb->missing);
                     }
                 } else if (what == "patch" && pb) {
-                    pb->contents = read_patch(sc, detail, load_library, warnings);
+                    pb->contents = read_patch(detail, in_use);
                     pb->contents->owner = pb;
                 }
             }
@@ -250,9 +273,10 @@ static std::unique_ptr<Patch> read_patch(s7_scheme* sc, s7_pointer form, Loader&
 
     // 3. Connect, counting any wires that no longer make sense.
     int lost = 0;
-    for (const Wire& w : wires) {
-        if (Box* from = patch->find(w.from_box)) add_port_if_missing(*from, from->outputs, w.from_key);
-        if (Box* to = patch->find(w.to_box)) add_port_if_missing(*to, to->inputs, w.to_key);
+    for (const NamedWire& n : wires) {
+        const Wire& w = n.wire;
+        if (Box* from = patch->find(w.from_box)) add_port_if_missing(*from, from->outputs, w.from_key, n.from_name);
+        if (Box* to = patch->find(w.to_box)) add_port_if_missing(*to, to->inputs, w.to_key, n.to_name);
         bool duplicate = std::find(patch->wires.begin(), patch->wires.end(), w) != patch->wires.end();
         if (!duplicate && !patch->connect(w)) ++lost;
     }
@@ -260,39 +284,75 @@ static std::unique_ptr<Patch> read_patch(s7_scheme* sc, s7_pointer form, Loader&
     return patch;
 }
 
-std::unique_ptr<Patch> Document::from_text(const std::string& text, std::set<std::string> in_use) {
-    s7_pointer reader = s7_name_to_value(scheme, "glider-read");
-    s7_pointer form = s7_call(scheme, reader, s7_list(scheme, 1, s7_make_string(scheme, text.c_str())));
-    // s7 has a garbage collector: tell it we are still using this data.
-    s7_int guard = s7_gc_protect(scheme, form);
-
-    // A "lambda" (unnamed function) that loads a library patch by name. It calls
-    // from_text again, remembering that we are now inside that library patch.
-    auto load = [this, &in_use](const std::string& name, std::string& reason) -> std::unique_ptr<Patch> {
-        if (in_use.count(name)) {
-            reason = "cannot contain itself";
-            return nullptr;
-        }
-        std::set<std::string> deeper = in_use;
-        deeper.insert(name);
-        try {
-            auto p = from_text(library_text(name), deeper);
-            if (!p) reason = error;
-            return p;
-        } catch (const std::exception& e) {
-            reason = e.what();
-            return nullptr;
-        }
-    };
-
-    std::unique_ptr<Patch> result;
+// Load a library patch by name, or return nullptr and say why.
+std::unique_ptr<Patch> Document::load_library_patch(const std::string& name, const std::set<std::string>& in_use,
+                                                    std::string& reason) {
+    if (in_use.count(name)) {
+        reason = "cannot contain itself";
+        return nullptr;
+    }
+    std::set<std::string> deeper = in_use;
+    deeper.insert(name);
     try {
-        result = read_patch(scheme, form, load, warnings);
+        auto p = from_text(library_text(name), deeper);
+        if (!p) reason = error;
+        return p;
+    } catch (const std::exception& e) {
+        reason = e.what();
+        return nullptr;
+    }
+}
+
+std::unique_ptr<Patch> Document::from_text(const std::string& text, std::set<std::string> in_use) {
+    static SCM reader = scheme_procedure("glider-read");
+    // `form` is a local variable, so the garbage collector can see we're using it.
+    SCM form = scm_call_1(reader, to_scheme_text(text));
+    try {
+        return read_patch(form, in_use);
     } catch (const std::exception& e) {
         error = e.what();
+        return nullptr;
     }
-    s7_gc_unprotect_at(scheme, guard);
-    return result;
+}
+
+// ----------------------------------------------------------- Scheme boxes ---
+
+std::unique_ptr<Box> Document::make_box(const std::string& type_name) {
+    if (auto native = ::make_box(type_name)) return native;
+    return scripts.make(type_name);
+}
+
+std::vector<std::string> Document::script_names() const {
+    std::vector<std::string> names = scripts.names();
+    // A native box of the same name would win, so don't offer the script.
+    auto& native = box_types();
+    names.erase(std::remove_if(names.begin(), names.end(), [&](const std::string& n) {
+        return std::find(native.begin(), native.end(), n) != native.end();
+    }), names.end());
+    return names;
+}
+
+// Bring every Scheme box in `p` up to date. Returns the patches that lost a wire,
+// because its port was removed from the file or now carries something else.
+static void update_scripts(Patch& p, std::vector<Patch*>& lost) {
+    for (auto& b : p.boxes) {
+        if (auto* s = dynamic_cast<ScriptBox*>(b.get())) s->update();
+        if (Patch* inside = b->inner()) update_scripts(*inside, lost);
+    }
+    std::vector<Wire> wires = std::move(p.wires);
+    p.wires.clear();
+    for (const Wire& w : wires) p.connect(w);  // refuses any that no longer fit
+    if (p.wires.size() != wires.size()) lost.push_back(&p);
+}
+
+void Document::reload_scripts() {
+    std::vector<Patch*> lost;
+    refresh_ports(*root);
+    update_scripts(*root, lost);
+    stale = true;
+    if (lost.empty()) return;
+    changed(*lost[0]);  // rewriting other copies of a library patch may delete the rest
+    error = "a Scheme box changed its ports, so some wires were removed";
 }
 
 // Show what went wrong while loading, if anything did.
@@ -360,10 +420,7 @@ bool Document::save(const std::string& file) {
 // ----------------------------------------------------------------- library ---
 
 std::string Document::library_file(const std::string& name) const {
-    // Names are restricted so they can't point outside the library folder.
-    bool ok = !name.empty();
-    for (unsigned char c : name) ok = ok && (std::isalnum(c) || c == '-' || c == '_' || c == ' ');
-    if (!ok) throw std::runtime_error("library names may use letters, numbers, space, - and _");
+    if (!valid_library_name(name)) throw std::runtime_error("library names may use letters, numbers, space, - and _");
     return library_dir + "/" + name + ".glider";
 }
 
@@ -413,7 +470,7 @@ void Document::changed(Patch& where) {
 // a library patch (or pressing undo) doesn't reset counters and pictures.
 static void keep_state(Patch& old, Patch& fresh) {
     for (auto& slot : fresh.boxes) {
-        if (dynamic_cast<MissingBox*>(slot.get())) continue;  // no state, and its ports may differ
+        if (ports_unknown(*slot) && !slot->inner()) continue;  // no state, and its ports may differ
         for (auto& previous : old.boxes) {
             if (!previous || previous->id != slot->id || previous->type_name != slot->type_name) continue;
             if (slot->inner()) {

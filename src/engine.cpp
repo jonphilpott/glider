@@ -24,9 +24,10 @@ public:
     Engine& engine;
     Box* current = nullptr;
     bool by_event = false;  // is the current box running because of an event?
-    double time;
-    Run(Engine& e, double t) : engine(e), time(t) {}
+    double time, end;  // when this is meant to be happening, and when it really is
+    Run(Engine& e, double t, double end) : engine(e), time(t), end(end) {}
     double now() const override { return time; }
+    double late() const override { return std::max(0.0, end - time); }
 
     void wake_at(double when) override {
         // Always at least a little in the future. Otherwise a box that asked for
@@ -203,7 +204,7 @@ void Engine::step(double now) {
                 wakes.erase(it);
             }
         }
-        wave(std::max(due, time), woken);
+        wave(std::max(due, time), end, woken);
     }
 
     // 2. Then anything the user just did, which is happening right now.
@@ -213,13 +214,13 @@ void Engine::step(double now) {
             b->fire = false;
             fired.push_back(b);
         }
-    if (!fired.empty() || !later.empty()) wave(end, fired);
+    if (!fired.empty() || !later.empty()) wave(end, end, fired);
     time = end;
 }
 
-void Engine::wave(double at, const std::vector<Box*>& woken) {
+void Engine::wave(double at, double end, const std::vector<Box*>& woken) {
     time = at;
-    Run run(*this, at);
+    Run run(*this, at, end);
 
     // 1. Deliver anything a loop held over from the last wave.
     std::vector<Delivery> arriving = std::move(later);

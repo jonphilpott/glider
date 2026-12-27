@@ -56,6 +56,6 @@ private:
     void resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
     void visit(Box* b, std::vector<Box*>& finished);
     void deliver(Box* to, int in_key, const Value& v, bool event);
-    void wave(double at, const std::vector<Box*>& woken);
+    void wave(double at, double end, const std::vector<Box*>& woken);
     void run_box(Box* b, Run& run);
 };

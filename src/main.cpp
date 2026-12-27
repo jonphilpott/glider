@@ -13,6 +13,7 @@
 #include "app.hpp"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
+#include "sound.hpp"
 #include "theme.hpp"
 
 int main(int argc, char** argv) {
@@ -39,6 +40,10 @@ int main(int argc, char** argv) {
     // Wait for the screen's refresh before showing a frame ("vsync"), so we
     // don't spin the CPU drawing frames nobody can see.
     SDL_SetRenderVSync(renderer, 1);
+
+    // No speakers is no reason not to start; it will just be quiet.
+    if (start_sound()) play_note = sound_note;
+    else std::fprintf(stderr, "no sound: %s\n", SDL_GetError());
 
     // 2. Start Dear ImGui and connect it to SDL.
     ImGui::CreateContext();
@@ -100,6 +105,8 @@ int main(int argc, char** argv) {
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+    play_note = nullptr;
+    stop_sound();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
