@@ -19,6 +19,7 @@
 
 struct Patch;
 class Box;
+struct Connection;
 class Unit;  // the half of a sound box that lives on the sound thread: see audio.hpp
 
 // How an output behaves when it sends several things at the same instant.
@@ -61,6 +62,9 @@ public:
     // How many seconds ago that was. Sound uses this to put a note exactly where it
     // belongs, instead of wherever the screen refresh happened to fall.
     virtual double late() const { return 0; }
+    // Is this because somebody just did something, rather than because time has passed?
+    // Then sound shouldn't wait: see When in audio.hpp.
+    virtual bool by_hand() const { return false; }
     // Ask for wake() to be called at a later time. Replaces any earlier request.
     virtual void wake_at(double time) = 0;
 };
@@ -115,6 +119,10 @@ public:
     std::shared_ptr<Unit> unit;
     // Called before the sound engine first meets our unit, once any settings are loaded.
     virtual void plug_in() {}
+    // Any more units that we have inside, and how they're wired. If that changes, set
+    // `rewired`, and this will be called again.
+    virtual void inner_sounds(std::vector<std::shared_ptr<Unit>>&, std::vector<Connection>&) {}
+    bool rewired = false;
 
     // ---- small helpers for box authors ----
     // Every box, port and setting must say what it is for. The hover help, the

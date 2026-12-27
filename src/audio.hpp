@@ -27,7 +27,7 @@
 constexpr int sound_rate = 48000;  // samples per second
 constexpr int sound_block = 64;    // we work in blocks of up to this many
 constexpr int most_knobs = 8;      // for one unit
-constexpr int most_outs = 2;
+constexpr int most_outs = 3;
 
 // What a unit is given for each block.
 struct Sound {
@@ -89,6 +89,16 @@ struct Note {
     double pitch;    // MIDI note number: 60 is middle C, 69 is 440 Hz
     double seconds, volume;
     double late;     // how long ago it was due
+    bool now = false;  // see When
+};
+
+// When should something take effect? Boxes run once per screen refresh, about every 16 ms.
+// If clocked notes began as soon as we heard about them, rhythms would wobble by that much.
+// So those play a fixed `delay` after they were DUE, and the rhythm is exact. But when
+// it's you pressing a button there's nothing to be in time with, so `now` means at once.
+struct When {
+    double late = 0;  // how long ago it was due, in seconds
+    bool now = false;
 };
 
 class Audio {
@@ -101,21 +111,23 @@ public:
     // Everything there is, and how it's wired. Call it whenever that changes: sounds that
     // aren't affected carry on without a hiccup.
     void connect(const std::vector<UnitPtr>& units, const std::vector<Connection>& wires);
-    // `late` is how long ago this was meant to happen, in seconds. Everything is played a
-    // fixed `delay` after it was due, so rhythms are exact. See sound.cpp.
-    void turn(Unit& unit, int knob, double value, double late);
-    void turn_now(Unit& unit, int knob, double value);  // for a hand on a knob: don't wait
-    void trigger(Unit& unit, int input, double value, bool bang, double late);
+    void turn(Unit& unit, int knob, double value, When when);
+    void trigger(Unit& unit, int input, double value, bool bang, When when);
     void beep(const Note& note);
     void tidy();  // call now and then, to let go of things no longer in use
 
     // ---- for the sound thread ----
     // Make this many "frames": a sample for the left speaker, then one for the right.
+    // Sound thread: the speakers have just asked for this many. render() then makes them.
+    void asked_for(int frames);
     void render(float* out, int frames);
 
     // Where the time comes from, in seconds. Tests replace it with a pretend one.
     double (*clock)();
-    static constexpr double delay = 0.06;  // longer than a screen refresh plus a sound block
+    // How long clocked notes wait. We hear about one up to a screen refresh late (17 ms), and
+    // the speakers may already have taken all the sound before that, a lump at a time. So:
+    // a refresh, a lump, and a little to spare. Usually about 27 ms.
+    double delay() const { return 0.022 + lump.load() / sound_rate; }
 
 private:
     // A wire that remembers how far it has faded in or out, so that plugging one in, or
@@ -129,6 +141,7 @@ private:
         int at = 0;
     };
     using CablePtr = std::shared_ptr<Cable>;
+    bool held(const Cable& c) const;
     struct Feed {
         CablePtr cable;
         bool leaving;  // it's been unplugged, and is fading away
@@ -161,7 +174,7 @@ private:
     static constexpr size_t queue_size = 8192;
     std::vector<Message> queue;
     std::atomic<size_t> added{0}, removed{0};
-    void send(Message m, double late, bool at_once);
+    void send(Message m, When when);
 
     // Shared between the threads.
     std::atomic<Plan*> next{nullptr};        // waiting to be picked up
@@ -169,6 +182,7 @@ private:
     std::atomic<long long> written{0};       // samples made so far
     std::atomic<double> clock_offset{0};     // sample number = seconds * rate + clock_offset
     std::atomic<bool> clock_known{false};
+    std::atomic<double> lump{256};           // how many samples the speakers take at a time
 
     // Main thread only.
     std::vector<std::unique_ptr<Plan>> plans;

@@ -4,3 +4,6 @@ Unmodified copy.
 partials 14fb404 (Jon's own library of sound parts)
 Unmodified copy of include/pt. Ported from Mutable Instruments' modules, which are
 Copyright (c) 2012-2023 Emilie Gillet. MIT licence: see partials/LICENSE.
+
+src/filters.hpp has the Moog and MS-20 filters from buddhabox-framework 310c7ac (Jon's own).
+MIT licence, Copyright (c) 2026 Jon Philpott.

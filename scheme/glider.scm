@@ -38,6 +38,10 @@
             begin-shape vertex end-shape
             text text-size text-align draw-grid stamp
             drawing->svg save-svg
+            ;; sounds: named as in Pure Data, which also keeps them from hiding Scheme's
+            ;; own filter and delay
+            sound? osc~ noise~ pluck~ kick~ snare~ hihat~ envelope~ filter~ clip~ limit~
+            delay~ reverb~ chaos~ +~ -~ *~ stereo~ pan~ left~ right~ pitch~ gate~
             clamp lerp remap dist pi tau deg mtof ftom
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
@@ -47,7 +51,7 @@
             thing-value
             ;; for C++
             glider-read glider-write glider-load glider-new glider-carry
-            glider-run glider-draw glider-save-svg))
+            glider-run glider-draw glider-save-svg glider-sound-plan))
 
 ;;; ---------------------------------------------------------- documentation ---
 ;;; Everything explains itself: each definition below is preceded by a (document! ...)
@@ -843,6 +847,193 @@
 ;; For C++: returns (error . #f) or (#f . name).
 (define (glider-save-svg plain name)
   (attempt "svg" (lambda () (save-svg (plain->value plain) name))))
+
+;;; ---------------------------------------------------------------- sounds ---
+;;; A sound is only a DESCRIPTION: (filter~ (osc~ 110) 800) makes no noise by itself. It's
+;;; a small tree of parts, which you send to a `synth` box to be played (src/synth.cpp).
+;;; As with drawings, that makes it a value like any other, to be kept in a list, passed
+;;; to a procedure or sent down a wire. And no Scheme runs while it's playing.
+;;;
+;;; Anywhere that takes a number takes a sound as well, to move it about:
+;;;     (osc~ (+~ 220 (*~ 5 (osc~ 6))))      ; vibrato: 5 Hz either way, 6 times a second
+
+;; A part has a kind, which is the name of a box, and inputs, ((name . value) ...).
+(define-record-type part (make-part kind inputs) part? (kind part-kind) (inputs part-inputs))
+;; A sound is one of a part's outputs. Most have only one. If the same sound is used in
+;; two places it is still only one part, so it's only made once.
+(define-record-type sound (make-sound part out) sound? (part sound-part) (out sound-out))
+(set-record-type-printer! sound (lambda (s port) (format port "#<sound: ~a~~>" (part-kind (sound-part s)))))
+(define-record-type stereo (make-stereo left right) stereo? (left stereo-left) (right stereo-right))
+(set-record-type-printer! stereo (lambda (s port) (format port "#<stereo sound: ~a~~, ~a~~>"
+                                                          (part-kind (sound-part (stereo-left s))) (part-kind (sound-part (stereo-right s))))))
+(document! 'sound? "(sound? value)" "Is it a sound?")
+
+(define (left-of v) (if (stereo? v) (stereo-left v) v))
+(define (right-of v) (if (stereo? v) (stereo-right v) v))
+
+;; Make a part. Inputs that are #f weren't given, and get their usual values. If any is in
+;; stereo then so is the result: one part for each side.
+(define (part-of kind . inputs)
+  (let ((given (filter cdr inputs)))
+    (for-each
+      (lambda (input)
+        (let ((v (cdr input)))
+          (unless (or (sound? v) (stereo? v) (symbol? v) (string? v) (and (real? v) (finite? v)))
+            (error (format #f "~a~~: ~a should be a number or a sound, not" kind (car input)) v))))
+      given)
+    (define (side pick) (make-sound (make-part kind (map (lambda (i) (cons (car i) (pick (cdr i)))) given)) 0))
+    (if (any (lambda (i) (stereo? (cdr i))) given)
+        (make-stereo (side left-of) (side right-of))
+        (side identity))))
+
+(document! 'osc~
+  "(osc~ freq [#:shape 'saw] [#:pulse 0.5])"
+  "A steady tone, or if it's slow, something to move other things with. The shape is sine, triangle, saw, square, dark, slope, noise or pink.")
+(define* (osc~ #:optional (freq 220) #:key shape pulse)
+  (part-of "osc" (cons "freq" freq) (cons "shape" shape) (cons "pulse" pulse)))
+(document! 'noise~ "(noise~ ['pink])" "A hiss. Pink is softer, more like the sea.")
+(define* (noise~ #:optional (shape 'noise)) (part-of "osc" (cons "shape" shape)))
+(document! 'pluck~
+  "(pluck~ [#:decay 0.7] [#:bright 0.5])"
+  "Plucked strings, played by the pitches arriving at the synth box. Up to eight ring at once.")
+(define* (pluck~ #:key decay bright)
+  (part-of "pluck" (cons "freq" 'notes) (cons "decay" decay) (cons "bright" bright)))
+(document! 'kick~
+  "(kick~ [hit] [#:freq 50] [#:tone 0.5] [#:decay 0.5] [#:punch 0.5])"
+  "A bass drum, hit by gate~, or by any signal that jumps above 0.5: (kick~ (osc~ 2 #:shape 'square)).")
+(define* (kick~ #:optional (hit gate~) #:key freq tone decay punch)
+  (part-of "kick" (cons "hit" hit) (cons "freq" freq) (cons "tone" tone) (cons "decay" decay) (cons "punch" punch)))
+(document! 'snare~
+  "(snare~ [hit] [#:freq 180] [#:tone 0.5] [#:decay 0.5] [#:snappy 0.6])"
+  "A snare drum. See kick~.")
+(define* (snare~ #:optional (hit gate~) #:key freq tone decay snappy)
+  (part-of "snare" (cons "hit" hit) (cons "freq" freq) (cons "tone" tone) (cons "decay" decay) (cons "snappy" snappy)))
+(document! 'hihat~
+  "(hihat~ [hit] [#:freq 400] [#:tone 0.6] [#:decay 0.3] [#:noisy 0.2])"
+  "A hi-hat. See kick~.")
+(define* (hihat~ #:optional (hit gate~) #:key freq tone decay noisy)
+  (part-of "hihat" (cons "hit" hit) (cons "freq" freq) (cons "tone" tone) (cons "decay" decay) (cons "noisy" noisy)))
+(document! 'envelope~
+  "(envelope~ [gate] [#:attack 0.005] [#:decay 0.2] [#:sustain 0.5] [#:release 0.3])"
+  "Rises and falls from 0 to 1 for each note. Multiply by it: (*~ (osc~ pitch~) (envelope~)).")
+(define* (envelope~ #:optional (gate gate~) #:key attack decay sustain release)
+  (part-of "envelope" (cons "gate" gate) (cons "attack" attack) (cons "decay" decay) (cons "sustain" sustain) (cons "release" release)))
+(document! 'filter~
+  "(filter~ sound cutoff [resonance] [#:kind 'low])"
+  "Takes away what's above the cutoff, in Hz. Resonance is 0 to 1. The kind is low, high, band, moog or ms-20.")
+(define* (filter~ in #:optional cutoff resonance #:key kind)
+  (part-of "filter" (cons "in" in) (cons "cutoff" cutoff) (cons "resonance" resonance) (cons "kind" kind)))
+(document! 'clip~
+  "(clip~ sound [drive])"
+  "Rounds off anything louder than 1. The drive turns it up first, for a warm distortion.")
+(define* (clip~ in #:optional drive) (part-of "clip" (cons "in" in) (cons "drive" drive)))
+(document! 'limit~ "(limit~ signal low high)" "Keeps a signal between two values.")
+(define (limit~ in low high) (part-of "limit" (cons "in" in) (cons "low" low) (cons "high" high)))
+(document! 'delay~
+  "(delay~ sound seconds [feedback] [#:amount 0.5] [#:dry 1] [#:tone 1])"
+  "Echoes. Use #:dry 0 for the echoes alone, and a lower tone to make each duller than the last.")
+(define* (delay~ in #:optional time feedback #:key amount dry tone)
+  (part-of "delay" (cons "in" in) (cons "time" time) (cons "feedback" feedback) (cons "amount" amount) (cons "dry" dry) (cons "tone" tone)))
+(document! 'reverb~
+  "(reverb~ sound [#:amount 0.3] [#:decay 0.7] [#:bright 0.6] [#:size 'large])"
+  "The sound of a room, in stereo. The size is large or small.")
+(define* (reverb~ in #:key amount decay bright size)
+  (let ((part (sound-part (part-of "reverb" (cons "left" (left-of in)) (cons "right" (and (stereo? in) (stereo-right in)))
+                                   (cons "amount" amount) (cons "decay" decay) (cons "bright" bright) (cons "size" size)))))
+    (make-stereo (make-sound part 0) (make-sound part 1))))
+(document! 'chaos~
+  "(chaos~ rate)"
+  "A list of three signals that wander from about -1 to 1 and never repeat. The rate is roughly how many times a second they go round: try 0.01.")
+(define* (chaos~ #:optional (rate 0.1))
+  (let ((part (sound-part (part-of "chaos" (cons "rate" rate)))))
+    (map (lambda (out) (make-sound part out)) '(0 1 2))))
+
+;;; Arithmetic. With nothing but numbers these are the same as + - and *.
+(document! '+~ "(+~ a b ...)" "Adds sounds, or numbers. Adding sounds together mixes them.")
+(define (+~ . all)
+  (let ((sounds (remove real? all)) (numbers (filter real? all)))
+    (cond ((null? sounds) (apply + numbers))
+          ((and (null? numbers) (null? (cdr sounds))) (car sounds))
+          ;; The number stays even if it's 0, so that a slider passing through 0 doesn't
+          ;; change what the description is made of.
+          (else (apply part-of "sum" (cons "in" (apply + numbers)) (map (lambda (s) (cons "in" s)) (no-repeats sounds)))))))
+;; There can only be one wire between the same two places. So if a sound is added to itself,
+;; send the second by another route.
+(define (no-repeats sounds)
+  (let loop ((sounds sounds) (seen '()))
+    (if (null? sounds) '()
+        (let ((s (car sounds)))
+          (cons (if (memq s seen) (part-of "gain" (cons "in" s) (cons "gain" 1)) s)
+                (loop (cdr sounds) (cons s seen)))))))
+(document! '*~ "(*~ a b ...)" "Multiplies sounds, or numbers. (*~ 0.5 sound) makes it half as loud.")
+(define (*~ . all)
+  (let ((sounds (remove real? all)) (numbers (filter real? all)))
+    (cond ((null? sounds) (apply * numbers))
+          ((and (null? numbers) (null? (cdr sounds))) (car sounds))
+          (else
+           (fold (lambda (s so-far) (part-of "gain" (cons "in" so-far) (cons "gain" s)))
+                 (if (null? numbers) (car sounds) (part-of "gain" (cons "in" (car sounds)) (cons "gain" (apply * numbers))))
+                 (cdr sounds))))))
+(document! '-~ "(-~ a b ...)" "Subtracts sounds, or numbers. With only one, turns it upside down.")
+(define (-~ a . others)
+  (if (null? others) (*~ -1 a) (apply +~ a (map (lambda (s) (*~ -1 s)) others))))
+
+(document! 'stereo~ "(stereo~ left right)" "Two sounds side by side. Filters and so on then work on each.")
+(define (stereo~ left right)
+  (define (check s) (if (real? s) (part-of "sum" (cons "in" s)) (left-of s)))
+  (make-stereo (check left) (check right)))
+(document! 'pan~ "(pan~ sound position)" "Puts a sound somewhere from -1, the left, to 1, the right. The position is a number.")
+(define (pan~ in position)
+  ;; Loudness goes by the square of the size, so these keep it the same wherever it is.
+  (let ((p (clamp position -1 1)))
+    (make-stereo (*~ (left-of in) (sqrt (- 1 p))) (*~ (right-of in) (sqrt (+ 1 p))))))
+(document! 'left~ "(left~ sound)" "The left side of a stereo sound.")
+(document! 'right~ "(right~ sound)" "The right side of a stereo sound.")
+(define left~ left-of)
+(define right~ right-of)
+(document! 'pitch~ "pitch~" "The pitch, in Hz, that last arrived at the synth box: (osc~ pitch~).")
+(document! 'gate~ "gate~" "1 while a note is held at the synth box, and otherwise 0. Envelopes and drums listen to it unless you give them something else.")
+(define pitch~ (make-sound (make-part "pitch" '()) 0))
+(define gate~ (make-sound (make-part "gate" '()) 0))
+
+;; For C++: turn a sound into a list of parts. Returns (error . #(left right parts)), or
+;; (#f . #f) if it isn't a sound. SynthBox::build in synth.cpp says what's in the list.
+;;
+;; Each part is named after its place in the tree, such as "/filter:in0/osc". So when a
+;; new description arrives, C++ can tell which parts it already has.
+(define (glider-sound-plan plain)
+  (define seen (make-hash-table))
+  (define parts '())
+  (define count 0)
+  (define (visit! part place)
+    (or (hashq-ref seen part)
+        (let* ((kind (part-kind part))
+               (place (if (member kind '("pitch" "gate")) kind (string-append place "/" kind)))
+               (inputs
+                (map (lambda (input n)
+                       (let ((name (car input)) (v (cdr input)))
+                         (cons name
+                               (cond ((and (eq? v gate~) (member name '("gate" "hit"))) 'gate)
+                                     ((sound? v)
+                                      (cons (visit! (sound-part v) (format #f "~a:~a~a" place name n)) (sound-out v)))
+                                     ((eq? v 'notes) 'notes)
+                                     ((symbol? v) (symbol->string v))
+                                     ((real? v) (exact->inexact v))
+                                     (else v)))))
+                     (part-inputs part) (iota (length (part-inputs part))))))
+          (when (>= count 1000) (error "that's more than 1000 parts in one sound"))
+          (hashq-set! seen part count)
+          (set! count (+ count 1))
+          (set! parts (cons (cons* place kind inputs) parts))
+          (- count 1))))
+  (attempt "sound"
+    (lambda ()
+      (let ((v (plain->value plain)))
+        (and (or (sound? v) (stereo? v))
+             (let* ((l (left-of v)) (r (right-of v))
+                    (left (cons (visit! (sound-part l) "L") (sound-out l)))
+                    (right (cons (visit! (sound-part r) "R") (sound-out r))))
+               (vector left right (reverse parts))))))))
 
 ;;; --------------------------------------------------------- the `box` macro ---
 ;;;

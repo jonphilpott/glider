@@ -9,7 +9,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
 
+#include "filters.hpp"
 #include "imgui.h"
 #include "pt/core/random.h"
 #include "pt/drums/analog_kick.h"
@@ -23,6 +26,7 @@
 #include "pt/osc/basic.h"
 #include "pt/physical/plucker.h"
 #include "pt/physical/string.h"
+#include "script.hpp"
 #include "theme.hpp"
 
 // ------------------------------------------------------------- the box half ---
@@ -88,30 +92,39 @@ void SoundBox::plug_in() {
         if (dials[i].setting) unit->preset((int)i, (float)(dials[i].sent = reading(dials[i])));
 }
 
+void SoundBox::put(int dial, double value, When when) {
+    Dial& d = dials[dial];
+    if (!plugged_in) unit->preset(dial, (float)value);
+    else if (value != d.sent) audio().turn(*unit, dial, value, when);
+    d.sent = value;
+}
+
 // Somebody changed a setting, here or from the panel.
 void SoundBox::wake(Context&) {
     for (size_t i = 0; i < dials.size(); ++i) {
         Dial& d = dials[i];
         if (!d.setting || reading(d) == d.sent) continue;
-        audio().turn_now(*unit, (int)i, d.sent = reading(d));
+        put((int)i, reading(d), {0, true});
     }
 }
 
 // Something other than sound arrived at one of our ports.
 void SoundBox::process(Context& ctx) {
+    const When when{ctx.late(), ctx.by_hand()};
     for (int key : arrived) {
         const Value* v = input(key);
         if (!v || key < 0 || key >= (int)dials.size()) continue;
         Dial& d = dials[key];
         if (d.knob.trigger) {
-            if (v->is_bang()) audio().trigger(*unit, key, 1, true, ctx.late());
-            else if (auto* n = v->number()) audio().trigger(*unit, key, *n, false, ctx.late());
+            if (v->is_bang()) audio().trigger(*unit, key, 1, true, when);
+            else if (auto* n = v->number()) audio().trigger(*unit, key, *n, false, when);
         } else if (auto* n = v->number()) {
             // It turns the knob, so the knob on the box should show it.
             if (!std::isfinite(*n)) continue;
             if (d.setting) *setting(d.name) = std::clamp(*n, d.low, d.high);
-            d.sent = d.setting ? reading(d) : *n;
-            audio().turn(*unit, key, d.sent, ctx.late());
+            const double value = d.setting ? reading(d) : *n;
+            d.sent = NAN;  // send it even if it seems to be the same, as others may be on their way
+            put(key, value, when);
         }
     }
 }
@@ -179,24 +192,41 @@ struct OscUnit : Unit {
     pt::BasicOscillator osc;
     pt::Random random;
     double phase = 0;
+    // Pink noise: like white noise, but as strong in every octave, so it's softer and more
+    // like the sea. It's a sum of random numbers, each changing half as often as the one
+    // before. At each sample we change just one, found by counting in binary: the number
+    // of 0s at the end goes 0 1 0 2 0 1 0 3... (The "Voss-McCartney" method.)
+    float rows[12] = {}, sum = 0;
+    uint32_t counter = 0;
+    float pink() {
+        int row = 0;
+        for (uint32_t n = ++counter; !(n & 1) && row < 11; n >>= 1) ++row;
+        sum -= rows[row];
+        sum += rows[row] = random.bipolar();
+        return limit((sum + random.bipolar()) / 6, -1, 1);  // one more, that always changes
+    }
     OscUnit(std::vector<Knob> k) : Unit(std::move(k), 1) { OscUnit::reset(); }
     void reset() override {
         osc.init(sound_rate);
         phase = 0;
+        sum = 0;
+        std::fill(std::begin(rows), std::end(rows), 0.0f);
     }
     void process(const Sound& s) override {
         const int shape = (int)s.in[Shape][0];
         if (shape == 1) osc.setShape(pt::BasicOscillator::TRIANGLE);
         if (shape == 2) osc.setShape(pt::BasicOscillator::SAW);
         if (shape == 3) osc.setShape(pt::BasicOscillator::SQUARE);
+        if (shape == 4) osc.setShape(pt::BasicOscillator::SQUARE_DARK);
+        if (shape == 5) osc.setShape(pt::BasicOscillator::SLOPE);
         for (int i = 0; i < s.count; ++i) {
             const float hz = limit(s.in[Freq][i], 0, 20000);
             if (shape == 0) {
                 s.out[0][i] = (float)std::sin(phase * 2 * M_PI);
                 phase += hz / sound_rate;
                 phase -= std::floor(phase);
-            } else if (shape == 4) {
-                s.out[0][i] = random.bipolar();
+            } else if (shape >= 6) {
+                s.out[0][i] = shape == 6 ? random.bipolar() : pink();
             } else {
                 s.out[0][i] = osc.process(hz / sound_rate, limit(s.in[Pulse][i], 0.02f, 0.98f));
             }
@@ -207,8 +237,9 @@ struct OscBox : SoundBox {
     OscBox() {
         about = "An oscillator: a steady tone. Below about 20 Hz it's too slow to hear, but good for moving other things.";
         dial("freq", 220, 0, 20000, "how many times a second it repeats, in Hz. mtof turns note numbers into this", 0.002f);
-        dial("pulse", 0.5, 0.02, 0.98, "for square: the share of the time it's low. 0.5 is even");
-        choice("shape", {"sine", "triangle", "saw", "square", "noise"}, "sine, triangle, saw, square or noise, from soft to harsh");
+        dial("pulse", 0.5, 0.02, 0.98, "for square and slope: how lopsided it is. 0.5 is even");
+        choice("shape", {"sine", "triangle", "saw", "square", "dark", "slope", "noise", "pink"},
+               "sine is the purest, saw and square are bright, and dark is a softer square. noise and pink have no pitch");
         signal_out("out", "the tone, from -1 to 1");
         unit = std::make_shared<OscUnit>(knobs());
     }
@@ -217,20 +248,38 @@ struct OscBox : SoundBox {
 struct FilterUnit : Unit {
     enum { In, Cutoff, Resonance, Kind };
     pt::Svf svf;
+    MoogFilter moog;
+    Ms20Filter ms20;
+    int was = 0;
     Watch cutoff, resonance;
     FilterUnit(std::vector<Knob> k) : Unit(std::move(k), 1) { FilterUnit::reset(); }
     void reset() override {
         svf.init(sound_rate);
+        moog = {};
+        ms20 = {};
         cutoff = resonance = {};
     }
     void process(const Sound& s) override {
         const int kind = (int)s.in[Kind][0];
+        if (kind != was) cutoff = {};  // the new one hasn't heard where the cutoff is
+        was = kind;
         for (int i = 0; i < s.count; ++i) {
             const float hz = limit(s.in[Cutoff][i], 10, 20000), r = limit(s.in[Resonance][i], 0, 1);
             // | and not ||, so that both are always noted.
-            if (cutoff.changed(hz) | resonance.changed(r))
-                svf.setFrequency(hz, 0.6f * std::exp2(r * 6));  // from no peak at all to a whistle
-            const pt::SvfOut o = svf.process(s.in[In][i]);
+            const bool changed = cutoff.changed(hz) | resonance.changed(r);
+            const float in = s.in[In][i];
+            if (kind == 3) {
+                if (changed) moog.set(hz, r);
+                s.out[0][i] = moog.process(in);
+                continue;
+            }
+            if (kind == 4) {
+                if (changed) ms20.set(hz, r);
+                s.out[0][i] = ms20.process(in);
+                continue;
+            }
+            if (changed) svf.setFrequency(hz, 0.6f * std::exp2(r * 6));  // from no peak at all to a whistle
+            const pt::SvfOut o = svf.process(in);
             // Band-pass is levelled, so that its peak is no louder than what came in.
             s.out[0][i] = kind == 0 ? o.lp : kind == 1 ? o.hp : o.bp * svf.r();
         }
@@ -242,7 +291,8 @@ struct FilterBox : SoundBox {
         signal_in("in", "the sound");
         dial("cutoff", 1000, 10, 20000, "where it starts to take effect, in Hz. A signal here is added on");
         dial("resonance", 0.2, 0, 1, "0 to 1: how much to emphasise what's near the cutoff");
-        choice("keep", {"low", "high", "band"}, "low, high or band: which part to keep");
+        choice("kind", {"low", "high", "band", "moog", "ms-20"},
+               "low, high or band says which part to keep. moog and ms-20 are low too, modelled on those two synthesizers");
         signal_out("out", "what's left");
         unit = std::make_shared<FilterUnit>(knobs());
     }
@@ -329,18 +379,24 @@ struct MixBox : SoundBox {
 };
 
 struct DelayUnit : Unit {
-    enum { In, Time, Feedback, Amount };
+    enum { In, Time, Feedback, Amount, Dry, Tone };
+    float dulled = 0;
     static constexpr float longest = 4;  // seconds
     pt::DelayLine line;
     DelayUnit(std::vector<Knob> k) : Unit(std::move(k), 1) { line.init((size_t)(longest * sound_rate) + 8); }
-    void reset() override { line.reset(); }
+    void reset() override {
+        line.reset();
+        dulled = 0;
+    }
     void process(const Sound& s) override {
         for (int i = 0; i < s.count; ++i) {
             const float back = limit(s.in[Time][i] * sound_rate, 2, longest * sound_rate);
             const float echo = line.readHermite(back);
             // Rounding off the peaks stops the echoes building up for ever.
-            line.write(pt::softClip(s.in[In][i] + echo * limit(s.in[Feedback][i], 0, 1)));
-            s.out[0][i] = s.in[In][i] + echo * limit(s.in[Amount][i], 0, 2);
+            // And each time round, a gentle filter makes them a little duller.
+            dulled += limit(s.in[Tone][i], 0.01f, 1) * (echo - dulled);
+            line.write(pt::softClip(s.in[In][i] + dulled * limit(s.in[Feedback][i], 0, 1)));
+            s.out[0][i] = s.in[In][i] * limit(s.in[Dry][i], 0, 2) + echo * limit(s.in[Amount][i], 0, 2);
         }
     }
 };
@@ -351,17 +407,25 @@ struct DelayBox : SoundBox {
         dial("time", 0.375, 0.0001, 4, "seconds between echoes. Changing it bends their pitch, like a tape speeding up", 0.1f);
         dial("feedback", 0.4, 0, 1, "0 to 1: how much of each echo goes round again");
         hidden_dial("amount", 0.5, 0, 2, "how loud the echoes are");
+        hidden_dial("dry", 1, 0, 2, "how loud the sound itself is. 0 leaves only the echoes");
+        hidden_dial("tone", 1, 0, 1, "0 to 1: lower makes each echo duller than the last");
         signal_out("out", "the sound with its echoes");
         unit = std::make_shared<DelayUnit>(knobs());
     }
 };
 
 struct ReverbUnit : Unit {
-    enum { Left, Right, Amount, Decay, Bright };
-    pt::Reverb reverb;
-    ReverbUnit(std::vector<Knob> k) : Unit(std::move(k), 2) { reverb.init(sound_rate); }
-    void reset() override { reverb.clear(); }
+    enum { Left, Right, Amount, Decay, Bright, Size };
+    pt::Reverb rooms[2];  // large and small. Only one is in use at a time
+    ReverbUnit(std::vector<Knob> k) : Unit(std::move(k), 2) {
+        rooms[0].init(sound_rate, pt::Reverb::ELEMENTS);
+        rooms[1].init(sound_rate, pt::Reverb::CLOUDS);
+    }
+    void reset() override {
+        for (auto& r : rooms) r.clear();
+    }
     void process(const Sound& s) override {
+        pt::Reverb& reverb = rooms[s.in[Size][0] > 0.5f];
         reverb.setAmount(limit(s.in[Amount][0], 0, 1));
         reverb.setTime(limit(s.in[Decay][0], 0, 1) * 0.98f);  // at 1 it would never stop
         reverb.setLp(0.2f + 0.8f * limit(s.in[Bright][0], 0, 1));
@@ -383,6 +447,7 @@ struct ReverbBox : SoundBox {
         hidden_dial("amount", 0.3, 0, 1, "0 is only the sound, 1 is only the room");
         hidden_dial("decay", 0.7, 0, 1, "0 to 1: how long it takes to die away");
         hidden_dial("bright", 0.6, 0, 1, "0 to 1: from soft furnishings to bare tiles");
+        choice("size", {"large", "small"}, "large or small");
         signal_out("left", "the left side");
         signal_out("right", "the right side");
         unit = std::make_shared<ReverbUnit>(knobs());
@@ -540,6 +605,60 @@ struct HihatBox : DrumBox {
     }
 };
 
+struct ClipUnit : Unit {
+    ClipUnit(std::vector<Knob> k) : Unit(std::move(k), 1) {}
+    void process(const Sound& s) override {
+        for (int i = 0; i < s.count; ++i) s.out[0][i] = pt::softClip(s.in[0][i] * s.in[1][i]);
+    }
+};
+struct ClipBox : SoundBox {
+    ClipBox() {
+        about = "Rounds off anything louder than 1, gently. Turned up, it's a warm distortion.";
+        signal_in("in", "the sound");
+        dial("drive", 1, 0, 100, "how much to turn it up first");
+        signal_out("out", "the result, never beyond -1 to 1");
+        unit = std::make_shared<ClipUnit>(knobs());
+    }
+};
+
+// Three linked equations by Edward Lorenz, a weather forecaster, whose solution wanders for
+// ever without repeating: the "butterfly". partials has one too, but in single precision
+// and tied to the sample rate. Ours can be as slow as you like.
+struct ChaosUnit : Unit {
+    double x, y, z;
+    ChaosUnit(std::vector<Knob> k) : Unit(std::move(k), 3) { ChaosUnit::reset(); }
+    void step(double by) {
+        const double dx = 10 * (y - x), dy = x * (28 - z) - y, dz = x * y - 8.0 / 3 * z;
+        x += by * dx;
+        y += by * dy;
+        z += by * dz;
+    }
+    void reset() override {
+        x = 0.1;
+        y = z = 0;
+        for (int i = 0; i < 4000; ++i) step(0.005);  // get well away from the dull beginning
+    }
+    void process(const Sound& s) override {
+        for (int i = 0; i < s.count; ++i) {
+            // It goes round a wing in about 0.75 units of its own time.
+            step(limit(s.in[0][i], 0, 50) * 0.75 / sound_rate);
+            s.out[0][i] = (float)(x / 20);
+            s.out[1][i] = (float)(y / 27);
+            s.out[2][i] = (float)((z - 25) / 25);
+        }
+    }
+};
+struct ChaosBox : SoundBox {
+    ChaosBox() {
+        about = "Three signals that wander for ever and never repeat, from about -1 to 1. Use them to move other things.";
+        dial("rate", 0.1, 0, 50, "very roughly, how many times a second it goes round. Try 0.01 for a slow drift");
+        signal_out("x", "swings from side to side, unpredictably");
+        signal_out("y", "much like x, but livelier");
+        signal_out("z", "rises and falls each time round");
+        unit = std::make_shared<ChaosUnit>(knobs());
+    }
+};
+
 struct SpeakerUnit : Unit {
     enum { Left, Right, Volume };
     std::atomic<float> level[2] = {};  // for the meters
@@ -652,6 +771,259 @@ struct ScopeBox : SoundBox {
     }
 };
 
+// ---------------------------------------------------------------- the synth ---
+// Plays a sound described in Scheme, such as (filter~ (osc~ 110) 800). The description is
+// a list of parts, which are the very same boxes as above, but kept in here instead of on
+// the canvas.
+//
+// The trick is what happens when a slightly different description arrives, because you
+// moved a slider. We compare it with the last one, part by part. Those still there are kept
+// playing, and only the knobs that differ are turned. So you can write a sound as if it
+// were made afresh each time, and yet it never stops for breath. (Web programmers may know
+// this as "reconciliation", from React.)
+
+// Parts that only descriptions use.
+struct SumUnit : Unit {
+    SumUnit(std::vector<Knob> k) : Unit(std::move(k), 1) {}
+    void process(const Sound& s) override { std::copy(s.in[0], s.in[0] + s.count, s.out[0]); }  // already added up
+};
+struct SumBox : SoundBox {  // also used for pitch~, with nothing plugged in
+    SumBox() {
+        signal_in("in", "what to add");
+        signal_out("out", "the total");
+        unit = std::make_shared<SumUnit>(knobs());
+    }
+};
+struct LimitUnit : Unit {
+    LimitUnit(std::vector<Knob> k) : Unit(std::move(k), 1) {}
+    void process(const Sound& s) override {
+        for (int i = 0; i < s.count; ++i) s.out[0][i] = limit(s.in[0][i], s.in[1][i], s.in[2][i]);
+    }
+};
+struct LimitBox : SoundBox {
+    LimitBox() {
+        signal_in("in", "the signal");
+        signal_in("low", "the least it can be");
+        signal_in("high", "the most");
+        signal_out("out", "the result");
+        unit = std::make_shared<LimitUnit>(knobs());
+    }
+};
+struct GateUnit : Unit {
+    bool held = false;
+    int gap = 0, left = 0;
+    GateUnit(std::vector<Knob> k) : Unit(std::move(k), 1) {}
+    void trigger(int, float value, bool bang) override {
+        if (!bang) held = value > 0;
+        if (bang) left = sound_rate / 100;
+        if (bang || held) gap = 1;  // close for an instant, so that it can be seen to open
+    }
+    void process(const Sound& s) override {
+        for (int i = 0; i < s.count; ++i) {
+            s.out[0][i] = gap == 0 && (held || left > 0);
+            if (left > 0) --left;
+            if (gap > 0) --gap;
+        }
+    }
+};
+struct GateBox : SoundBox {
+    GateBox() {
+        trigger_in("in", "opens and closes it");
+        signal_out("out", "1 when open, 0 when closed");
+        unit = std::make_shared<GateUnit>(knobs());
+    }
+};
+
+std::unique_ptr<SoundBox> make_part(const std::string& kind) {
+    if (kind == "sum" || kind == "pitch") return std::make_unique<SumBox>();
+    if (kind == "limit") return std::make_unique<LimitBox>();
+    if (kind == "gate") return std::make_unique<GateBox>();
+    for (auto& entry : sound_boxes())
+        if (kind == entry.first) {
+            std::unique_ptr<Box> made = entry.second();
+            if (auto* s = dynamic_cast<SoundBox*>(made.get())) {
+                made.release();
+                return std::unique_ptr<SoundBox>(s);
+            }
+        }
+    return nullptr;
+}
+
+struct ThroughUnit : Unit {
+    ThroughUnit() : Unit({{}, {}}, 2) {}
+    void process(const Sound& s) override {
+        for (int k = 0; k < 2; ++k) std::copy(s.in[k], s.in[k] + s.count, s.out[k]);
+    }
+};
+
+struct SynthBox : Box {
+    std::map<std::string, std::unique_ptr<SoundBox>> parts;  // by their place in the description
+    std::vector<Connection> wires;
+    std::vector<std::pair<SoundBox*, int>> gates, strings;   // who to tell about notes
+    std::string error;
+    double hz = 220;
+
+    SynthBox() {
+        about = "Plays a sound described in Scheme, such as (filter~ (osc~ 110) 800). A notebook is a good place to write one.";
+        add_input("sound", Type::Any, "what to play. If it's only a little different from the last, it changes smoothly");
+        add_input("freq", Type::Number, "plays a note at this pitch, in Hz. The description can use it as pitch~");
+        add_input("gate", Type::Any, "above 0 holds a note, 0 lets go, and a bang is a quick tap. The description can use it as gate~");
+        add_output("left", Type::Signal, "the left side");
+        add_output("right", Type::Signal, "the right side");
+        unit = std::make_shared<ThroughUnit>();
+    }
+
+    void inner_sounds(std::vector<UnitPtr>& units, std::vector<Connection>& all) override {
+        for (auto& p : parts) units.push_back(p.second->unit);
+        all.insert(all.end(), wires.begin(), wires.end());
+    }
+
+    void process(Context& ctx) override {
+        const When when{ctx.late(), ctx.by_hand()};
+        if (arrived.count(0) && input(0)->thing()) build(*input(0), when);
+        if (arrived.count(1) && input(1)->number()) {
+            const double f = *input(1)->number();
+            if (std::isfinite(f) && f > 0) {
+                hz = f;
+                auto pitch = parts.find("pitch");
+                if (pitch != parts.end()) pitch->second->put(0, hz, when);
+                for (auto& s : strings) audio().trigger(*s.first->unit, s.second, hz, false, when);
+                for (auto& g : gates) audio().trigger(*g.first->unit, g.second, 1, true, when);
+            }
+        }
+        if (arrived.count(2)) {
+            const Value& v = *input(2);
+            if (!v.is_bang() && !v.number()) return;
+            const double value = v.is_bang() ? 1 : *v.number();
+            for (auto& g : gates) audio().trigger(*g.first->unit, g.second, value, v.is_bang(), when);
+            if (v.is_bang())
+                for (auto& s : strings) audio().trigger(*s.first->unit, s.second, hz, false, when);
+        }
+    }
+
+    // Take on a new description. Scheme turns it into a list of parts, each one
+    //     (place kind (input . what) ...)
+    // where `what` is a number, a word, gate, notes, or (part . output) for one that came
+    // earlier in the list. See glider-sound-plan.
+    void build(const Value& sound, When when) {
+        static SCM planner = scheme_procedure("glider-sound-plan");
+        SCM plan;
+        {
+            TimeLimit limit(run_limit);
+            plan = scm_call_1(planner, to_scheme(sound));
+        }
+        error = from_scheme_text(scm_car(plan));
+        if (!error.empty() || scm_is_false(scm_cdr(plan))) return;
+        const SCM left = scm_c_vector_ref(scm_cdr(plan), 0), right = scm_c_vector_ref(scm_cdr(plan), 1);
+
+        // 1. Find each part among those we have, or make it. Nothing is altered yet, in case
+        //    there's a mistake further on.
+        struct Setting { SoundBox* box; int dial; double value; };
+        std::vector<Setting> knobs;
+        std::map<std::string, std::unique_ptr<SoundBox>> fresh;
+        std::vector<SoundBox*> list;
+        std::vector<Connection> joins;
+        std::vector<std::pair<SoundBox*, int>> new_gates, new_strings;
+        for (SCM l = scm_c_vector_ref(scm_cdr(plan), 2); scm_is_pair(l); l = scm_cdr(l)) {
+            const std::string place = from_scheme_text(scm_caar(l)), kind = from_scheme_text(scm_cadr(scm_car(l)));
+            auto had = parts.find(place);
+            SoundBox* b = had == parts.end() ? nullptr : had->second.get();
+            if (!b) {
+                auto made = make_part(kind);
+                if (!made) {
+                    error = "there is no kind of sound called " + kind;
+                    return;
+                }
+                b = made.get();
+                fresh[place] = std::move(made);
+            }
+            list.push_back(b);
+
+            // 2. Where should each of its knobs be? At the usual place, unless we're told.
+            std::vector<double> value;
+            std::vector<bool> told(b->dials.size(), false), wired(b->dials.size(), false);
+            for (auto& d : b->dials) value.push_back(d.setting ? b->reading(d) : 0);
+            for (SCM a = scm_cddr(scm_car(l)); scm_is_pair(a); a = scm_cdr(a)) {
+                const std::string name = from_scheme_text(scm_caar(a));
+                SCM what = scm_cdar(a);
+                size_t k = 0;
+                while (k < b->dials.size() && b->dials[k].name != name) ++k;
+                if (k == b->dials.size()) {
+                    error = kind + " has no " + name;
+                    return;
+                }
+                auto& d = b->dials[k];
+                if (scm_is_pair(what)) {
+                    const int from = scm_to_int(scm_car(what)), out = scm_to_int(scm_cdr(what));
+                    joins.push_back({list[from]->unit, out, b->unit, (int)k});
+                    wired[k] = true;
+                } else if (scm_is_string(what)) {
+                    const std::string word = from_scheme_text(what);
+                    auto at = std::find(d.choices.begin(), d.choices.end(), word);
+                    if (at == d.choices.end()) {
+                        error = kind + "~: " + name + " can't be " + word;
+                        for (size_t i = 0; i < d.choices.size(); ++i) error += (i ? ", " : ". Try ") + d.choices[i];
+                        return;
+                    }
+                    value[k] = (double)(at - d.choices.begin());
+                } else if (scm_is_real(what)) {
+                    value[k] = scm_to_double(what);
+                    if (d.setting) value[k] = std::clamp(value[k], d.low, d.high);
+                    told[k] = true;
+                } else if (scm_is_eq(what, scm_from_utf8_symbol("gate"))) {
+                    new_gates.push_back({b, (int)k});
+                } else {
+                    new_strings.push_back({b, (int)k});
+                }
+            }
+            // A signal is added to its knob, so if there's nothing but a signal the knob
+            // must be at 0. (Or at 1, where they're multiplied.)
+            for (size_t k = 0; k < value.size(); ++k) {
+                if (wired[k] && !told[k]) value[k] = b->dials[k].knob.times ? 1 : 0;
+                knobs.push_back({b, (int)k, value[k]});
+            }
+            if (kind == "pitch") knobs.back().value = hz;
+            if (kind == "gate") new_gates.push_back({b, 0});
+        }
+        for (int side = 0; side < 2; ++side) {
+            const SCM from = side ? right : left;
+            joins.push_back({list[scm_to_int(scm_car(from))]->unit, scm_to_int(scm_cdr(from)), unit, side});
+        }
+
+        // 3. All is well. Keep the parts that are still wanted, and let the others go.
+        const std::set<SoundBox*> wanted(list.begin(), list.end());
+        bool changed = !fresh.empty();
+        for (auto it = parts.begin(); it != parts.end();) {
+            if (wanted.count(it->second.get())) {
+                ++it;
+            } else {
+                it = parts.erase(it);
+                changed = true;
+            }
+        }
+        for (auto& f : fresh) parts[f.first] = std::move(f.second);
+        for (const Setting& s : knobs) s.box->put(s.dial, s.value, when);
+        for (SoundBox* b : list) b->plugged_in = true;
+        auto same = [](const Connection& a, const Connection& b) {
+            return a.from == b.from && a.out == b.out && a.to == b.to && a.in == b.in;
+        };
+        changed = changed || !std::equal(joins.begin(), joins.end(), wires.begin(), wires.end(), same);
+        wires = std::move(joins);
+        gates = std::move(new_gates);
+        strings = std::move(new_strings);
+        if (changed) rewired = true;
+    }
+
+    bool draw_face(float zoom) override {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 220 * zoom);
+        if (!error.empty()) ImGui::TextUnformatted(("Problem: " + error).c_str());
+        else if (parts.empty()) ImGui::TextDisabled("waiting for a sound, such as (osc~ 220)");
+        else ImGui::TextDisabled("%d parts", (int)parts.size());
+        ImGui::PopTextWrapPos();
+        return false;
+    }
+};
+
 template <class T>
 std::unique_ptr<Box> create() {
     return std::make_unique<T>();
@@ -665,7 +1037,8 @@ const std::vector<std::pair<const char*, std::unique_ptr<Box> (*)()>>& sound_box
         {"snare", create<SnareBox>},   {"hihat", create<HihatBox>},       {"filter", create<FilterBox>},
         {"envelope", create<EnvelopeBox>}, {"gain", create<GainBox>},     {"mix", create<MixBox>},
         {"delay", create<DelayBox>},   {"reverb", create<ReverbBox>},     {"speaker", create<SpeakerBox>},
-        {"scope", create<ScopeBox>},
+        {"scope", create<ScopeBox>},   {"clip", create<ClipBox>},         {"chaos", create<ChaosBox>},
+        {"synth", create<SynthBox>},
     };
     return all;
 }

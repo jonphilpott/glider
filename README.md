@@ -44,7 +44,7 @@ Run it from this folder, as patch paths are relative to where you start it.
 - `button`, `number`, `clock`, `counter`, `add`, `noise`, `view`
 - `notebook`, `note`: pages of Scheme and text (see below)
 - Sound: `osc`, `pluck`, `kick`, `snare`, `hihat`, `filter`, `envelope`, `gain`, `mix`,
-  `delay`, `reverb`, `speaker`, `scope` (see below)
+  `delay`, `reverb`, `clip`, `chaos`, `speaker`, `scope`, `synth` (see below)
 - `mtof`: turns a MIDI note number into a pitch in Hz
 - `beep`: plays a MIDI note number (60 is middle C), with nothing to set up
 - `patch`: a box made of boxes
@@ -72,11 +72,36 @@ Try `patches/sound.glider`. The smallest patch that makes a noise is `osc` into 
   gain. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
 - Several wires into one port are added together. Loops are fine, with a delay of 64
   samples (about 1.3 ms) each time round.
-- Everything triggered by a clock or button is heard 60 ms later, always, which is what
-  keeps the rhythm exact. Turning a knob by hand is heard straight away.
+- What you do by hand, such as pressing a button or turning a knob, is heard straight away.
+  Anything triggered by a clock is always heard the same moment later (usually 27 ms), which
+  is what keeps the rhythm exact.
 - Plugging and unplugging fades over 10 ms, so it doesn't click.
 - Sound can go in and out of patches, but not into Scheme, which never runs on the sound
   thread. A limiter protects your ears if things get too loud.
+
+### Sounds written in Scheme
+
+Try `patches/drone.glider`: a whole instrument on one page. Plug a notebook into a `synth`,
+and the synth into a `speaker`. Then type a sound into a live cell:
+
+```scheme
+(define cutoff (slider 100 5000 800))   ; in one cell
+
+(filter~ (osc~ 110) cutoff 0.5)         ; in a live one
+```
+
+- A sound is a **description**, and a value like any other. The `synth` box compares each new
+  one with the last and changes only what's different, so moving a slider never restarts it.
+- The names end in `~`, as in Pure Data: `osc~`, `noise~`, `pluck~`, `kick~`, `snare~`,
+  `hihat~`, `envelope~`, `filter~`, `clip~`, `limit~`, `delay~`, `reverb~`, `chaos~`.
+  `(help filter~)` explains each one.
+- `+~`, `-~` and `*~` do arithmetic on sounds. Adding mixes them. Anywhere that takes a
+  number also takes a sound: `(osc~ (+~ 220 (*~ 5 (osc~ 6))))` is vibrato.
+- `(pan~ sound -1)` and `(stereo~ left right)` make stereo, and everything after that works
+  on both sides.
+- To play notes, send Hz to the synth's `freq`, or 1 and 0 to its `gate`, and use `pitch~`
+  and `envelope~`: `(*~ (osc~ pitch~) (envelope~))`.
+- With several controls in one cell, each is labelled with the name you `define`.
 
 ## Notebooks
 
@@ -289,10 +314,9 @@ in a Scheme box uses the same commands, without the `draw`.
 2. Events, exact timing, undo, forgiving loading (done)
 3. Scheme boxes with Guile, plus one crude beep (done)
 4. Notebooks, sticky notes, the listener panel, self-documentation (done)
-5. Proper sound, built from the parts in the partials library (the engine and a first batch
-   of boxes are done). Next: describing a synth in Scheme, as `draw` describes a picture,
-   so that a notebook cell can be an instrument. Then more of partials: wavetables,
-   resonators, chorus and so on.
+5. Proper sound, built from the parts in the partials library (the engine, a first batch of
+   boxes, and sounds written in Scheme are done). Next: more of partials, such as wavetables,
+   resonators and chorus.
 6. Drawing (the commands are done; the rest is below)
 7. Whatever takes our fancy (camera, MIDI, talking to an Arduino over serial)
 

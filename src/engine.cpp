@@ -19,15 +19,15 @@
 
 #include <algorithm>
 
-#include "audio.hpp"
-
 class Engine::Run : public Context {
 public:
     Engine& engine;
     Box* current = nullptr;
     bool by_event = false;  // is the current box running because of an event?
     double time, end;  // when this is meant to be happening, and when it really is
-    Run(Engine& e, double t, double end) : engine(e), time(t), end(end) {}
+    bool hand;
+    Run(Engine& e, double t, double end, bool hand) : engine(e), time(t), end(end), hand(hand) {}
+    bool by_hand() const override { return hand; }
     double now() const override { return time; }
     double late() const override { return std::max(0.0, end - time); }
 
@@ -147,12 +147,10 @@ void Engine::rebuild(Patch& root) {
 
     //    Sound has an engine of its own, so hand its wires over to that. They mustn't stay
     //    here: a loop of sound is no reason to hold up any numbers.
-    std::vector<UnitPtr> units;
-    std::vector<Connection> sounds;
+    sounds.clear();
     for (Box* from : order) {
         if (!from->unit) continue;
         from->plug_in();
-        units.push_back(from->unit);
         auto& edges = nodes[from].edges;
         for (const Edge& e : edges) {
             bool wanted = false;
@@ -162,7 +160,7 @@ void Engine::rebuild(Patch& root) {
         }
         edges.clear();  // sound is all that these boxes send
     }
-    audio().connect(units, sounds);
+    connect_sounds();
 
     // 4. Topological sort. Boxes finish in "furthest downstream first" order,
     //    so numbering them backwards gives sources the lowest ranks.
@@ -193,6 +191,16 @@ void Engine::rebuild(Patch& root) {
         if (nodes.count(d.to)) later.push_back(d);
     for (auto it = wakes.begin(); it != wakes.end();)
         it = nodes.count(it->first) ? std::next(it) : wakes.erase(it);
+}
+
+void Engine::connect_sounds() {
+    std::vector<UnitPtr> units;
+    std::vector<Connection> wires = sounds;
+    for (Box* b : order) {
+        if (b->unit) units.push_back(b->unit);
+        b->inner_sounds(units, wires);
+    }
+    audio().connect(units, wires);
 }
 
 void Engine::send(Patch& p, int box, int in_key, const Value& v) {
@@ -233,7 +241,7 @@ void Engine::step(double now) {
                 wakes.erase(it);
             }
         }
-        wave(std::max(due, time), end, woken);
+        wave(std::max(due, time), end, woken, false);
     }
 
     // 2. Then anything the user just did, which is happening right now.
@@ -243,13 +251,21 @@ void Engine::step(double now) {
             b->fire = false;
             fired.push_back(b);
         }
-    if (!fired.empty() || !later.empty()) wave(end, end, fired);
+    if (!fired.empty() || !later.empty()) wave(end, end, fired, true);
     time = end;
+
+    // 3. If a synth has been given something new to play, tell the sound engine.
+    bool rewired = false;
+    for (Box* b : order) {
+        rewired = rewired || b->rewired;
+        b->rewired = false;
+    }
+    if (rewired) connect_sounds();
 }
 
-void Engine::wave(double at, double end, const std::vector<Box*>& woken) {
+void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by_hand) {
     time = at;
-    Run run(*this, at, end);
+    Run run(*this, at, end, by_hand);
 
     // 1. Deliver anything a loop held over from the last wave.
     std::vector<Delivery> arriving = std::move(later);

@@ -23,6 +23,7 @@
   #:use-module (ice-9 session)
   #:use-module (ice-9 textual-ports)
   #:use-module (system base compile)
+  #:use-module ((system vm loader) #:select (load-thunk-from-memory))
   #:use-module (system vm program)
   #:export (glider-setup glider-session glider-eval glider-prepare glider-definition? glider-affected glider-mentions-in?
             glider-show glider-inspect glider-about glider-undocumented))
@@ -398,7 +399,11 @@
 (define (control! . what)
   (unless *positions* (error (format #f "~a only works in a notebook" (car what))))
   (when (> (length *controls*) 50) (error "that's too many controls for one cell"))
-  (set! *controls* (cons what *controls*)))
+  (set! *controls* (cons (cons* (car what) *label* (cdr what)) *controls*)))
+;; What the control should be called, if it's in a definition: (define speed (slider 1 20)).
+(define *label* "")
+(define (label-for form)
+  (match form (('define (? symbol? name) _) (symbol->string name)) (_ "")))
 (define (position start)
   (if (pair? *positions*)
       (let ((p (car *positions*))) (set! *positions* (cdr *positions*)) p)
@@ -460,18 +465,41 @@
     module))
 
 ;; Read and run everything in the text, returning the last result.
+;;
+;; Compiling takes a few milliseconds for each form, but the result runs many times faster
+;; than `eval`. That matters when a rule typed here gets called for every cell of a grid.
+;; Moving a slider runs the very same text again, dozens of times a second, so the last
+;; few that were compiled are remembered. All are forgotten when anything defines a macro,
+;; as the others might have been compiled with an older version of it.
+(define *compiled* '())     ; each one #(module text ((label . thunk) ...)), newest first
 (define (run-text module text file)
-  (let ((port (open-input-string text)))
-    (set-port-filename! port file)
-    (let loop ((result (if #f #f)))
-      (let ((form (read-syntax port)))
-        (if (eof-object? form) result
-            ;; Compiling takes a few milliseconds, but the result runs many times
-            ;; faster than `eval`. That matters when a rule typed here gets called
-            ;; for every cell of a grid.
-            (loop (call-with-values
-                    (lambda () (compile form #:env module #:warning-level 0))
-                    (lambda results (if (null? results) (if #f #f) (car results))))))))))
+  (define (run label thunk)
+    (set! *label* label)
+    (let ((result (call-with-values thunk (lambda results (if (null? results) (if #f #f) (car results))))))
+      (set! *label* "")
+      result))
+  (define (same? c) (and (eq? (vector-ref c 0) module) (string=? (vector-ref c 1) text)))
+  (define (macro? form)
+    (match form (((or 'define-syntax 'define-syntax-rule 'define-inlinable 'use-modules 'define-record-type 'begin) . _) #t) (_ #f)))
+  (match (find same? *compiled*)
+    (#(_ _ steps) (fold (lambda (step _) (run (car step) (cdr step))) (if #f #f) steps))
+    (#f
+     (let ((port (open-input-string text)))
+       (set-port-filename! port file)
+       (let loop ((result (if #f #f)) (steps '()) (keep? #t))
+         (let ((form (read-syntax port)))
+           (if (eof-object? form)
+               (begin
+                 (when keep?
+                   (set! *compiled* (cons (vector module text (reverse steps))
+                                          (if (> (length *compiled*) 20) (take *compiled* 20) *compiled*))))
+                 result)
+               (let* ((plain (syntax->datum form))
+                      (label (label-for plain))
+                      (macro (macro? plain))
+                      (thunk (load-thunk-from-memory (compile form #:to 'bytecode #:env module #:warning-level 0))))
+                 (when macro (set! *compiled* '()))
+                 (loop (run label thunk) (cons (cons label thunk) steps) (and keep? (not macro)))))))))))
 
 ;; `file` is only a label, for saying which line of a long entry went wrong. There's
 ;; no point saying "line 1" when there is only one.
@@ -560,6 +588,7 @@
   (set! *new-names* '())
   (set! *positions* positions)
   (set! *controls* '())
+  (set! *label* "")
   (let* ((printed (open-output-string))
          (result
           (attempt (if (string? code) (entry-label code) "-")

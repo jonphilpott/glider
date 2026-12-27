@@ -144,8 +144,10 @@ struct ClockBox : Box {
             return;
         }
         double interval = std::max(0.001, num("seconds", 0.5));
-        if (next < 0) next = ctx.now();  // just switched on: tick immediately
-        if (ctx.now() >= next) {
+        // Just switched on: tick as soon as we can, but as something timed and not by hand,
+        // or the sound of the first tick would come early compared with all the others.
+        if (next < 0) next = ctx.now() + 0.0005;
+        if (ctx.now() >= next && !ctx.by_hand()) {
             ctx.emit(0, Bang{});
             // Count on from when this tick was DUE, so errors never build up.
             next += interval;
@@ -293,7 +295,7 @@ struct BeepBox : Box {
     void process(Context& ctx) override {
         const Value* v = input(0);
         if (!v || !v->number() || !play_note) return;
-        play_note({*v->number(), num("seconds"), num("volume"), ctx.late()});
+        play_note({*v->number(), num("seconds"), num("volume"), ctx.late(), ctx.by_hand()});
     }
     bool draw_face(float zoom) override {
         bool seconds = number_widget(*this, "seconds", zoom, 0.01f);

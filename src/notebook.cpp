@@ -216,6 +216,8 @@ static std::vector<Control> read_controls(SCM list) {
         Control control;
         control.kind = from_scheme_text(scm_car(c));
         c = scm_cdr(c);
+        control.name = from_scheme_text(scm_car(c));
+        c = scm_cdr(c);
         if (control.kind == "show") {
             control.box = from_scheme_text(scm_car(c));
         } else {
@@ -280,7 +282,13 @@ void NotebookBox::run_cell(Context& ctx, size_t i) {
     outputs[0].flow = Flow::Event;
     for (const Value& v : out.sent) ctx.emit(0, v);
     outputs[0].flow = Flow::Auto;
-    if (out.sent.empty() && cell.entry.value && cell.entry.error.empty()) ctx.emit(0, *cell.entry.value);
+    if (out.sent.empty() && cell.entry.value && cell.entry.error.empty()) {
+        // Sounds and procedures always go as events. Otherwise, if two live cells ran, only
+        // the lower one's result would arrive, and a synth might never see its sound.
+        if (cell.entry.value->thing()) outputs[0].flow = Flow::Event;
+        ctx.emit(0, *cell.entry.value);
+        outputs[0].flow = Flow::Auto;
+    }
 }
 
 // Run a cell, and then any live ones that depend on it.
@@ -441,9 +449,22 @@ bool clicked_on_item() {
 // True if one was moved, so the cell should run again.
 bool NotebookBox::draw_controls(Cell& cell, float width, float zoom) {
     bool moved = false;
+    // With several in one cell, say which is which, in a column down the left.
+    float column = 0;
+    if (cell.controls.size() > 1)
+        for (const Control& c : cell.controls)
+            if (!c.name.empty()) column = std::max(column, ImGui::CalcTextSize(c.name.c_str()).x + 10 * zoom);
+    column = std::min(column, width / 2);
+    const float left = ImGui::GetCursorPosX(), whole = width;
     for (size_t i = 0; i < cell.controls.size(); ++i) {
         Control& c = cell.controls[i];
         ImGui::PushID((int)i);
+        width = whole;
+        if (column > 0 && c.kind != "show") {
+            ImGui::TextDisabled("%s", c.name.c_str());
+            ImGui::SameLine(left + column);
+            width = whole - column;
+        }
         if (c.kind == "slider") {
             ImVec2 at = ImGui::GetCursorScreenPos(), size(std::min(180 * zoom, width), 14 * zoom);
             ImGui::InvisibleButton("slider", size);

@@ -18,7 +18,6 @@ public:
     void plug_in() override;
     bool draw_face(float zoom) override;
 
-protected:
     // Each of these is one input of the unit, numbered in the order they're declared.
     // All those with a port must come first.
     struct Dial {
@@ -40,8 +39,9 @@ protected:
     void signal_out(const std::string& name, const std::string& about);
     std::vector<Knob> knobs() const;
 
-private:
     double reading(const Dial& d);  // the setting as a sensible number
+    // Move a knob, whether or not it has a setting. Straight there if we're new.
+    void put(int dial, double value, When when);
     bool plugged_in = false;
 };
 

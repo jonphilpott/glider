@@ -15,6 +15,7 @@
 // put on the page with (show ...). See "controls" in listener.scm.
 struct Control {
     std::string kind;
+    std::string name;                 // what the cell defines it as, if anything
     double position = 0, low = 0, high = 1;
     double step = 0;                  // 0 for a slider that moves smoothly
     std::vector<std::string> labels;  // the options of a choice

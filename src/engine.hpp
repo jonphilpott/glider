@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "audio.hpp"
 #include "patch.hpp"
 
 class Engine {
@@ -50,6 +51,10 @@ private:
     // Connections that existed at the last rebuild, so we can spot new ones.
     std::set<std::pair<std::pair<Box*, int>, std::pair<Box*, int>>> known;
 
+    // Sound has an engine of its own (audio.hpp). These are the wires between boxes.
+    std::vector<Connection> sounds;
+    void connect_sounds();
+
     bool started = false;
     double last_real = 0;  // real time at the previous step
     double time = 0;       // patch time: how far we have got
@@ -58,6 +63,6 @@ private:
     void resolve(Patch& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
     void visit(Box* b, std::vector<Box*>& finished);
     void deliver(Box* to, int in_key, const Value& v, bool event);
-    void wave(double at, double end, const std::vector<Box*>& woken);
+    void wave(double at, double end, const std::vector<Box*>& woken, bool by_hand);
     void run_box(Box* b, Run& run);
 };

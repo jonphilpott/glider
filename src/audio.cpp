@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <set>
 #if defined(__SSE__)
 #include <xmmintrin.h>
 #endif
@@ -48,9 +49,11 @@ void Audio::connect(const std::vector<UnitPtr>& now, const std::vector<Connectio
     // 1. Meet any new units, and hold on to them in case messages are on their way when
     //    their boxes are deleted.
     units = now;
+    std::set<const Unit*> met;
     for (const UnitPtr& u : units)
         if (!u->known) {
             u->known = true;
+            met.insert(u.get());
             kept.push_back({u, -1});
         }
 
@@ -73,6 +76,10 @@ void Audio::connect(const std::vector<UnitPtr>& now, const std::vector<Connectio
             c->to = w.to;
             c->out = w.out;
             c->in = w.in;
+            // One exception. An envelope going into a gain keeps it quiet, so while its cable
+            // faded in, the gain would be wide open: a puff of sound. If the gain is brand
+            // new, nobody has heard it yet, so there's nothing to fade from.
+            if (w.to->knobs[w.in].times && met.count(w.to.get())) c->gain = 1;
             cables[key] = c;
         }
     }
@@ -80,6 +87,12 @@ void Audio::connect(const std::vector<UnitPtr>& now, const std::vector<Connectio
     for (auto& entry : old)
         if (entry.second->gain.load() > 0) leaving.insert(entry);
     make_plan();
+}
+
+// The same goes for a gain that's being taken away: until its own sound has faded, whatever
+// was holding it down must carry on.
+bool Audio::held(const Cable& c) const {
+    return c.to->knobs[c.in].times && std::find(units.begin(), units.end(), c.to) == units.end();
 }
 
 void Audio::make_plan() {
@@ -94,7 +107,7 @@ void Audio::make_plan() {
     std::vector<std::pair<CablePtr, bool>> every;
     for (auto& c : cables) every.push_back({c.second, false});
     for (auto& c : leaving) {
-        every.push_back({c.second, true});
+        every.push_back({c.second, !held(*c.second)});
         include(c.second->from);
         include(c.second->to);
     }
@@ -148,10 +161,12 @@ void Audio::tidy() {
     plans.erase(std::remove_if(plans.begin(), plans.end(), [&](const std::unique_ptr<Plan>& p) { return p->serial < current; }),
                 plans.end());
 
-    // 2. Cables that have faded right out can go.
+    // 2. Cables that have faded right out can go. Those being held go after all the others.
     size_t before = leaving.size();
+    bool fading = false;
+    for (auto& c : leaving) fading = fading || (c.second->gain.load() > 0 && !held(*c.second));
     for (auto it = leaving.begin(); it != leaving.end();)
-        it = it->second->gain.load() <= 0 ? leaving.erase(it) : std::next(it);
+        it = it->second->gain.load() <= 0 || (!fading && held(*it->second)) ? leaving.erase(it) : std::next(it);
     if (leaving.size() != before) return make_plan();  // which will tidy again
 
     // 3. A unit nobody else holds can go once no message could still mention it. None is
@@ -166,13 +181,13 @@ void Audio::tidy() {
                kept.end());
 }
 
-void Audio::send(Message m, double late, bool at_once) {
+void Audio::send(Message m, When when) {
     // 1. On which sample should it happen? The sound thread keeps an eye on how sample
     //    numbers relate to the time.
     const long long made = written.load();
     m.due = made;
-    if (!at_once && clock_known.load()) {
-        double due = (clock() - late + delay) * sound_rate + clock_offset.load();
+    if (!when.now && clock_known.load()) {
+        double due = (clock() - when.late + delay()) * sound_rate + clock_offset.load();
         m.due = (long long)std::clamp(due, (double)made, made + sound_rate * 0.5);
     }
     // 2. Join the queue. If it's full, nobody is listening: there are no speakers.
@@ -183,20 +198,17 @@ void Audio::send(Message m, double late, bool at_once) {
     added.store(at + 1, std::memory_order_release);
 }
 
-void Audio::turn(Unit& unit, int knob, double value, double late) {
-    if (unit.known && std::isfinite(value)) send({Message::Turn, &unit, knob, (float)value, 0, 0, 0}, late, false);
+void Audio::turn(Unit& unit, int knob, double value, When when) {
+    if (unit.known && std::isfinite(value)) send({Message::Turn, &unit, knob, (float)value, 0, 0, 0}, when);
 }
-void Audio::turn_now(Unit& unit, int knob, double value) {
-    if (unit.known && std::isfinite(value)) send({Message::Turn, &unit, knob, (float)value, 0, 0, 0}, 0, true);
-}
-void Audio::trigger(Unit& unit, int input, double value, bool bang, double late) {
+void Audio::trigger(Unit& unit, int input, double value, bool bang, When when) {
     if (unit.known && std::isfinite(value))
-        send({bang ? Message::Bang : Message::Trigger, &unit, input, (float)value, 0, 0, 0}, late, false);
+        send({bang ? Message::Bang : Message::Trigger, &unit, input, (float)value, 0, 0, 0}, when);
 }
 void Audio::beep(const Note& n) {
     if (!std::isfinite(n.pitch) || n.pitch < 0 || n.pitch > 127 || !(n.volume >= 0.001)) return;
     send({Message::Beep, nullptr, 0, (float)n.pitch, (float)std::clamp(n.seconds, 0.01, 10.0),
-          (float)std::min(n.volume, 1.0), 0}, n.late, false);
+          (float)std::min(n.volume, 1.0), 0}, {n.late, n.now});
 }
 
 // ----------------------------------------------------------- sound thread ---
@@ -236,6 +248,13 @@ void Audio::deliver(const Message& m) {
             }
             break;
     }
+}
+
+void Audio::asked_for(int frames) {
+    // Believe a larger lump at once, but come down from one gradually. A sudden change
+    // would be heard as a stumble in the rhythm.
+    const double now = lump.load(), wanted = std::clamp(frames, 64, 4096);
+    lump.store(wanted > now ? wanted : now + (wanted - now) * 0.002);
 }
 
 void Audio::render(float* out, int frames) {

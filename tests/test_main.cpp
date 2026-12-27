@@ -255,6 +255,7 @@ static void test_time() {
     *clock->setting("running") = 1.0;
     clock->fire = true;
     d.step(3600.3);
+    d.step(3600.305);  // the first tick is a timed one like the rest, so it's in the next step
     CHECK(r->when.size() == 1);
 }
 
@@ -1337,6 +1338,7 @@ struct Studio {
         for (int i = 0; i < std::lround(seconds * 60); ++i) {
             float block[1600];
             d.step(pretend_time);
+            audio().asked_for(800);
             audio().render(block, 800);
             pretend_time += 1 / 60.0;
             for (int k = 0; k < 800; ++k) {
@@ -1431,7 +1433,23 @@ static void test_sound_engine() {
             if (std::fabs(s.left[i]) > 0.02 && (hits.empty() || i - hits.back() > 2400)) hits.push_back(i);
         CHECK(hits.size() >= 13);
         for (size_t i = 1; i < hits.size(); ++i) CHECK(std::abs(hits[i] - hits[i - 1] - 4800) <= 3);
-        CHECK(!hits.empty() && std::abs(hits[0] - 0.06 * 48000) < 900);
+        // It begins `delay` later, and one screen refresh can pass before the clock is first asked.
+        CHECK(!hits.empty() && std::abs(hits[0] - audio().delay() * 48000) < 900);
+    }
+    // But pressing a button is heard in the very next block of sound.
+    {
+        Studio s;
+        Box* button = s.add("button");
+        Box* hat = s.add("hihat", {{"decay", 0.0}});
+        Box* speaker = s.add("speaker", {{"volume", 1.0}});
+        s.wire(button, 0, hat, 0);
+        s.wire(hat, 0, speaker, 0);
+        s.play(0.5);
+        button->fire = true;
+        s.play(0.1);
+        size_t first = 0;
+        while (first < s.left.size() && std::fabs(s.left[first]) < 0.02) ++first;
+        CHECK(first < 240);  // 5 ms
     }
     // 3. A signal is added to a knob, except for gain, where it multiplies.
     {
@@ -1548,7 +1566,7 @@ static void test_sound_engine() {
     {
         Studio s;
         s.play(0.1);
-        audio().beep({69, 1, 0.5, 0});
+        audio().beep({69, 1, 0.5, 0, true});
         s.play(0.5);
         CHECK(s.strength(440, 4800) > 0.05);
     }
@@ -1557,18 +1575,215 @@ static void test_sound_engine() {
         Studio s;
         Box* osc = s.add("osc");
         s.d.step(pretend_time);
-        for (int i = 0; i < 20000; ++i) audio().turn(*osc->unit, 0, i, 0);
+        for (int i = 0; i < 20000; ++i) audio().turn(*osc->unit, 0, i, {0, true});
         s.play(0.1);
+    }
+}
+
+// Sounds described in Scheme, and the synth box that plays them.
+static void test_synth() {
+    auto stereo_synth = [](Studio& s) {
+        Box* synth = s.add("synth");
+        Box* speaker = s.add("speaker", {{"volume", 1.0}});
+        s.wire(synth, 0, speaker, 0);
+        s.wire(synth, 1, speaker, 1);
+        return synth;
+    };
+    // 1. Smooth changes. Parts that are still there carry on, and only the knobs turn.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        Box* synth = stereo_synth(s);
+        s.wire(page, 0, synth, 0);
+        auto units = [&] {
+            std::vector<UnitPtr> all;
+            std::vector<Connection> wires;
+            synth->inner_sounds(all, wires);
+            return all;
+        };
+        s.play(0.1);
+        page->type("(filter~ (*~ 0.5 (osc~ 300)) 5000)");
+        s.play(0.2);
+        CHECK(page->cells[0].entry.error.empty() && s.jump() < 0.05);
+        s.play(0.5);
+        CHECK(s.strength(300) > 0.3 && s.left == s.right);
+        const auto before = units();
+        page->type("(filter~ (*~ 0.5 (osc~ 400)) 5000)");
+        s.play(0.2);
+        CHECK(units() == before && s.jump() < 0.05);  // the very same parts
+        s.play(0.5);
+        CHECK(s.strength(400) > 0.3 && s.strength(300) < 0.01);
+        // A part added in front. That fades across.
+        page->type("(clip~ (filter~ (*~ 0.5 (osc~ 400)) 5000))");
+        s.play(0.2);
+        CHECK(s.jump() < 0.08 && units().size() == 4);
+        s.play(0.5);
+        CHECK(s.strength(400) > 0.25);
+        // Things that aren't sounds are ignored, and mistakes leave the sound as it was.
+        page->type("5");
+        page->type("(osc~ 100 #:shape 'wobbly)");
+        s.play(0.3);
+        CHECK(s.strength(400) > 0.25 && units().size() == 4);
+        // Stereo.
+        page->type("(stereo~ (*~ 0.5 (osc~ 300)) (*~ 0.5 (osc~ 500)))");
+        s.play(0.2);
+        s.play(0.5);
+        CHECK(s.strength(300) > 0.3 && s.strength(500) < 0.01);
+        s.left = s.right;
+        CHECK(s.strength(500) > 0.3 && s.strength(300) < 0.01);
+        page->type("(pan~ (osc~ 300) -1)");
+        s.play(0.2);
+        s.play(0.2);
+        CHECK(s.peak() > 0.5);
+        s.left = s.right;
+        CHECK(s.peak() < 0.001);
+        // One sound used twice is one part, even when added to itself.
+        page->type("(let ((a (*~ 0.2 (osc~ 300)))) (+~ a a 0))");
+        s.play(0.2);
+        s.play(0.5);
+        CHECK(std::fabs(s.strength(300) - 0.32) < 0.05);
+    }
+    // Other live cells on the page, before it or after, don't get in the sound's way.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        s.wire(page, 0, stereo_synth(s), 0);
+        s.play(0.1);
+        page->type("(define hz (slider 100 1000 300))");
+        for (const char* text : {"(* hz 2)", "(*~ 0.5 (osc~ hz))", "(* hz 3)"}) {
+            page->type(text);
+            for (Cell& c : page->cells) c.entry.live = c.entry.source == text || c.entry.live;
+        }
+        s.d.changed(s.p);
+        page->cells[0].positions = {500};
+        page->cells[0].wanted = page->fire = true;
+        s.play(0.3);
+        s.play(0.5);
+        CHECK(s.strength(500) > 0.3);
+    }
+    // 2. Notes.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        Box* synth = stereo_synth(s);
+        Box* key = s.add("number", {{"value", 0.0}});
+        Box* pitch = s.add("number", {{"value", 300.0}});
+        s.wire(page, 0, synth, 0);
+        s.wire(key, 0, synth, 2);
+        page->type("(*~ 0.5 (osc~ pitch~) (envelope~ #:release 0.05))");
+        s.play(0.5);
+        CHECK(s.peak() < 0.001);
+        *key->setting("value") = 1.0;
+        key->fire = true;
+        s.play(0.2);
+        s.play(0.5);
+        CHECK(s.strength(220) > 0.1);
+        *key->setting("value") = 0.0;
+        key->fire = true;
+        s.play(0.3);
+        s.play(0.1);
+        CHECK(s.peak() < 0.001);
+        // Taking it apart is silent too, though the envelope was all that kept it quiet.
+        page->type("(filter~ (*~ 0.5 (osc~ pitch~) (envelope~ #:release 0.05)) 8000)");
+        s.play(0.3);
+        CHECK(s.peak() < 0.001);
+        s.wire(pitch, 0, synth, 1);  // a pitch by itself plays a short note
+        s.play(0.1);
+        CHECK(s.peak() > 0.1);
+        s.play(0.5);
+        CHECK(std::fabs(s.left.back()) < 0.001);
+        page->type("(pluck~)");
+        s.play(0.1);
+        *pitch->setting("value") = 440.0;
+        pitch->fire = true;
+        s.play(0.5);
+        CHECK(s.strength(440) > 0.01 && s.strength(440) > 100 * s.strength(470));
+        // An envelope and a drum given gate~ through something else still hear it.
+        page->type("(+~ (kick~ (*~ 1 gate~)) (*~ 0 (osc~ 50)))");
+        s.play(0.1);  // the string fades
+        s.play(1);
+        CHECK(s.peak() < 0.01);
+        key->fire = true;
+        *key->setting("value") = 1.0;
+        s.play(0.2);
+        CHECK(s.peak() > 0.2);
+    }
+    // 3. Chaos stays within bounds, wanders, and goes round about as often as it says.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        Box* synth = stereo_synth(s);
+        s.wire(page, 0, synth, 0);
+        page->type("(*~ 0.5 (caddr (chaos~ 10)))");
+        s.play(0.2);
+        s.play(5);
+        int rounds = 0;  // z goes up and down once each time
+        for (size_t i = 240; i + 240 < s.left.size(); ++i) {
+            bool top = true;
+            for (int k = -240; k <= 240 && top; ++k) top = s.left[i] >= s.left[i + k];
+            rounds += top && s.left[i] > s.left[i - 1];
+        }
+        CHECK(rounds > 40 && rounds < 60 && s.peak() < 0.6 && s.peak() > 0.2);
+    }
+    // 4. Every example in the help for a sound says what it means.
+    {
+        Document d("library");
+        auto says = [&](const char* text) { Entry e = d.evaluate(*d.root, text); return e.error + e.result; };
+        CHECK(says("(osc~ 220)") == "#<sound: osc~>");
+        CHECK(says("(+~ 1 2 3)") == "6" && says("(*~ 2 3)") == "6" && says("(-~ 5 2)") == "3");
+        CHECK(has(says("(filter~ (osc~ 1) (list 1 2))"), "cutoff should be") && has(says("(filter~ (osc~ 1) '(1 2))"), "should be a number or a sound"));
+        CHECK(has(says("(pan~ (osc~ 1) 0.5)"), "stereo"));
+    }
+    // 5. The drone.
+    {
+        Studio s;
+        CHECK(s.d.open("patches/drone.glider"));
+        s.d.allow_code();
+        s.play(1);
+        if (!s.d.error.empty()) std::printf("  %s\n", s.d.error.c_str());
+        CHECK(s.d.error.empty());
+        auto* page = dynamic_cast<NotebookBox*>(s.d.root->find_named("drone"));
+        CHECK(page);
+        if (!page) return;
+        for (auto& c : page->cells) {
+            if (!c.entry.error.empty()) std::printf("  %s\n", c.entry.error.c_str());
+            CHECK(c.entry.error.empty());
+        }
+        s.play(2);
+        // D3 and its fifth, and the octaves above and below.
+        for (double hz : {73.4, 146.8, 220.2}) CHECK(s.strength(hz) > 0.003 && s.strength(hz) > 4 * s.strength(hz * 1.09));
+        CHECK(s.left != s.right && s.peak() < 0.9);
+        // Move every control, one after the other, from end to end. It must neither click
+        // nor stop nor complain.
+        for (auto& c : page->cells)
+            for (size_t i = 0; i < c.controls.size(); ++i) {
+                const Control control = c.controls[i];
+                const double high = control.kind == "slider" ? control.high : (double)control.labels.size() - 1;
+                const double low = control.kind == "slider" ? control.low : 0;
+                for (double to : {high, low, control.position}) {
+                    c.positions.clear();
+                    for (auto& k : c.controls) c.positions.push_back(k.position);
+                    c.positions[i] = to;
+                    c.wanted = page->fire = true;
+                    s.play(0.1);
+                    CHECK(c.entry.error.empty() && c.controls[i].position == to);
+                }
+            }
+        s.play(1);
+        CHECK(s.peak() > 0.02);
+        for (float x : s.left)
+            if (!std::isfinite(x)) { CHECK(!"finite"); break; }
+        s.d.root->remove(page->id);
     }
 }
 
 static void test_sound_boxes() {
     // 1. Filters keep what they should.
-    for (const char* keep : {"low", "high", "band"}) {
+    for (const char* keep : {"low", "high", "band", "moog", "ms-20"}) {
         Studio s;
         Box* low = s.add("osc", {{"freq", 100.0}});
         Box* high = s.add("osc", {{"freq", 8000.0}});
-        Box* filter = s.add("filter", {{"cutoff", 1000.0}, {"keep", keep}, {"resonance", 0.0}});
+        Box* filter = s.add("filter", {{"cutoff", 1000.0}, {"kind", keep}, {"resonance", 0.0}});
         Box* speaker = s.add("speaker", {{"volume", 0.5}});
         s.wire(low, 0, filter, 0);
         s.wire(high, 0, filter, 0);  // two wires into one port are added
@@ -1578,6 +1793,7 @@ static void test_sound_boxes() {
         const double a = s.strength(100), b = s.strength(8000);
         if (keep[0] == 'l') CHECK(a > 0.3 && b < 0.02);
         if (keep[0] == 'h') CHECK(b > 0.25 && a < 0.02);
+        if (keep[0] == 'm') CHECK(a > 0.1 && b < 0.005);
         if (keep[0] == 'b') CHECK(a < 0.2 && b < 0.2 && a > 0.01 && b > 0.01);
     }
     // 2. A chord, as note numbers, all the way to three strings, in tune.
@@ -1614,8 +1830,8 @@ static void test_sound_boxes() {
             for (int i = (int)(from * 48000); i < (from + 0.05) * 48000; ++i) most = std::max(most, std::fabs(s.left[i]));
             return most;
         };
-        CHECK(loudest(0.05) > 0.2 && loudest(0.30) > 0.2 && loudest(0.55) > 0.1);
-        CHECK(loudest(0.2) < 0.02 && loudest(0.55) < 0.8 * loudest(0.30));
+        CHECK(loudest(0) > 0.2 && loudest(0.25) > 0.2 && loudest(0.50) > 0.1);
+        CHECK(loudest(0.15) < 0.02 && loudest(0.50) < 0.8 * loudest(0.25));
     }
     // 4. Every sound box is happy with every setting at its extremes, and wild signals.
     for (auto& kind : sound_boxes()) {
@@ -2255,6 +2471,7 @@ int main(int argc, char** argv) {
     if (part != "rest") {
         test_sound_engine();
         test_sound_boxes();
+        test_synth();
     }
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures != 0;
