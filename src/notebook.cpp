@@ -6,12 +6,14 @@
 #include "notebook.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #include "markdown.hpp"
 #include "patch.hpp"
+#include "syntax.hpp"
 #include "theme.hpp"
 
 static const int patient_limit = 5000;  // ms for a cell you ran yourself; live ones get run_limit
@@ -321,7 +323,7 @@ void NotebookBox::wake(Context& ctx) {
 namespace {
 
 // ImGui calls this while a cell is being edited, which is the only time its contents
-// can safely be altered. (ListenerPanel has a similar one, in listener.cpp.)
+// can safely be altered. (The listener panel has a similar one, in listener.cpp.)
 struct Editing {
     bool enter = false, run = false;
     bool scheme = true;
@@ -339,28 +341,18 @@ int editing(ImGuiInputTextCallbackData* data) {
     if (e.enter) {
         e.enter = false;
         // Start the new line two spaces in for every bracket still open.
-        int depth = e.scheme ? open_brackets(std::string(data->Buf, data->CursorPos)) : 0;
-        data->InsertChars(data->CursorPos, ("\n" + std::string(2 * std::max(0, depth), ' ')).c_str());
+        int depth = e.scheme ? read_syntax(std::string(data->Buf, data->CursorPos)).open : 0;
+        data->InsertChars(data->CursorPos, ("\n" + std::string(2 * depth, ' ')).c_str());
     }
     return 0;
 }
 
-// A text field exactly as tall as its contents. True if it was edited.
-bool edit_text(std::string& text, float width, float zoom, bool scheme, bool focus, bool& run) {
+// Edit a cell's source. True if it was edited; `run` says if Shift+Enter was pressed.
+bool edit_source(std::string& text, float width, bool scheme, bool focus, bool& run) {
     Editing state;
     state.scheme = scheme;
-    const ImGuiStyle& style = ImGui::GetStyle();
-    // It never needs to scroll, so take back the room ImGui leaves for a scrollbar.
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 1.0f);
-    float wrap = width - style.FramePadding.x * 2 - 1;
-    // The extra space makes a new line at the very end count.
-    float tall = ImGui::CalcTextSize((text + " ").c_str(), nullptr, false, wrap).y;
     if (focus) ImGui::SetKeyboardFocusHere();
-    bool edited = ImGui::InputTextMultiline("##source", &text, ImVec2(width, tall + style.FramePadding.y * 2 + zoom),
-                                            ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackAlways |
-                                                ImGuiInputTextFlags_WordWrap,
-                                            editing, &state);
-    ImGui::PopStyleVar();
+    bool edited = edit_field("##source", text, width, FLT_MAX, scheme, editing, &state);
     run = state.run;
     return edited;
 }
@@ -525,7 +517,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         if (c.text) {
             // 3. Text shows its Markdown until you click it.
             if (c.editing) {
-                edited |= edit_text(c.entry.source, inner, zoom, false, focus_here, run);
+                edited |= edit_source(c.entry.source, inner, false, focus_here, run);
                 if (run || ImGui::IsItemDeactivated()) c.editing = false;
             } else {
                 ImGui::BeginGroup();
@@ -540,7 +532,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         } else {
             // 4. Scheme: the source, any controls, then the answer.
             ImGui::PushFont(fonts().mono, 0);
-            edited |= edit_text(c.entry.source, inner, zoom, true, focus_here, run);
+            edited |= edit_source(c.entry.source, inner, true, focus_here, run);
             if (run) {
                 c.wanted = fire = true;
                 jump = 3;

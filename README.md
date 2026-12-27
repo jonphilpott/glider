@@ -53,6 +53,8 @@ like any other. Double-click its title to open it as a full page in its own tab.
 
 - **Enter** starts a new line, **Shift+Enter** runs the cell. You can change any cell and
   run it again. An answer turns faint when it no longer matches its cell.
+- Keywords are bold, comments and brackets grey. A bracket beside the cursor lights up
+  with its partner. One that has no partner is drawn white on black.
 - **Click the mark beside a cell** for its menu: run, live, add, move, turn into text,
   delete.
 - **Text cells** understand Markdown: headings, lists, quotes, code, `---`, **bold** and
@@ -196,8 +198,8 @@ Every name must be different: an input and an output can't both be `cells`.
 3. `src/boxes.cpp` - the built-in boxes; add your own here
 4. `src/engine.cpp` - which box runs when: waves, events and time
 5. `scheme/glider.scm`, `src/script.cpp` - the two halves of Scheme boxes
-6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp` - typing Scheme, and
-   explaining things
+6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp`, `src/syntax.cpp` - typing
+   Scheme, and explaining things
 7. `src/patch.cpp` - patches inside patches
 8. `src/document.cpp` - files, the library and undo
 9. `src/commands.cpp` - how the listener panel changes the patch

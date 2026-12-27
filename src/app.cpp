@@ -98,11 +98,8 @@ void App::draw_panel() {
         ImGui::TextDisabled("This listener can see and change the patch. Try (boxes), or (help).");
         ImGui::PopFont();
     }
-    // Leave room underneath for whatever is being typed.
     ImVec2 room = ImGui::GetContentRegionAvail();
-    int lines = 1 + (int)std::count(panel.typed.begin(), panel.typed.end(), '\n');
-    float typing = ImGui::GetTextLineHeight() * std::min(lines, 20) + 16 * ui_scale();
-    std::string line = draw_transcript(panel, room.x - 8 * ui_scale(), std::max(20.0f, room.y - typing), ui_scale());
+    std::string line = draw_transcript(panel, room.x - 8 * ui_scale(), room.y - 4 * ui_scale(), ui_scale());
     ImGui::EndChild();
 
     if (line.empty()) return;

@@ -24,6 +24,7 @@ struct Fonts {
     ImFont* serif = nullptr;
     ImFont* italic = nullptr;
     ImFont* mono = nullptr;   // for Scheme, where lining things up matters
+    ImFont* mono_bold = nullptr;
 };
 
 const Theme& theme();

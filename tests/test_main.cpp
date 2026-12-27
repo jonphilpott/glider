@@ -9,6 +9,7 @@
 #include "app.hpp"
 #include "inspector.hpp"
 #include "notebook.hpp"
+#include "syntax.hpp"
 #include "theme.hpp"
 #include "imgui_internal.h"  // lets the test ask what the mouse is over
 
@@ -692,10 +693,32 @@ static void test_everything_is_documented() {
     CHECK(scm_is_null(missing));
 }
 
-static void test_brackets() {
-    CHECK(brackets_closed("(+ 1 2)") && brackets_closed("5") && brackets_closed(")"));
-    CHECK(!brackets_closed("(let ((x 1))") && !brackets_closed("(display \"hi)"));
+static void test_syntax() {
+    CHECK(brackets_closed("(+ 1 2)") && brackets_closed("5") && brackets_closed(")") && brackets_closed(""));
+    CHECK(!brackets_closed("(let ((x 1))") && !brackets_closed("(display \"hi)") && !brackets_closed("#| (note"));
     CHECK(brackets_closed("(list #\\( \"(\" \"\\\"(\") ; ("));
+    CHECK(brackets_closed("#| ( |# 1") && !brackets_closed("(a #;(b)") && !brackets_closed("(a]"));
+
+    // One letter for each kind: Plain, Keyword, Text, Comment, Bracket.
+    auto look = [](const std::string& s) {
+        std::string out;
+        for (Ink ink : read_syntax(s).ink) out += "PKTCB"[(int)ink];
+        return out;
+    };
+    CHECK(look("(if a \"b\") ; c") == "BKKPPPTTTBPCCC");
+    CHECK(look("(iffy 'if #\\( )") == "BPPPPPPKKPTTTPB");
+    CHECK(look("a;b\nif") == "PCCPKK");
+    CHECK(look("\"a\\\"b\" c") == "TTTTTTPP");
+    // Whatever half-typed thing is there, it must stay within the text.
+    for (const char* s : {"\"", "\"\\", "#", "#\\", "#\\(", "#|", "#| |", ";", "'", "#;", "\xc3\xa9(\xe2\x82\xac)"}) CHECK(read_syntax(s).ink.size() == std::string(s).size());
+
+    Syntax s = read_syntax("(a [b] \")\") )");
+    CHECK(s.partner[0] == 10 && s.partner[10] == 0 && s.partner[3] == 5 && s.partner[5] == 3);
+    CHECK(s.partner[12] == Syntax::alone && s.partner[8] == Syntax::not_a_bracket && s.open == 0);
+    const std::string t = "(a)(b)";
+    Syntax u = read_syntax(t);
+    CHECK(bracket_beside(u, t, 0) == 0 && bracket_beside(u, t, 1) == 0 && bracket_beside(u, t, 2) == 2);
+    CHECK(bracket_beside(u, t, 3) == 2 && bracket_beside(u, t, 6) == 5 && bracket_beside(u, "", 0) == -1);
 }
 
 static NotebookBox* put_notebook(Document& d) { return static_cast<NotebookBox*>(d.root->add(d.make_box("notebook"))); }
@@ -1060,6 +1083,54 @@ static void test_panel() {
 }
 
 // Drive the real interface with a pretend mouse.
+// We draw Scheme's letters ourselves, on top of a field where ImGui's are invisible. If the
+// two disagree about where a letter goes, the cursor appears in the wrong place. So draw
+// the same words both ways and compare the corners of every letter.
+static void test_letters_line_up() {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(800, 600);
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    auto ignore = [](ImGuiInputTextCallbackData*) { return 0; };
+    std::string text = "plain words that go on for long enough to need wrapping\n  indented\n\nand a few more to finish";
+    for (float width : {120.0f, 163.0f, 240.0f, 700.0f}) {
+        std::vector<ImVec2> corners[2];
+        for (int scheme = 0; scheme < 2; ++scheme)
+            for (int i = 0; i < 3; ++i) {  // sizes take a frame to settle
+                io.DeltaTime = 1 / 60.0f;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2(800, 600));
+                ImGui::Begin("letters");
+                ImDrawList* ours = ImGui::GetWindowDrawList();
+                const int before = ours->VtxBuffer.Size;
+                ImGui::PushFont(fonts().mono, 0);  // the same one both times
+                float height = field_height(text, width, scheme);
+                edit_field("##field", text, width, 1000, scheme, ignore, nullptr);
+                ImGui::PopFont();
+                ImGuiWindow* field = ImGui::GetCurrentWindow()->DC.ChildWindows.back();
+                CHECK(std::fabs(field->ContentSize.y - height) < 2 || i < 2);  // exactly tall enough
+                ImDrawList* list = scheme ? ours : field->DrawList;
+                corners[scheme].clear();
+                for (int k = scheme ? before : 0; k < list->VtxBuffer.Size; ++k) corners[scheme].push_back(list->VtxBuffer[k].pos);
+                ImGui::End();
+                ImGui::Render();
+            }
+        // Four corners for every letter that isn't blank. Our list begins with the field's
+        // background as well, so compare from the end.
+        const size_t count = 4 * std::count_if(text.begin(), text.end(), [](char c) { return c != ' ' && c != '\n'; });
+        CHECK(corners[0].size() == count && corners[1].size() >= count);
+        float worst = 0;
+        for (size_t k = 1; k <= std::min({count, corners[0].size(), corners[1].size()}); ++k) {
+            ImVec2 a = corners[0][corners[0].size() - k], b = corners[1][corners[1].size() - k];
+            worst = std::max({worst, std::fabs(a.x - b.x), std::fabs(a.y - b.y)});
+        }
+        CHECK(worst <= 1);  // a pixel, for rounding
+    }
+    ImGui::DestroyContext();
+}
+
 static void test_interface() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1423,11 +1494,12 @@ int main() {
     test_supplied_boxes();
     test_names();
     test_everything_is_documented();
-    test_brackets();
+    test_syntax();
     test_notebook();
     test_notebook_cells();
     test_any_value();
     test_panel();
+    test_letters_line_up();
     test_interface();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures != 0;

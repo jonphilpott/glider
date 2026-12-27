@@ -34,17 +34,14 @@ struct Transcript {
     int jump = 0;          // for this many more frames, scroll to the newest
 };
 
-// Draw it all. Entries taller than `most` scroll, and the line being typed stays put
-// underneath. Returns a line to run, or "".
-std::string draw_transcript(Transcript& t, float width, float most, float zoom);
+// Draw it all within `height`. Entries scroll if there are too many, and the line being
+// typed stays put underneath. Returns a line to run, or "".
+std::string draw_transcript(Transcript& t, float width, float height, float zoom);
 
 // An entry's answer: what it printed, then its result or what went wrong. Click it to
 // look inside. `faded` is for answers that are out of date.
 void draw_answer(const Entry& e, float zoom, bool faded);
 
-// How many brackets are still open at the end of this text? (Counting unfinished text in
-// quotes as one.) It's below 0 if there are too many closing ones.
-int open_brackets(const std::string& text);
 // Are all the brackets closed? If not, Enter should start a new line instead.
 bool brackets_closed(const std::string& text);
 

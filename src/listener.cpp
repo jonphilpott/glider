@@ -7,31 +7,10 @@
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
+#include "syntax.hpp"
 #include "theme.hpp"
 
-// -------------------------------------------------------------- brackets ---
-
-int open_brackets(const std::string& s) {
-    int depth = 0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        char c = s[i];
-        if (c == '(' || c == '[') ++depth;
-        else if (c == ')' || c == ']') --depth;
-        else if (c == ';') {  // a comment: skip to the end of the line
-            while (i < s.size() && s[i] != '\n') ++i;
-        } else if (c == '#' && i + 2 < s.size() && s[i + 1] == '\\') {
-            i += 2;  // a character such as #\( isn't a bracket
-        } else if (c == '"') {
-            for (++i; i < s.size() && s[i] != '"'; ++i)
-                if (s[i] == '\\') ++i;
-            if (i >= s.size()) return depth + 1;  // still inside the text
-        }
-    }
-    return depth;
-}
-
-// Too many ) is a mistake to report, not a reason to wait for more.
-bool brackets_closed(const std::string& s) { return open_brackets(s) <= 0; }
+bool brackets_closed(const std::string& s) { return read_syntax(s).open == 0; }
 
 // --------------------------------------------------------------- running ---
 
@@ -150,7 +129,9 @@ void draw_answer(const Entry& e, float zoom, bool faded) {
     }
 }
 
-std::string draw_transcript(Transcript& t, float width, float most, float zoom) {
+std::string draw_transcript(Transcript& t, float width, float height, float zoom) {
+    const float typed_height = std::min(height / 2, field_height(t.typed, width - 16 * zoom, true));
+    const float most = std::max(20.0f, height - typed_height - 8 * zoom);
     const float indent = 16 * zoom;
     ImGui::PushFont(fonts().mono, 0);
 
@@ -181,7 +162,7 @@ std::string draw_transcript(Transcript& t, float width, float most, float zoom) 
         ImGui::SameLine(0, 0);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent - ImGui::GetItemRectSize().x);
         ImGui::BeginGroup();
-        wrapped(e.source, theme().ink);
+        draw_scheme(e.source, text_width - indent);
         draw_answer(e, zoom, false);
         ImGui::EndGroup();
         ImGui::PopID();
@@ -202,11 +183,8 @@ std::string draw_transcript(Transcript& t, float width, float most, float zoom) 
     if (t.focus) ImGui::SetKeyboardFocusHere();
     t.focus = false;
     Typing state{t, false, ""};
-    int lines = 1 + (int)std::count(t.typed.begin(), t.typed.end(), '\n');
-    ImVec2 size(width - indent, ImGui::GetTextLineHeight() * std::min(lines, 20) + ImGui::GetStyle().FramePadding.y * 2);
-    ImGui::InputTextMultiline("##typed", &t.typed, size,
-                              ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackAlways, typing, &state);
-    underline(size.x);
+    edit_field("##typed", t.typed, width - indent, height / 2, true, typing, &state);
+    underline(width - indent);
     ImGui::PopFont();
     return state.submitted;
 }

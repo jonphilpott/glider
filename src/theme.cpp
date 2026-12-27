@@ -66,7 +66,9 @@ void set_dark(bool on) {
     c[ImGuiCol_CheckMark] = v(t.ink);
     c[ImGuiCol_CheckboxSelectedBg] = none;
     c[ImGuiCol_InputTextCursor] = v(t.ink);
-    c[ImGuiCol_TextSelectedBg] = v(t.line);
+    // See-through, because we draw the letters of Scheme underneath it (see syntax.cpp).
+    c[ImGuiCol_TextSelectedBg] = v(t.ink);
+    c[ImGuiCol_TextSelectedBg].w = 0.18f;
     c[ImGuiCol_Separator] = v(t.line);
     c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = v(t.paper);
     c[ImGuiCol_TabHovered] = v(t.line);
@@ -102,6 +104,8 @@ void load_fonts() {
                       "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf"});
     f.mono = first({"/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
                     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"});
+    f.mono_bold = first({"/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",
+                         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"});
 }
 
 void underline(float width) {
