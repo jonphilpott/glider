@@ -215,6 +215,18 @@ static int watch(ImGuiInputTextCallbackData* data) {
     return result;
 }
 
+// Which line is the cursor on? Count them as they're shown, as a long one may be wrapped
+// over several.
+static int line_of(const std::string& text, float wrap, int cursor) {
+    if (cursor >= (int)text.size()) return count_lines(text, wrap) - 1;
+    int line = -1, on = 0;
+    each_line(text, wrap, [&](const char* begin, const char*) {
+        ++line;
+        if (begin - text.data() <= cursor) on = line;
+    });
+    return on;
+}
+
 // Is an arrow key about to take the cursor out of this field? This must be asked before
 // the field deals with the key itself, since by then the cursor will have moved.
 static int going(const char* id, const std::string& text, float width) {
@@ -223,15 +235,8 @@ static int going(const char* id, const std::string& text, float width) {
     if (!state || ImGui::GetActiveID() != ImGui::GetID(id) || io.KeyShift || io.KeyAlt) return 0;
     const int way = ImGui::IsKeyPressed(ImGuiKey_DownArrow) - ImGui::IsKeyPressed(ImGuiKey_UpArrow);
     if (!way || io.KeyCtrl) return way;
-    // Count lines as they're shown, as a long one may be wrapped over several.
-    const int cursor = state->GetCursorPos();
-    int line = -1, on = 0;
-    each_line(text, wrap_width(width), [&](const char* begin, const char*) {
-        ++line;
-        if (begin - text.data() <= cursor) on = line;
-    });
+    const int on = line_of(text, wrap_width(width), state->GetCursorPos());
     const int last = count_lines(text, wrap_width(width)) - 1;
-    if (cursor >= (int)text.size()) on = last;
     return (way < 0 && on == 0) || (way > 0 && on == last) ? way : 0;
 }
 
@@ -239,9 +244,13 @@ static int going(const char* id, const std::string& text, float width) {
 // the text in an invisible one, leaving us just the cursor and the selection, and put
 // our own letters in exactly the same places.
 bool edit_field(const char* id, std::string& text, float width, float most, bool scheme,
-                ImGuiInputTextCallback callback, void* user_data, int* leaving) {
+                ImGuiInputTextCallback callback, void* user_data, int* leaving, float* cursor_y) {
     if (scheme) ImGui::PushFont(fonts().mono, 0);
     if (leaving) *leaving = going(id, text, width);
+    // Left to itself, ImGui takes Escape to mean "undo everything since I clicked here".
+    // Losing a page of writing to a stray key would be awful, so we get in first and stop
+    // editing. The text is already safe, as it's updated with every key.
+    if (ImGui::GetActiveID() == ImGui::GetID(id) && ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::ClearActiveID();
     const float height = std::min(most, field_height(text, width, scheme));
     // The field rarely needs to scroll, so take back the room ImGui leaves for a scrollbar.
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 1.0f);
@@ -252,6 +261,8 @@ bool edit_field(const char* id, std::string& text, float width, float most, bool
                                                 ImGuiInputTextFlags_WordWrap,
                                             watch, &w);
     ImGui::PopStyleColor();
+    if (cursor_y && w.cursor >= 0)
+        *cursor_y = line_of(text, wrap_width(width), w.cursor) * ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y;
     // The field is a small window inside ours, so ask that window where its text begins.
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (scheme && ImGui::IsItemVisible() && !window->DC.ChildWindows.empty()) {

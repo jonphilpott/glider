@@ -210,7 +210,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
             ImGui::TextDisabled("%s", box.name.c_str());
             ImGui::PopFont();
         }
+        ImGui::BeginGroup();  // to find out how big the face is
         bool face_changed = box.draw_face(z);
+        ImGui::EndGroup();
+        const ImVec2 face = ImGui::GetItemRectSize();
         if (auto* pb = dynamic_cast<PatchBox*>(&box)) {
             // Settings that came from "param" boxes inside.
             for (auto& s : pb->settings) {
@@ -240,15 +243,46 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         // Wide enough for the contents and for all the ports.
         size_t most_ports = std::max(box.inputs.size(), box.outputs.size());
         float width = std::max({content.x + pad.x * 2, 70 * z, (most_ports + 1) * 22 * z});
-        Rect r{top_left, top_left + ImVec2(width, content.y + pad.y * 2)};
+        // A resizable one has a little extra at the bottom, for its handle.
+        Rect r{top_left, top_left + ImVec2(width, content.y + pad.y * 2 + (box.resizable ? 6 * z : 0))};
         rects[box.id] = r;
 
         draw->ChannelsSetCurrent(0);
         bool selected = view.selected_box == box.id;
-        draw->AddRectFilled(r.min, r.max, theme().paper, 14 * z);
+        const bool notebook = dynamic_cast<NotebookBox*>(&box) != nullptr;
+        draw->AddRectFilled(r.min, r.max, notebook ? paper_colour(box.str("colour").c_str()) : theme().paper, 14 * z);
         // Selection is shown by a heavier outline, not by colour.
         draw->AddRect(r.min, r.max, theme().ink, 14 * z, 0, selected ? 2.5f : 1.0f);
         draw->ChannelsMerge();
+
+        if (box.resizable) {
+            // Two short lines across the corner. Drag them to resize the box, or
+            // double-click to let its contents decide how tall it is again.
+            ImGui::SetCursorScreenPos(r.max - ImVec2(18 * z, 14 * z));
+            ImGui::InvisibleButton("resize", ImVec2(18 * z, 14 * z));
+            const bool held = ImGui::IsItemActive(), over = ImGui::IsItemHovered() || held;
+            if (over) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNWSE);
+            const ImU32 ink = over ? theme().ink : theme().ink3;
+            for (float n : {14.0f, 9.5f})
+                draw->AddLine(r.max - ImVec2(n, 5) * z, r.max - ImVec2(5, n) * z, ink, 1.2f * z);
+
+            if (ImGui::IsItemActivated()) {
+                view.resize_from = face * (1 / z);
+                view.moved = false;
+            }
+            const ImVec2 by = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);  // 0 until it's really a drag
+            if (held && (by.x != 0 || by.y != 0)) view.moved = true;
+            if (held && view.moved) {
+                *box.setting("width") = std::clamp(std::round((double)(view.resize_from.x + by.x / z)), min_box_width, max_box_width);
+                *box.setting("height") = std::clamp(std::round((double)(view.resize_from.y + by.y / z)), min_box_height, max_box_height);
+            }
+            // Only the end of a drag counts as an edit, or undo would go back a pixel at a time.
+            if (ImGui::IsItemDeactivated() && view.moved) edited = true;
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                *box.setting("height") = 0.0;
+                edited = true;
+            }
+        }
 
         // Spread the ports evenly: inputs on the top edge, outputs on the bottom.
         auto place = [&](const std::vector<Port>& list, bool output) {
@@ -541,6 +575,27 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
             if (auto* notebook = dynamic_cast<NotebookBox*>(b)) {
                 if (ImGui::Selectable("open")) open_request = b->id;
                 if (ImGui::Selectable("run all")) notebook->run_all();
+                // A row of papers to choose from.
+                const float size = 20 * ui_scale();
+                for (const Paper& p : papers) {
+                    ImGui::PushID(p.name);
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    if (ImGui::InvisibleButton("paper", ImVec2(size, size))) {
+                        *notebook->setting("colour") = std::string(p.name);
+                        edited = true;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    const bool chosen = notebook->str("colour") == p.name;
+                    const bool over = ImGui::IsItemHovered();
+                    if (over) ImGui::SetTooltip("%s", p.name);
+                    ImDrawList* menu = ImGui::GetWindowDrawList();
+                    menu->AddRectFilled(at, at + ImVec2(size, size), paper_colour(p.name), 4 * ui_scale());
+                    menu->AddRect(at, at + ImVec2(size, size), chosen || over ? theme().ink : theme().ink3,
+                                  4 * ui_scale(), 0, chosen ? 2.5f : 1.0f);
+                    ImGui::PopID();
+                    ImGui::SameLine();
+                }
+                ImGui::NewLine();
             }
             if (auto* pb = dynamic_cast<PatchBox*>(b)) {
                 if (pb->missing.empty() && ImGui::Selectable("open")) open_request = pb->id;

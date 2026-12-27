@@ -963,7 +963,19 @@ static void test_notebook_cells() {
     CHECK(note->inputs.empty());
     *note->setting("cells") = "((text \"# Remember the *milk*\"))";
     f.changed(*f.root);
+    *note->setting("colour") = "pink";
+    *note->setting("height") = 90.0;
+    f.changed(*f.root);
     CHECK(f.save("build/note.glider") && f.open("build/note.glider") && !f.code_waiting());
+    CHECK(f.root->boxes[0]->str("colour") == "pink" && f.root->boxes[0]->num("height") == 90);
+    for (bool dark : {false, true}) {
+        ImGui::CreateContext();
+        set_dark(dark);
+        CHECK(paper_colour("pink") != theme().paper && paper_colour("white") == theme().paper);
+        CHECK(paper_colour("no such colour") == theme().paper);
+        set_dark(false);
+        ImGui::DestroyContext();
+    }
 }
 
 // Send a rule down a wire: anything Scheme has can travel.
@@ -1333,7 +1345,7 @@ static void test_interface() {
             app.doc.changed(*app.doc.root);
             l->type("(help)");
             for (int i = 0; i < 6; ++i) frame();
-            ImGuiWindow* page = window("/cells");
+            ImGuiWindow* page = window("/contents");
             CHECK(page && page->Size.y == 320);
             if (page) {
                 float size = page->Size.y;
@@ -1465,6 +1477,56 @@ static void test_interface() {
             key(ImGuiKey_T, true);
             CHECK(!l->cells[4].text && l->cells[4].entry.result == "4");
 
+            // Escape stops editing, but nothing written is lost.
+            key(ImGuiKey_UpArrow, true);
+            type("XYZ");
+            std::string kept = source(3);
+            CHECK(kept.find("XYZ") != std::string::npos);
+            key(ImGuiKey_Escape);
+            CHECK(!io.WantTextInput && source(3) == kept && !l->cells[3].editing);
+            key(ImGuiKey_DownArrow);  // back to the same cell
+            CHECK(l->cells[3].editing);
+            key(ImGuiKey_Escape);
+
+            // The page follows the cursor. Text is taller once it's been turned from source
+            // into headings, which used to push the cell below it out of sight.
+            {
+                std::string keep = l->str("cells"), many = "(";
+                for (int i = 0; i < 24; ++i) many += "(code \"" + std::to_string(i) + "\" \"\")";
+                *l->setting("cells") = many + "(text \"# One\\n# Two\\n# Three\\n# Four\\n# Five\\n# Six\"))";
+                app.doc.changed(*app.doc.root);
+                wait();
+                ImGuiWindow* page = window("/page");
+                auto in_sight = [&] {
+                    const ImGuiPlatformImeData& at = ImGui::GetCurrentContext()->PlatformImeData;  // where the cursor is
+                    return io.WantTextInput && at.InputPos.y >= page->InnerRect.Min.y &&
+                           at.InputPos.y + at.InputLineHeight <= page->InnerRect.Max.y;
+                };
+                CHECK(l->cells.size() == 26);
+                for (int i = 0; i < 26 + 6; ++i) {
+                    key(ImGuiKey_DownArrow);
+                    CHECK(in_sight());
+                }
+                type("9");
+                CHECK(source(25) == "9");  // we did get to the empty one
+                for (int i = 0; i < 60; ++i) enter();  // a cell taller than the page
+                CHECK(in_sight());
+                for (int i = 0; i < 58; ++i) key(ImGuiKey_UpArrow);
+                CHECK(in_sight());
+                for (int i = 0; i < 12; ++i) key(ImGuiKey_UpArrow, true);
+                CHECK(in_sight());
+                // But the wheel can still look elsewhere.
+                move(ImVec2(page->Pos.x + 20, page->Pos.y + 200));
+                float was = page->Scroll.y;
+                io.AddMouseWheelEvent(0, -4);
+                wait();
+                CHECK(page->Scroll.y > was + 50);
+                key(ImGuiKey_Escape);
+                *l->setting("cells") = keep;
+                app.doc.changed(*app.doc.root);
+                wait();
+            }
+
             // One box lying on another. The page scrolls, so it's the awkward kind.
             app.select_tab(0);
             l->type("(help)");
@@ -1472,7 +1534,7 @@ static void test_interface() {
             app.doc.changed(*app.doc.root);
             io.AddMousePosEvent(5, 5);
             wait();
-            page = window("/cells");
+            page = window("/contents");
             CHECK(page != nullptr);
             if (page) {
                 // ImGui draws lists in this order, each on top of the last.
@@ -1500,15 +1562,71 @@ static void test_interface() {
                 l->y -= 5000;
                 frame();
                 frame();
-                page = window("/cells");
+                page = window("/contents");
                 CHECK(page && page->Size.y == tall);
             }
             app.doc.root->remove(top->id);
+            app.doc.changed(*app.doc.root);
+            wait();
+            // Resize it by its corner.
+            l->y = 40;  // so that the corner is on the screen
+            wait();
+            page = window("/contents");
+            if (page) {
+                auto corner = [&] { ImVec2 m = page->ParentWindow->Rect().Max; return ImVec2(m.x - 8 - 7, m.y - 8 - 7); };
+                auto drag = [&](float x, float y) {
+                    ImVec2 from = corner();
+                    move(from);
+                    press(0, true);
+                    move(ImVec2(from.x + x / 2, from.y + y / 2));
+                    move(ImVec2(from.x + x, from.y + y));
+                    press(0, false);
+                    wait();
+                };
+                const float x = l->x, w = l->num("width");
+                app.doc.checkpoint();
+                CHECK(l->num("height") == 0 && page->Size.y == 320);
+                drag(60, -100);
+                CHECK(std::fabs(l->num("width") - w - 60) < 2 && std::fabs(l->num("height") - 220) < 2 && l->x == x);
+                CHECK(std::fabs(page->Size.y - 220) < 2 && std::fabs(page->Size.x - w - 60) < 2);
+                drag(-2000, -2000);  // no smaller than is sensible
+                CHECK(l->num("width") == min_box_width && l->num("height") == min_box_height);
+                move(corner());
+                for (int i = 0; i < 2; ++i) { press(0, true); press(0, false); }
+                wait();
+                CHECK(l->num("height") == 0 && page->Size.y == 320);
+            }
             app.doc.root->remove(l->id);
             app.doc.changed(*app.doc.root);  // before the next frame, or the engine would run a dead box
             app.select_tab(0);
             for (int i = 0; i < 4; ++i) frame();
             CHECK(!window("/page"));  // its tab has gone too
+
+            // A picture grows to fill its view, without needing to scroll, at any zoom.
+            {
+                Box* v = put(*app.doc.root, "view", 20, 330);
+                auto grid = std::make_shared<Grid>();
+                grid->width = 20;
+                grid->height = 10;
+                grid->cells.assign(200, 1);
+                v->held[0] = GridPtr(grid);
+                *v->setting("width") = 400.0;
+                *v->setting("height") = 300.0;
+                app.doc.changed(*app.doc.root);
+                for (int i = 0; i < 6; ++i) frame();
+                ImGuiWindow* box = nullptr;
+                for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                    if (w->Active && std::string(w->Name).find("/box") != std::string::npos && std::fabs(w->Size.x - 440) < 2) box = w;
+                CHECK(box && box->Size.y > 300);  // 400, with 12 and 8 each side
+                float widest = 0;
+                if (box)
+                    for (const ImDrawVert& c : box->DrawList->VtxBuffer) widest = std::max(widest, c.pos.x - box->Pos.x - 20);
+                CHECK(widest >= 399);
+                CHECK(!window("/contents"));
+                app.doc.root->remove(v->id);
+                app.doc.changed(*app.doc.root);
+                frame();
+            }
 
             // A view scrolls too. Elsewhere, the wheel moves the canvas: up and down,
             // or sideways with Shift.
@@ -1519,7 +1637,7 @@ static void test_interface() {
             app.doc.changed(*app.doc.root);
             auto shown = [&]() -> ImGuiWindow* {
                 for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
-                    if (w->Active && std::string(w->Name).find("/shown") != std::string::npos) return w;
+                    if (w->Active && std::string(w->Name).find("/contents") != std::string::npos) return w;
                 return nullptr;
             };
             for (int i = 0; i < 4; ++i) frame();

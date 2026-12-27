@@ -26,6 +26,9 @@ NotebookBox::NotebookBox() {
     add_output("out", Type::Any, "the result of each cell as it runs, or whatever (emit out value) sends");
     add_setting("cells", "", "everything on the page");
     add_setting("width", 300.0, "how wide it is on the canvas");
+    add_setting("height", 0.0, "how tall it is on the canvas, or 0 to suit what's on the page");
+    add_setting("colour", "white", "the paper: white, yellow, green, pink or blue");
+    resizable = true;
 }
 
 NoteBox::NoteBox() {
@@ -150,6 +153,30 @@ void NotebookBox::go_to(size_t i, bool end) {
     focus = landing_in = cells[i].id;
     landing = end ? 2 : 1;
     if (cells[i].text) cells[i].editing = true;
+}
+
+// Scroll the page, if need be, so that the cursor stays in sight. `top` is where the cell
+// begins on the screen, and `y` how far down it the cursor is.
+//
+// ImGui does scroll to a cell on entering it, but that isn't enough. Leaving some text
+// turns it back into headings and so on, usually taller than its source was, which then
+// pushes the cell below off the page. Nor does ImGui know about moving within a cell. So
+// we watch for the cursor moving, and then keep an eye on it until things settle down.
+void NotebookBox::follow_cursor(const Cell& cell, float top, float y) {
+    if (current != cell.id || cursor_y != y) following = 6;
+    current = cell.id;
+    cursor_y = y;
+    if (ImGui::GetIO().MouseWheel != 0) following = 0;  // the wheel can always go and look elsewhere
+    if (!following) return;
+    --following;
+    // Not while an answer is being brought into view, nor under a mouse button, where
+    // moving the page would select some text.
+    if (jump || ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::GetScrollMaxY() <= 0) return;
+    const float line = ImGui::GetFontSize(), spare = 2 * line;  // a little beyond, for comfort
+    const float above = ImGui::GetWindowPos().y - (top + y - spare);
+    const float below = top + y + line + spare - (ImGui::GetWindowPos().y + ImGui::GetWindowHeight());
+    if (above > 0) ImGui::SetScrollY(ImGui::GetScrollY() - above);
+    else if (below > 0) ImGui::SetScrollY(ImGui::GetScrollY() + below);
 }
 
 // --------------------------------------------------------------- running ---
@@ -362,12 +389,13 @@ int editing(ImGuiInputTextCallbackData* data) {
 
 // Edit a cell's source. True if it was edited; `run` says if Shift+Enter was pressed, and
 // `leaving` is as for edit_field.
-bool edit_source(std::string& text, float width, bool scheme, bool focus, int* landing, bool& run, int& leaving) {
+bool edit_source(std::string& text, float width, bool scheme, bool focus, int* landing, bool& run, int& leaving,
+                 float& cursor_y) {
     Editing state;
     state.scheme = scheme;
     state.landing = landing;
     if (focus) ImGui::SetKeyboardFocusHere();
-    bool edited = edit_field("##source", text, width, FLT_MAX, scheme, editing, &state, &leaving);
+    bool edited = edit_field("##source", text, width, FLT_MAX, scheme, editing, &state, &leaving, &cursor_y);
     run = state.run;
     // A reminder, where it can't get in the way.
     if (text.empty() && ImGui::IsItemActive()) {
@@ -538,11 +566,13 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         if (focus_here) focus = 0;
         bool run = false, active = false;
         int leaving = 0;
+        const float top = ImGui::GetCursorScreenPos().y;
+        float y = 0;
         int* land = landing_in == c.id ? &landing : nullptr;
         if (c.text) {
             // 3. Text shows its Markdown until you click it.
             if (c.editing) {
-                edited |= edit_source(c.entry.source, inner, false, focus_here, land, run, leaving);
+                edited |= edit_source(c.entry.source, inner, false, focus_here, land, run, leaving, y);
                 active = ImGui::IsItemActive();
                 if (run || ImGui::IsItemDeactivated()) c.editing = false;
             } else {
@@ -558,7 +588,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
         } else {
             // 4. Scheme: the source, any controls, then the answer.
             ImGui::PushFont(fonts().mono, 0);
-            edited |= edit_source(c.entry.source, inner, true, focus_here, land, run, leaving);
+            edited |= edit_source(c.entry.source, inner, true, focus_here, land, run, leaving, y);
             active = ImGui::IsItemActive();
             if (run) {
                 c.wanted = fire = true;
@@ -576,7 +606,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
 
         // 5. Keys that lead elsewhere. Shift+Enter goes to the next cell of Scheme, so
         //    that pressing it repeatedly runs down the page, without opening up the text.
-        if (active) current = c.id;
+        if (active) follow_cursor(c, top, y);
         if (run) {
             size_t next = i + 1;
             while (next < cells.size() && cells[next].text) ++next;
@@ -614,23 +644,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
 
 bool NotebookBox::draw_face(float zoom) {
     read_cells();
-    const float width = (float)std::clamp(num("width", 300), 120.0, 1200.0) * zoom, most = 320 * zoom;
-    // A long page scrolls, rather than stretching the box down the canvas.
-    const bool scrolls = height > 320;
-    bool visible = true, result = false;
-    if (scrolls) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
-        visible = ImGui::BeginChild("cells", ImVec2(width, most));
-    }
-    if (visible) {  // out of sight, ImGui skips the contents, and we'd measure nothing
-        const float top = ImGui::GetCursorPosY();
-        result = draw_cells(scrolls ? width - 14 * zoom : width, zoom);
-        height = (ImGui::GetCursorPosY() - top) / zoom;
-    }
-    if (scrolls) {
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
-    }
+    bool result = draw_sized(*this, zoom, 320, height, [&](float width) { return draw_cells(width, zoom); });
     if (asleep()) ImGui::TextDisabled("Not running yet: press Run at the top.");
     return result;
 }
@@ -638,6 +652,9 @@ bool NotebookBox::draw_face(float zoom) {
 bool NotebookBox::draw_page() {
     read_cells();
     const float s = ui_scale();
+    // The colour goes behind everything, right to the edges.
+    const ImVec2 corner = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    ImGui::GetWindowDrawList()->AddRectFilled(corner, ImVec2(corner.x + size.x, corner.y + size.y), paper_colour(str("colour").c_str()));
     // A column no wider than is comfortable to read, in the middle of the page.
     const float room = ImGui::GetContentRegionAvail().x, width = std::min(room - 40 * s, 760 * s);
     ImGui::Indent((room - width) / 2);

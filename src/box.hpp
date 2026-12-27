@@ -7,6 +7,7 @@
 //   4. add it to the list in boxes.cpp
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -81,6 +82,10 @@ public:
     std::vector<Port> outputs;
     std::vector<Setting> settings;
 
+    bool resizable = false;  // can its corner be dragged? If so, it needs settings called
+                             // "width" and "height", where a height of 0 means "whatever
+                             // suits the contents". See draw_sized().
+
     // ---- running state (NOT saved) ----
     std::map<int, Value> held;      // latest value seen on each input
     std::set<int> arrived;          // inputs that got something for THIS process() call
@@ -146,6 +151,14 @@ int port_key(const std::string& name);
 // file can't point outside the library folder.
 bool valid_library_name(const std::string& name);
 
+// How small and how large a resizable box can be, before zooming.
+constexpr double min_box_width = 100, max_box_width = 1600, min_box_height = 40, max_box_height = 1600;
+
+// Draw the contents of a resizable box, scrolling if they're too tall for it. `most` is
+// the tallest it gets if no height is set, and `tall` is where to remember how tall the
+// contents were last time. `contents` is given the width it can use, in pixels.
+bool draw_sized(Box& box, float zoom, float most, float& tall, const std::function<bool(float)>& contents);
+
 // Edit a setting with the mouse or keyboard; true if it changed.
 bool number_widget(Box& box, const char* name, float zoom, float speed = 0.1f);
 bool text_widget(Box& box, const char* name, float zoom);
@@ -167,6 +180,6 @@ std::unique_ptr<Box> make_box(const std::string& type_name);
 // Every native box name, for the "add box" menu.
 const std::vector<std::string>& box_types();
 // Draw any value in a way that suits its type (used by the "view" box).
-void draw_value(const Value& v, float zoom);
+void draw_value(const Value& v, float zoom, float width = 0);  // text wraps at `width`
 // The same in a few words, on one line.
 std::string brief(const Value& v);

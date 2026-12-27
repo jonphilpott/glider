@@ -22,6 +22,8 @@ Run it from this folder, as patch paths are relative to where you start it.
   Shift for sideways).
 - Zoom the canvas: Ctrl and the wheel.
 - Anything long in a `notebook` or `view` scrolls when the mouse is over it.
+- Drag the bottom right corner of a `notebook`, `note` or `view` to resize it. Double-click
+  the corner to let it choose its own height again.
 - Delete: select a box or wire, press Delete.
 - Open a patch box: double-click its title.
 - Box menu (right-click a box): rename, inspect its values, delete, save to library,
@@ -78,7 +80,9 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - Each notebook has its own private definitions.
 - Any Scheme value can go down a wire, even a procedure. Connect a notebook to the `rule`
   input of `life` and run `(lambda (alive n) (if (= n 2) 1 0))`.
-- To make one wider on the canvas: `(set 'notebook-1 'width 500)` in the panel.
+- **Right-click a notebook or note** on the canvas to choose its paper: white, yellow,
+  green, pink or blue.
+- **Escape** stops editing, and keeps what you've written.
 - Opening a patch never runs its Scheme: you're asked first. Then definitions, live cells
   and cells with controls run, but the rest keep their old answers.
 

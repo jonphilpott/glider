@@ -28,6 +28,15 @@ struct Fonts {
 };
 
 const Theme& theme();
+
+// Paper colours for notebooks and sticky notes: the one place where there's any colour.
+// Each is pale in light mode and deep in dark mode, so that the ink still shows up.
+struct Paper {
+    const char* name;
+    ImU32 light, dark;
+};
+extern const Paper papers[5];
+ImU32 paper_colour(const char* name);  // ordinary paper if there's no such colour
 Fonts& fonts();
 bool is_dark();
 void set_dark(bool dark);  // also restyles Dear ImGui

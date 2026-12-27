@@ -64,6 +64,8 @@ private:
     int landing_in = 0;     // the cell that's meant for, as the one being left is still
                             // listening for a frame or so, and mustn't take it
     int current = 0;        // the id of the cell last written in
+    float cursor_y = 0;     // how far down that cell the cursor is
+    int following = 0;      // for this many more frames, keep the cursor in sight
     float height = 0;       // of the cells when last drawn, before zooming
     int jump = 0, jump_to = 0;  // for this many more frames, scroll to this cell
 
@@ -71,6 +73,7 @@ private:
     void write_cells();
     size_t add_cell(size_t at, bool text);
     void go_to(size_t i, bool end);
+    void follow_cursor(const Cell& cell, float top, float y);
     void run_cell(Context& ctx, size_t i);
     void run_with_dependents(Context& ctx, size_t i);
     void make_live(Cell& cell);

@@ -32,7 +32,8 @@ void draw_scheme(const std::string& text, float width);
 // taller than `most`, when it scrolls. True if it was edited. `callback` is as for
 // ImGui::InputTextMultiline. `leaving` becomes -1 or 1 if an arrow key was pressed that
 // should go to whatever is above or below: at the first or last line, or with Ctrl.
+// `cursor_y` becomes how far down the field the cursor's line is, if it's being edited.
 bool edit_field(const char* id, std::string& text, float width, float most, bool scheme,
-                ImGuiInputTextCallback callback, void* user_data, int* leaving = nullptr);
+                ImGuiInputTextCallback callback, void* user_data, int* leaving = nullptr, float* cursor_y = nullptr);
 // How tall that will be.
 float field_height(const std::string& text, float width, bool scheme);

@@ -53,6 +53,37 @@ bool text_widget(Box& box, const char* name, float zoom) {
     return changed;
 }
 
+bool draw_sized(Box& box, float zoom, float most, float& tall, const std::function<bool(float)>& contents) {
+    const float width = (float)std::clamp(box.num("width", 300), min_box_width, max_box_width) * zoom;
+    const bool chosen = box.num("height") > 0;  // or left to suit the contents?
+    if (chosen) most = (float)std::clamp(box.num("height"), min_box_height, max_box_height);
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+
+    // Anything too tall scrolls, rather than stretching the box down the canvas. While
+    // it fits, it's drawn directly, so the box can still be dragged by it.
+    const bool scrolls = tall > most;
+    if (scrolls) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
+        ImGui::BeginChild("contents", ImVec2(width, most * zoom));
+    }
+    bool changed = false;
+    // Out of sight, ImGui skips the contents, and we'd measure nothing.
+    if (!ImGui::GetCurrentWindow()->SkipItems) {
+        const float top = ImGui::GetCursorPosY();
+        changed = contents(scrolls ? width - 14 * zoom : width);
+        tall = (ImGui::GetCursorPosY() - top) / zoom;
+    }
+    if (scrolls) {
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+    } else if (chosen) {
+        // Contents smaller than the box: leave the rest blank.
+        ImGui::SetCursorScreenPos(ImVec2(start.x + width, start.y + most * zoom));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    return changed;
+}
+
 // ------------------------------------------------------------------ boxes ---
 
 // Press it (or send it anything) and it says "go".
@@ -196,37 +227,36 @@ struct NoiseBox : Box {
 };
 
 struct ViewBox : Box {
-    float height = 0;  // how tall the contents were when last drawn, before zooming
+    float tall = 0;  // how tall the contents were when last drawn, before zooming
     ViewBox() {
         about = "Shows whatever arrives.";
         add_input("show", Type::Any, "anything at all");
+        add_setting("width", 274.0, "how wide it can be on the canvas");
+        add_setting("height", 0.0, "how tall it is, or 0 to suit what it's showing");
+        resizable = true;
     }
     bool draw_face(float zoom) override {
-        const Value* v = input(0);
-        if (!v) {
-            ImGui::TextDisabled("nothing yet");
-            return false;
-        }
-        // Anything tall scrolls, rather than stretching the box down the canvas. While
-        // it fits, it's drawn directly, so the box can still be dragged by it.
-        const bool scrolls = height > 200;
-        if (scrolls) {
-            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
-            ImGui::BeginChild("shown", ImVec2(274 * zoom, 200 * zoom));
-        }
-        // Out of sight, ImGui skips the contents, and we'd measure nothing.
-        if (!ImGui::GetCurrentWindow()->SkipItems) {
-            const float top = ImGui::GetCursorPosY();
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
-            draw_value(*v, zoom);
+        return draw_sized(*this, zoom, 200, tall, [&](float width) {
+            const Value* v = input(0);
+            if (!v) {
+                ImGui::TextDisabled("nothing yet");
+                return false;
+            }
+            float picture = zoom;
+            if (auto* g = v->grid(); g && num("height") > 0 && (*g)->width > 0 && (*g)->height > 0) {
+                // Make a picture as large as will fit. draw_value makes the longer side
+                // 160 pixels at a zoom of 1, so work out the zoom that we need. Half a
+                // pixel less keeps rounding from making it "too tall", and scrolling.
+                const float w = (float)(*g)->width, h = (float)(*g)->height;
+                const float room = (float)std::clamp(num("height"), min_box_height, max_box_height) * zoom -
+                                   ImGui::GetStyle().ItemSpacing.y - 0.5f;
+                picture = std::max(1.0f, std::min(width / w, room / h) * std::max(w, h)) / 160;
+            }
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            draw_value(*v, picture, width);
             ImGui::PopTextWrapPos();
-            height = (ImGui::GetCursorPosY() - top) / zoom;
-        }
-        if (scrolls) {
-            ImGui::EndChild();
-            ImGui::PopStyleVar();
-        }
-        return false;
+            return false;
+        });
     }
 };
 
@@ -375,7 +405,8 @@ std::string brief(const Value& v) {
     return thing_text(**v.thing());
 }
 
-void draw_value(const Value& v, float zoom) {
+void draw_value(const Value& v, float zoom, float width) {
+    if (width <= 0) width = 260 * zoom;
     if (v.is_bang()) {
         ImGui::TextUnformatted("bang");
     } else if (auto* n = v.number()) {
@@ -384,7 +415,7 @@ void draw_value(const Value& v, float zoom) {
         ImGui::TextUnformatted(s->c_str());
     } else if (auto* l = v.list()) {
         ImGui::Text("list of %d", (int)(*l)->size());
-        for (size_t i = 0; i < (*l)->size() && i < 8; ++i) draw_value((**l)[i], zoom);
+        for (size_t i = 0; i < (*l)->size() && i < 8; ++i) draw_value((**l)[i], zoom, width);
     } else if (auto* g = v.grid()) {
         const Grid& grid = **g;
         if (grid.width <= 0 || grid.height <= 0) return;
@@ -396,7 +427,7 @@ void draw_value(const Value& v, float zoom) {
         draw_grid(grid, origin, size.x, size.y);
         ImGui::Dummy(size);  // tell ImGui how much room the picture took
     } else if (auto* t = v.thing()) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::TextUnformatted(thing_text(**t).c_str());
         ImGui::PopTextWrapPos();
     }

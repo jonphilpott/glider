@@ -26,6 +26,7 @@ struct View {
     Wire pending{};            // the half-made wire while dragging
     bool from_output = true;   // which end we started from
     bool moved = false;
+    ImVec2 resize_from{0, 0};  // the size of a box when its corner was picked up
 
     ImVec2 popup_at{0, 0};     // patch position for a newly added box
     int menu_box = 0;          // box the right-click menu is about

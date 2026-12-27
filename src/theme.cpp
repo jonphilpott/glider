@@ -1,6 +1,7 @@
 #include "theme.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <initializer_list>
 
@@ -20,6 +21,19 @@ float scale_now = 1;
 
 const Theme& theme() { return dark_now ? dark : light; }
 bool is_dark() { return dark_now; }
+
+const Paper papers[5] = {
+    {"white", light.paper, dark.paper},
+    {"yellow", IM_COL32(255, 244, 170, 255), IM_COL32(62, 54, 8, 255)},
+    {"green", IM_COL32(214, 242, 190, 255), IM_COL32(22, 52, 20, 255)},
+    {"pink", IM_COL32(255, 214, 226, 255), IM_COL32(68, 24, 42, 255)},
+    {"blue", IM_COL32(206, 232, 252, 255), IM_COL32(16, 42, 66, 255)},
+};
+ImU32 paper_colour(const char* name) {
+    for (const Paper& p : papers)
+        if (std::strcmp(p.name, name) == 0) return dark_now ? p.dark : p.light;
+    return theme().paper;
+}
 float ui_scale() { return scale_now; }
 void set_ui_scale(float scale) {
     scale_now = std::clamp(scale, 0.5f, 4.0f);
