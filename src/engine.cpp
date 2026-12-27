@@ -19,6 +19,8 @@
 
 #include <algorithm>
 
+#include "audio.hpp"
+
 class Engine::Run : public Context {
 public:
     Engine& engine;
@@ -142,6 +144,25 @@ void Engine::rebuild(Patch& root) {
             resolve(p, w, nodes[from].edges, w.from_key, seen);
         }
     }
+
+    //    Sound has an engine of its own, so hand its wires over to that. They mustn't stay
+    //    here: a loop of sound is no reason to hold up any numbers.
+    std::vector<UnitPtr> units;
+    std::vector<Connection> sounds;
+    for (Box* from : order) {
+        if (!from->unit) continue;
+        from->plug_in();
+        units.push_back(from->unit);
+        auto& edges = nodes[from].edges;
+        for (const Edge& e : edges) {
+            bool wanted = false;
+            for (const Port& p : e.to->inputs)
+                if (p.key == e.in_key) wanted = p.type == Type::Signal && e.to->unit;
+            if (wanted) sounds.push_back({from->unit, e.out_key, e.to->unit, e.in_key});
+        }
+        edges.clear();  // sound is all that these boxes send
+    }
+    audio().connect(units, sounds);
 
     // 4. Topological sort. Boxes finish in "furthest downstream first" order,
     //    so numbering them backwards gives sources the lowest ranks.

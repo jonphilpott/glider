@@ -62,7 +62,10 @@ public:
 
 // Does this wire carry events? Looks through patch boundaries to find out.
 // (Only used for drawing: event cables are dotted.)
-bool carries_events(const Patch& patch, const Wire& wire, int depth = 0);
+bool carries_events(const Patch& patch, const Wire& wire);
+
+// Does this wire carry sound? (Drawn as a thicker cable.)
+bool carries_signal(const Patch& patch, const Wire& wire);
 
 // Settings only ever hold numbers or text; are these two the same?
 bool same_setting(const Value& a, const Value& b);

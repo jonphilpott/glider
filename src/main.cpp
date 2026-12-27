@@ -13,6 +13,7 @@
 #include <string>
 
 #include "app.hpp"
+#include "audio.hpp"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "sound.hpp"
@@ -46,7 +47,7 @@ int main(int argc, char** argv) {
     SDL_SetRenderVSync(renderer, 1);
 
     // No speakers is no reason not to start; it will just be quiet.
-    if (start_sound()) play_note = sound_note;
+    if (start_sound()) play_note = [](const Note& note) { audio().beep(note); };
     else std::fprintf(stderr, "no sound: %s\n", SDL_GetError());
 
     // 2. Start Dear ImGui and connect it to SDL.

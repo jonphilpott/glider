@@ -9,6 +9,7 @@ boxes you write yourself in a few lines of Scheme.
     make
     ./glider patches/life.glider     # Life and a sequencer, playing notes
     ./glider patches/notebook.glider # tune an automaton from a notebook
+    ./glider patches/sound.glider    # Life plays the strings, with drums and a drone
     ./glider patches/drawing.glider  # shapes, and a kaleidoscope
     ./glider patches/demo.glider
     make test
@@ -23,7 +24,7 @@ Run it from this folder, as patch paths are relative to where you start it.
   Shift for sideways).
 - Zoom the canvas: Ctrl and the wheel.
 - Anything long in a `notebook` or `view` scrolls when the mouse is over it.
-- Drag the bottom right corner of a `notebook`, `note` or `view` to resize it. Double-click
+- Drag the bottom right corner of a `notebook`, `note`, `view` or `scope` to resize it. Double-click
   the corner to let it choose its own height again.
 - Delete: select a box or wire, press Delete.
 - Open a patch box: double-click its title.
@@ -42,11 +43,40 @@ Run it from this folder, as patch paths are relative to where you start it.
 
 - `button`, `number`, `clock`, `counter`, `add`, `noise`, `view`
 - `notebook`, `note`: pages of Scheme and text (see below)
-- `beep`: plays a MIDI note number (60 is middle C)
+- Sound: `osc`, `pluck`, `kick`, `snare`, `hihat`, `filter`, `envelope`, `gain`, `mix`,
+  `delay`, `reverb`, `speaker`, `scope` (see below)
+- `mtof`: turns a MIDI note number into a pitch in Hz
+- `beep`: plays a MIDI note number (60 is middle C), with nothing to set up
 - `patch`: a box made of boxes
 - `in`, `out`, `param`: used inside a patch to make its ports and settings
 - Written in Scheme, in `library/`: `life`, `scan` (plays a grid), `sequencer`,
-  `slider`
+  `slider`, `kaleidoscope`
+
+## Sound
+
+Try `patches/sound.glider`. The smallest patch that makes a noise is `osc` into `speaker`.
+
+- It works like a modular synthesizer. **Thick wires carry sound**, which flows all the
+  time; the thin ones carry numbers and bangs, which arrive now and then. One thick wire is
+  one channel, so stereo takes two. A `speaker` or `reverb` with only one side plugged in
+  uses it for both.
+- **Sound ports take numbers and bangs too.** A number turns the knob of the same name, so
+  a `slider` can drive a filter. A sound is *added* to the knob: a slow `osc`, made bigger
+  with a `gain`, moves a filter's cutoff up and down around where you've set it. The one
+  exception is `gain`, which multiplies.
+- **Pitches are in Hz.** For note numbers use the `mtof` box, or `(mtof 60)` in Scheme.
+  `ftom` goes the other way.
+- `pluck` plays a note for each number that arrives, and up to eight can ring together, so
+  a chord works. The others play one note at a time.
+- For a synth voice: `osc` into `gain` into `speaker`, with an `envelope` plugged into the
+  gain. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
+- Several wires into one port are added together. Loops are fine, with a delay of 64
+  samples (about 1.3 ms) each time round.
+- Everything triggered by a clock or button is heard 60 ms later, always, which is what
+  keeps the rhythm exact. Turning a knob by hand is heard straight away.
+- Plugging and unplugging fades over 10 ms, so it doesn't click.
+- Sound can go in and out of patches, but not into Scheme, which never runs on the sound
+  thread. A limiter protects your ears if things get too loud.
 
 ## Notebooks
 
@@ -248,7 +278,8 @@ in a Scheme box uses the same commands, without the `draw`.
 8. `src/document.cpp` - files, the library and undo
 9. `src/commands.cpp` - how the listener panel changes the patch
 10. `src/canvas.cpp`, `src/app.cpp`, `src/inspector.cpp` - drawing and the mouse
-11. `src/sound.cpp` - the crude beep, played at exact times
+11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` -
+    the sound boxes; add your own here. `src/sound.cpp` - the speakers
 12. `src/theme.cpp` - all colours and fonts; the look follows the BuddhaBox
    patch editor
 
@@ -258,8 +289,10 @@ in a Scheme box uses the same commands, without the `draw`.
 2. Events, exact timing, undo, forgiving loading (done)
 3. Scheme boxes with Guile, plus one crude beep (done)
 4. Notebooks, sticky notes, the listener panel, self-documentation (done)
-5. Proper sound, built from the DSP parts in the partials library. A `signal` wire type
-   carries audio, separately from `any`, and Scheme never runs on the audio thread.
+5. Proper sound, built from the parts in the partials library (the engine and a first batch
+   of boxes are done). Next: describing a synth in Scheme, as `draw` describes a picture,
+   so that a notebook cell can be an instrument. Then more of partials: wavetables,
+   resonators, chorus and so on.
 6. Drawing (the commands are done; the rest is below)
 7. Whatever takes our fancy (camera, MIDI, talking to an Arduino over serial)
 
@@ -274,5 +307,5 @@ The commands are done (see "Drawing" above). Still to come:
 
 ## Outside code
 
-Dear ImGui is copied in (see `third_party/VERSIONS.txt`). SDL3 and Guile come from the
+Dear ImGui and partials are copied in (see `third_party/VERSIONS.txt`). SDL3 and Guile come from the
 system's packages.

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <random>
 
+#include "audio.hpp"
 #include "box.hpp"
 #include "drawing.hpp"
 #include "imgui.h"
@@ -11,6 +12,7 @@
 #include "imgui_stdlib.h"
 #include "notebook.hpp"
 #include "patch.hpp"
+#include "synth.hpp"
 #include "theme.hpp"
 
 // ---------------------------------------------------------- names and keys ---
@@ -202,6 +204,20 @@ struct AddBox : Box {
     }
 };
 
+// Named after the object in Pure Data, where it's short for "MIDI to frequency".
+struct MtofBox : Box {
+    MtofBox() {
+        about = "Turns a MIDI note number into a pitch in Hz.";
+        add_input("note", Type::Number, "60 is middle C, and each semitone is 1. Fractions are fine");
+        add_output("hz", Type::Number, "its pitch: 69 is 440 Hz");
+    }
+    void process(Context& ctx) override {
+        const Value* v = input(0);
+        // Each octave is 12 notes, and doubles the frequency.
+        if (v && v->number()) ctx.emit(0, 440 * std::pow(2.0, (*v->number() - 69) / 12));
+    }
+};
+
 // A random grid, so there is something two-dimensional to look at.
 struct NoiseBox : Box {
     std::mt19937 rng{std::random_device{}()};  // a good random number generator
@@ -266,10 +282,10 @@ struct ViewBox : Box {
 
 void (*play_note)(const Note& note) = nullptr;
 
-// A crude beep, so that timing can be judged by ear. Proper sound comes later.
+// A crude beep, so that timing can be judged by ear.
 struct BeepBox : Box {
     BeepBox() {
-        about = "Plays a plain beep. Proper sound comes later.";
+        about = "Plays a plain beep, with nothing to set up. For proper sound, start with pluck or osc, and a speaker.";
         add_input("note", Type::Number, "play this MIDI note: 60 is middle C");
         add_setting("seconds", 0.3, "how long a note lasts");
         add_setting("volume", 0.3, "0 to 1");
@@ -343,13 +359,13 @@ static std::unique_ptr<Box> create() {
     return std::make_unique<T>();
 }
 
-// To add a box, add one line here.
+// To add a box, add one line here. (Those that make sound are listed in synth.cpp.)
 static const std::pair<const char*, std::unique_ptr<Box> (*)()> registry[] = {
     {"button", create<ButtonBox>}, {"number", create<NumberBox>}, {"clock", create<ClockBox>},
     {"counter", create<CounterBox>}, {"add", create<AddBox>},     {"noise", create<NoiseBox>},
     {"view", create<ViewBox>},     {"patch", create<PatchBox>},   {"in", create<InBox>},
     {"out", create<OutBox>},       {"param", create<ParamBox>},   {"beep", create<BeepBox>},
-    {"notebook", create<NotebookBox>}, {"note", create<NoteBox>},
+    {"notebook", create<NotebookBox>}, {"note", create<NoteBox>}, {"mtof", create<MtofBox>},
 };
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {
@@ -360,6 +376,12 @@ std::unique_ptr<Box> make_box(const std::string& type_name) {
             return box;
         }
     }
+    for (auto& entry : sound_boxes())
+        if (type_name == entry.first) {
+            auto box = entry.second();
+            box->type_name = type_name;
+            return box;
+        }
     return nullptr;
 }
 
@@ -367,6 +389,7 @@ const std::vector<std::string>& box_types() {
     static const std::vector<std::string> names = [] {
         std::vector<std::string> n;
         for (auto& entry : registry) n.push_back(entry.first);
+        for (auto& entry : sound_boxes()) n.push_back(entry.first);
         return n;
     }();
     return names;

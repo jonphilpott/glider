@@ -72,13 +72,20 @@ static const Port* find_port(const std::vector<Port>& ports, int key) {
     return nullptr;
 }
 
+// Sound may go in and out of patches, whose ports take anything as we can't tell what's on
+// the other side. And boxes we know nothing about must keep whatever wires they had.
+static bool passes_through(Box& box) {
+    return box.inner() || box.type_name == "out" || dynamic_cast<MissingBox*>(&box);
+}
+
 bool Patch::connect(const Wire& w) {
     Box* from = find(w.from_box);
     Box* to = find(w.to_box);
     if (!from || !to) return false;
     const Port* out = find_port(from->outputs, w.from_key);
     const Port* in = find_port(to->inputs, w.to_key);
-    if (!out || !in || !can_connect(out->type, in->type)) return false;
+    if (!out || !in) return false;
+    if (!can_connect(out->type, in->type) && !(out->type == Type::Signal && passes_through(*to))) return false;
     if (std::find(wires.begin(), wires.end(), w) != wires.end()) return false;
     wires.push_back(w);
     return true;
@@ -107,7 +114,8 @@ bool PatchBox::draw_face(float zoom) {
     return true;
 }
 
-bool carries_events(const Patch& patch, const Wire& wire, int depth) {
+// Look back along a wire, through the edges of any patches, for an output that passes `test`.
+static bool comes_from(const Patch& patch, const Wire& wire, bool (*test)(const Port&), int depth) {
     if (depth > 64) return false;  // a loop made only of patch ports
     Box* from = patch.find(wire.from_box);
     if (!from) return false;
@@ -115,7 +123,7 @@ bool carries_events(const Patch& patch, const Wire& wire, int depth) {
     // The source is a patch: look at what feeds its "out" box inside.
     if (Patch* inside = from->inner()) {
         for (const Wire& w : inside->wires)
-            if (w.to_box == wire.from_key && carries_events(*inside, w, depth + 1)) return true;
+            if (w.to_box == wire.from_key && comes_from(*inside, w, test, depth + 1)) return true;
         return false;
     }
     // The source is an "in" box: look at what feeds our patch from outside.
@@ -123,12 +131,18 @@ bool carries_events(const Patch& patch, const Wire& wire, int depth) {
         if (!patch.owner || !patch.owner->parent) return false;
         const Patch& outside = *patch.owner->parent;
         for (const Wire& w : outside.wires)
-            if (w.to_box == patch.owner->id && w.to_key == from->id && carries_events(outside, w, depth + 1))
+            if (w.to_box == patch.owner->id && w.to_key == from->id && comes_from(outside, w, test, depth + 1))
                 return true;
         return false;
     }
     const Port* port = find_port(from->outputs, wire.from_key);
-    return port && port->flow == Flow::Event;
+    return port && test(*port);
+}
+bool carries_events(const Patch& patch, const Wire& wire) {
+    return comes_from(patch, wire, [](const Port& p) { return p.flow == Flow::Event; }, 0);
+}
+bool carries_signal(const Patch& patch, const Wire& wire) {
+    return comes_from(patch, wire, [](const Port& p) { return p.type == Type::Signal; }, 0);
 }
 
 bool same_setting(const Value& a, const Value& b) {

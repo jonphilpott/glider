@@ -66,15 +66,21 @@ struct Value {
 };
 
 // The type written on a port. "Any" accepts (or produces) anything.
-enum class Type { Any, Bang, Number, Text, List, Grid, Drawing };
+// A "Signal" is sound, and never appears as a Value: it doesn't arrive now and then, but
+// flows all the time, in its own engine (audio.hpp).
+enum class Type { Any, Bang, Number, Text, List, Grid, Drawing, Signal };
 
 inline const char* type_name_of(Type t) {
-    static const char* names[] = {"any", "bang", "number", "text", "list", "grid", "drawing"};
+    static const char* names[] = {"any", "bang", "number", "text", "list", "grid", "drawing", "signal"};
     return names[(int)t];
 }
 
 // May a wire run from an output of type `from` to an input of type `to`?
 inline bool can_connect(Type from, Type to) {
+    // Sound only goes where sound is wanted. (Patch::connect also lets it through the
+    // edge of a patch.) But a port for sound takes numbers and bangs as well.
+    if (from == Type::Signal) return to == Type::Signal;
+    if (to == Type::Signal) return from == Type::Number || from == Type::Bang || from == Type::Any;
     // A bang input treats any arriving value as "go", so it accepts everything.
     return from == to || from == Type::Any || to == Type::Any || to == Type::Bang;
 }

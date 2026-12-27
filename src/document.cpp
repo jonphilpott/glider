@@ -13,6 +13,8 @@
 // mentions do run, but only ones already in your library folder.)
 #include "document.hpp"
 
+#include "audio.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -52,6 +54,7 @@ void Document::step(double now) {
     }
     last_time = now;
     engine.step(now);
+    audio().tidy();
 }
 
 // ----------------------------------------------------------------- writing ---

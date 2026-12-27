@@ -350,8 +350,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         curve_points(a->pos, b->pos, z, c);
         bool selected = view.wire_selected && view.selected_wire == w;
         // Cables carrying events are dotted; everything else is a solid line.
-        bool event = carries_events(patch, w);
-        draw_curve(draw, c, theme().ink, (selected ? 3.0f : 1.4f) * z, 2 * z, event ? 4 * z : 0);
+        // Those carrying sound are thick, like the leads they are.
+        bool event = carries_events(patch, w), sound = carries_signal(patch, w);
+        draw_curve(draw, c, theme().ink, ((selected ? 3.0f : 1.4f) + (sound ? 1.8f : 0)) * z, 2 * z, event ? 4 * z : 0);
         if (near_curve(mouse, c, 6)) wire_under_mouse = &w;
     }
 

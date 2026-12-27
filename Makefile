@@ -4,7 +4,7 @@
 # make clean    delete everything that was built
 
 CXX      ?= g++
-INCLUDES  = -Isrc -Ithird_party/imgui
+INCLUDES  = -Isrc -Ithird_party/imgui -isystem third_party/partials
 SDL_CFLAGS := $(shell pkg-config --cflags sdl3)
 SDL_LIBS   := $(shell pkg-config --libs sdl3)
 # -isystem instead of -I: don't warn about code in Guile's own headers.
@@ -16,7 +16,7 @@ GUILE_LIBS   := $(shell pkg-config --libs guile-3.0)
 CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -MMD -MP $(INCLUDES) $(SDL_CFLAGS) $(GUILE_CFLAGS)
 
 IMGUI = imgui imgui_draw imgui_tables imgui_widgets imgui_stdlib
-CORE  = theme boxes patch script drawing engine document commands listener notebook markdown syntax inspector canvas app
+CORE  = theme audio synth boxes patch script drawing engine document commands listener notebook markdown syntax inspector canvas app
 SCHEME = build/scheme/glider.go build/scheme/listener.go
 
 CORE_OBJ  = $(CORE:%=build/%.o) $(IMGUI:%=build/%.o)
@@ -52,8 +52,9 @@ build:
 run: all
 	./glider
 
+# In two halves at once. `wait` reports whether the one in the background passed.
 test: build/tests $(SCHEME)
-	./build/tests
+	./build/tests sound & sound=$$!; ./build/tests rest; rest=$$?; wait $$sound && exit $$rest
 
 clean:
 	rm -rf build glider

@@ -38,7 +38,7 @@
             begin-shape vertex end-shape
             text text-size text-align draw-grid stamp
             drawing->svg save-svg
-            clamp lerp remap dist pi tau deg
+            clamp lerp remap dist pi tau deg mtof ftom
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
             ;; for listener.scm
@@ -164,6 +164,14 @@
   "(dist x1 y1 x2 y2)"
   "How far apart two points are.")
 (define (dist x1 y1 x2 y2) (sqrt (+ (expt (- x2 x1) 2) (expt (- y2 y1) 2))))
+(document! 'mtof
+  "(mtof note)"
+  "The pitch in Hz of a MIDI note number: 60 is middle C, and 69 is 440 Hz.")
+(define (mtof note) (* 440 (expt 2. (/ (- note 69) 12))))
+(document! 'ftom
+  "(ftom hz)"
+  "The MIDI note number of a pitch in Hz, with a fraction if it falls between two.")
+(define (ftom hz) (+ 69 (* 12 (/ (log (/ hz 440.)) (log 2)))))
 (document! 'pi "pi" "Half a turn, in radians.")
 (define pi 3.141592653589793)
 (document! 'tau "tau" "A whole turn, in radians.")

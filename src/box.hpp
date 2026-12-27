@@ -19,6 +19,7 @@
 
 struct Patch;
 class Box;
+class Unit;  // the half of a sound box that lives on the sound thread: see audio.hpp
 
 // How an output behaves when it sends several things at the same instant.
 //
@@ -109,6 +110,12 @@ public:
     // Only patch boxes contain another patch; everyone else returns nullptr.
     virtual Patch* inner() { return nullptr; }
 
+    // Only for boxes with signal ports, which all come from synth.cpp. The key of a signal
+    // port is also its number within the unit.
+    std::shared_ptr<Unit> unit;
+    // Called before the sound engine first meets our unit, once any settings are loaded.
+    virtual void plug_in() {}
+
     // ---- small helpers for box authors ----
     // Every box, port and setting must say what it is for. The hover help, the
     // "add box" menu and (describe ...) all show these, and a test checks for them.
@@ -168,11 +175,7 @@ void draw_grid(const Grid& grid, ImVec2 at, float width, float height);
 
 // How the "beep" box makes a noise. main.cpp plugs in the real sound code; the
 // tests plug in something silent. `late` is how long ago the note was due.
-struct Note {
-    double pitch;    // MIDI note number: 60 is middle C, 69 is 440 Hz
-    double seconds, volume;
-    double late;
-};
+struct Note;  // in audio.hpp
 extern void (*play_note)(const Note& note);
 
 // Create a native box by name; returns nullptr for an unknown name.
