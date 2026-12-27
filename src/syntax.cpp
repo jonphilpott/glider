@@ -7,6 +7,7 @@
 
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
+#include "help.hpp"
 #include "theme.hpp"
 
 // -------------------------------------------------------------- reading ---
@@ -179,12 +180,48 @@ static void paint_scheme(ImDrawList* draw, ImVec2 at, const std::string& text, f
     });
 }
 
+// Which letter is under the mouse? -1 if none.
+static int letter_under_mouse(ImVec2 at, const std::string& text, float wrap) {
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const float size = ImGui::GetFontSize();
+    int found = -1;
+    each_line(text, wrap, [&](const char* line, const char* stop) {
+        if (mouse.y >= at.y && mouse.y < at.y + size && mouse.x >= at.x) {
+            // Add up the widths of the letters until they reach the mouse.
+            float x = at.x;
+            for (const char* p = line; p < stop && found < 0;) {
+                const char* next = p + 1;
+                while (next < stop && ((unsigned char)*next & 0xC0) == 0x80) ++next;  // the rest of a letter like é
+                x += ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, p, next).x;
+                if (mouse.x < x) found = (int)(p - text.data());
+                p = next;
+            }
+        }
+        at.y += size;
+    });
+    return found;
+}
+
+// If the mouse is resting on a word of what was just drawn, explain it. But not if you're
+// typing, as the mouse is often left lying on top of the very thing you're working on.
+static double last_typed = 0;  // when any field was last edited
+static void explain_under_mouse(ImVec2 at, const std::string& text, float wrap) {
+    static double last_moved = 0;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) last_moved = ImGui::GetTime();
+    if (last_moved <= last_typed || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary | ImGuiHoveredFlags_AllowWhenOverlappedByItem)) return;
+    const int letter = letter_under_mouse(at, text, wrap);
+    if (letter >= 0) help_mouse(text, read_syntax(text), letter);
+}
+
 void draw_scheme(const std::string& text, float width) {
     ImGui::PushFont(fonts().mono, 0);
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(width, count_lines(text, width) * ImGui::GetFontSize()));
     // A long history is mostly off the top of the panel, so don't waste time on it.
     if (ImGui::IsItemVisible()) paint_scheme(ImGui::GetWindowDrawList(), at, text, width, -1);
+    explain_under_mouse(at, text, width);
     ImGui::PopFont();
 }
 
@@ -261,6 +298,7 @@ bool edit_field(const char* id, std::string& text, float width, float most, bool
                                                 ImGuiInputTextFlags_WordWrap,
                                             watch, &w);
     ImGui::PopStyleColor();
+    if (edited) last_typed = ImGui::GetTime();
     if (cursor_y && w.cursor >= 0)
         *cursor_y = line_of(text, wrap_width(width), w.cursor) * ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y;
     // The field is a small window inside ours, so ask that window where its text begins.
@@ -273,8 +311,11 @@ bool edit_field(const char* id, std::string& text, float width, float most, bool
         float wrap = field->ContentRegionRect.Max.x - at.x - (field->ScrollbarY ? 0 : 1);
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->PushClipRect(clip.Min, clip.Max, true);
-        paint_scheme(draw, at, text, std::max(1.0f, wrap), ImGui::IsItemActive() ? w.cursor : -1);
+        const int cursor = ImGui::IsItemActive() ? w.cursor : -1;
+        paint_scheme(draw, at, text, std::max(1.0f, wrap), cursor);
         draw->PopClipRect();
+        if (cursor >= 0) help_typing(text, read_syntax(text), cursor);
+        explain_under_mouse(at, text, std::max(1.0f, wrap));
     }
     ImGui::PopStyleVar();
     if (scheme) ImGui::PopFont();

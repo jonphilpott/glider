@@ -20,6 +20,7 @@
 #include "markdown.hpp"
 #include "group.hpp"
 #include "syntax.hpp"
+#include "help.hpp"
 #include "theme.hpp"
 
 static const int patient_limit = 5000;  // ms for a cell you ran yourself; live ones get run_limit
@@ -1082,7 +1083,8 @@ bool NotebookBox::draw_cells(float width, float zoom) {
                 }
             }
         } else {
-            // 4. Scheme.
+            // 4. Scheme. Help can explain our own names as well.
+            help_names(&session);
             ImGui::PushFont(fonts().mono, 0);
             edited |= edit_source(c.entry.source, inner, true, focus_here, land, run, leaving, y);
             active = ImGui::IsItemActive();
@@ -1151,6 +1153,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
             cells.pop_back();
     }
     if (edited || action != nothing) write_cells();
+    help_names(nullptr);
 
     bool result = changed;
     changed = false;

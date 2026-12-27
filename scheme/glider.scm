@@ -48,7 +48,7 @@
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
             ;; for listener.scm
-            document! documentation documented-names
+            document! subject! subject-of documentation documented-names
             attempt value->plain plain->value start-run! emitted output?
             thing? thing-value
             ;; for C++
@@ -66,7 +66,15 @@
 
 (define *documentation* (make-hash-table))   ; name -> (example . explanation)
 (define (document! name example explanation)
-  (hashq-set! *documentation* name (cons example explanation)))
+  (hashq-set! *documentation* name (cons example explanation))
+  (hashq-set! *subjects* name *subject*))
+
+;; Every entry belongs to a subject, which is where Help puts it. (subject! "Grids") is a
+;; heading: it covers all the entries that follow, until the next one.
+(define *subject* "")
+(define *subjects* (make-hash-table))        ; name -> subject
+(define (subject! subject) (set! *subject* subject))
+(define (subject-of name) (hashq-ref *subjects* name))
 (define (documentation name) (hashq-ref *documentation* name))
 (define (documented-names)
   (sort (hash-map->list (lambda (name _) name) *documentation*)
@@ -113,6 +121,7 @@
     (vector-set! cells i v)
     cells))
 
+(subject! "Grids")
 (document! 'make-grid
   "(make-grid width height [value])"
   "A new grid with every cell set to value, or 0. A cell can hold anything.")
@@ -222,6 +231,7 @@
 ;;; `evolve` puts them together for one generation. All the cells change at once: each
 ;;; one sees the OLD world, however many have already been worked out.
 
+(subject! "Automata")
 (document! 'around
   "around"
   "A view for `evolve` on a grid: the cell itself, then the eight around it, starting at the top left. It's just a list of (across down) steps, so you can write your own: '((0 0) (0 -1) (-1 0) (1 0) (0 1)) is itself, then above, left, right and below.")
@@ -314,6 +324,7 @@
         (reverse (cons now past))
         (loop (- n 1) (step now) (cons now past)))))
 
+(subject! "Numbers and angles")
 (document! 'clamp
   "(clamp value low high)"
   "value, kept between low and high.")
@@ -363,6 +374,7 @@
 
 ;;; ----------------------------------------------- what a running box can do ---
 
+(subject! "Making a box")
 (document! 'bang
   "bang"
   "A value that means nothing except \"go now\".")
@@ -461,6 +473,7 @@
 ;;; however many are piled up, each shape needs only one.
 
 ;; (The `drawing` record itself is further up, as type-of-value needs it.)
+(subject! "Drawing")
 (document! 'drawing? "(drawing? value)" "Is it a drawing?")
 (document! 'drawing-width "(drawing-width drawing)" "How wide a drawing is.")
 (document! 'drawing-height "(drawing-height drawing)" "How tall a drawing is.")
@@ -564,6 +577,7 @@
 ;;; Colours. The first three aren't fixed colours but parts to play, as black and white
 ;;; change places in dark mode. The others are a single number: 2^32 + 0xRRGGBBAA.
 
+(subject! "Colours and lines")
 (document! 'ink
   "ink"
   "A colour for drawing: black, or white in dark mode.")
@@ -647,6 +661,7 @@
 (define (transform! p a b c d e f)
   (set-pen-matrix! p (compose (pen-matrix p) (f64vector a b c d e f))))
 
+(subject! "Moving and turning")
 (document! 'push
   "(push)"
   "Remember the position, rotation, scale, colours and line thickness, until the matching (pop).")
@@ -690,6 +705,7 @@
 
 ;;; Shapes.
 
+(subject! "Shapes")
 (document! 'point
   "(point x y)"
   "Draw a dot as wide as the stroke-weight.")
@@ -798,6 +814,7 @@
     (record! p (if closed? 1 0) (reverse (pen-outline p)))
     (set-pen-outline! p #f)))
 
+(subject! "Shapes")
 (document! 'text
   "(text string x y [size])"
   "Write some text with its top left corner at x, y. It's in the fill colour, or ink if there's none.")
@@ -817,6 +834,7 @@
                   (case where ((left) 0) ((centre center) 0.5) ((right) 1)
                     (else (error "text-align: should be 'left, 'centre or 'right, not" where)))))
 
+(subject! "Shapes")
 (document! 'draw-grid
   "(draw-grid grid x y width height)"
   "Draw a grid, stretched to this size. Cells that are 0 or #f are left clear, and fractions between 0 and 1 are faint. Anything else is filled in.")
@@ -997,6 +1015,7 @@
                     (sort (hash-map->list (lambda (dark _) dark) paths) <)))))
           (_ "")))))))      ; too few points to draw
 
+(subject! "Drawing")
 (document! 'drawing->svg
   "(drawing->svg drawing)"
   "The drawing as SVG text.")
@@ -1046,6 +1065,7 @@
 (define-record-type stereo (make-stereo left right) stereo? (left stereo-left) (right stereo-right))
 (set-record-type-printer! stereo (lambda (s port) (format port "#<stereo sound: ~a, ~a>"
                                                           (sound-name (stereo-left s)) (sound-name (stereo-right s)))))
+(subject! "Sound")
 (document! 'sound? "(sound? value)" "Is it a sound?")
 
 (define (left-of v) (if (stereo? v) (stereo-left v) v))
@@ -1272,6 +1292,7 @@
 
 (define %types '(any bang number text list grid drawing signal))
 
+(subject! "Making a box")
 (document! 'box
   "(box clause ...)"
   "An older way to write a file in library/, still understood. There's no need for it: write (in ...), (out ...), (on ...) and so on by themselves, as in a notebook. Try (source 'life) for an example.")

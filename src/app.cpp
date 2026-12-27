@@ -4,11 +4,15 @@
 #include <cmath>
 #include <filesystem>
 
+#include "help.hpp"
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
 #include "notebook.hpp"
 #include "syntax.hpp"
 #include "theme.hpp"
+
+// The README lives beside the library folder. Help shows some of its chapters.
+App::App(std::string library_dir) : doc(library_dir), readme((std::filesystem::path(library_dir).parent_path() / "README.md").string()) {}
 
 // Anything that would throw work away goes through here first. Library code belongs to no
 // document in particular, so it's only in danger from leaving altogether.
@@ -233,6 +237,9 @@ void App::toggle_panel() {
     panel.focus = show_panel;
 }
 
+// The room kept at the bottom of the window for the help line.
+static float foot() { return ImGui::GetFontSize() + 14 * ui_scale(); }
+
 // A place to type Scheme that can see and change the canvas on show.
 void App::draw_panel() {
     // 1. The rule along the top, which can be dragged to change the height.
@@ -247,7 +254,8 @@ void App::draw_panel() {
     ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x + width, at.y), theme().ink);
 
     // 2. The page itself.
-    ImGui::BeginChild("listener", ImVec2(0, 0));
+    ImGui::BeginChild("listener", ImVec2(0, -foot()));
+    help_names(&doc.panel_names());
     if (panel.entries.empty()) {
         ImGui::PushFont(fonts().italic, 0);
         ImGui::TextDisabled("This listener can see and change the canvas. Try (boxes), or (help).");
@@ -255,6 +263,7 @@ void App::draw_panel() {
     }
     ImVec2 room = ImGui::GetContentRegionAvail();
     std::string line = draw_transcript(panel, room.x - 8 * ui_scale(), room.y - 4 * ui_scale(), ui_scale());
+    help_names(nullptr);
     ImGui::EndChild();
 
     if (line.empty()) return;
@@ -304,6 +313,9 @@ void App::draw_header() {
     ImGui::SameLine();
     if (pill("Listener")) toggle_panel();
     ImGui::SameLine();
+    if (pill("Help")) toggle_help();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("F1. With the cursor or the mouse on a word of Scheme, goes straight to it.");
+    ImGui::SameLine();
     const View& view = views[current];
     Group* shown = view.page || !view.code.empty() ? nullptr : follow(*doc.root, view.route);
     ImGui::BeginDisabled(!shown || shown->boxes.empty());
@@ -335,6 +347,9 @@ void App::draw_header() {
 
 void App::frame(double now) {
     doc.step(now);
+    // Before it's forgotten: F1 asks about whatever was being pointed at in the last frame.
+    if (ImGui::Shortcut(ImGuiKey_F1, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_RouteOverActive)) toggle_help();
+    begin_help();
 
     // --- keyboard shortcuts ---
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
@@ -382,6 +397,7 @@ void App::frame(double now) {
     for (size_t i = views.size(); i-- > 1;)
         if (!follow(*doc.root, views[i].route) || (views[i].page && !notebook_of(*doc.root, views[i]))) views.erase(views.begin() + i);
 
+    const float below = -foot() - (show_panel ? panel_height * ui_scale() : 0);  // measured from the bottom
     int opened = 0;
     std::vector<int> opened_from;
     if (ImGui::BeginTabBar("tabs")) {
@@ -408,13 +424,13 @@ void App::frame(double now) {
                 Group* p = follow(*doc.root, view.route);
                 if (!view.code.empty()) {
                     ImGui::PushID(view.code.c_str());
-                    ImGui::BeginChild("code", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0));
+                    ImGui::BeginChild("code", ImVec2(0, below));
                     draw_code(view.code);
                     ImGui::EndChild();
                     ImGui::PopID();
                 } else if (p && notebook) {
                     ImGui::PushID(view.page);  // so each page remembers its own scrolling
-                    ImGui::BeginChild("page", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0));
+                    ImGui::BeginChild("page", ImVec2(0, below));
                     if (notebook->draw_page()) {
                         notebook->fire = true;
                         doc.changed(*p);
@@ -422,7 +438,7 @@ void App::frame(double now) {
                     ImGui::EndChild();
                     ImGui::PopID();
                 } else if (p) {
-                    ImGui::BeginChild("canvas", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0), ImGuiChildFlags_None,
+                    ImGui::BeginChild("canvas", ImVec2(0, below), ImGuiChildFlags_None,
                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
                     opened = draw_canvas(doc, *p, view);
                     if (opened) opened_from = view.route;
@@ -437,6 +453,7 @@ void App::frame(double now) {
         ImGui::EndTabBar();
     }
     if (show_panel) draw_panel();
+    draw_help_line(ImGui::GetContentRegionAvail().x);
     if (opened) {
         // Notebooks and library boxes open as a page; a group box as another canvas.
         Group* p = follow(*doc.root, opened_from);
@@ -495,6 +512,8 @@ void App::frame(double now) {
 
     ImGui::End();
     draw_inspector();
+    draw_help(readme);
+    draw_help_tip();
 
     // One undo step per action: wait until the mouse is up and no field is being
     // edited, so a whole drag or a whole word counts as one.

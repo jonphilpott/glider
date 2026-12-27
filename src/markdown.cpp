@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "syntax.hpp"
 #include "theme.hpp"
 
 namespace {
@@ -96,8 +97,9 @@ void draw_markdown(const std::string& text, float width) {
     const float size = ImGui::GetFontSize();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, size * 0.3f));
     std::istringstream lines(text);
-    std::string line, paragraph;
-    bool code = false;
+    std::string line, paragraph, block;
+    bool code = false, scheme = false, item = false;  // are we in some code? Is the paragraph a list item?
+    float hang = 0;  // how far in from the left the paragraph is
 
     auto body = [&](const std::string& s, float indent, ImFont* font, ImU32 colour) {
         std::vector<Word> words;
@@ -106,18 +108,32 @@ void draw_markdown(const std::string& text, float width) {
     };
     // Neighbouring lines join up into one paragraph.
     auto finish = [&] {
-        if (!paragraph.empty()) body(paragraph, 0, fonts().sans, theme().ink);
+        if (!paragraph.empty()) body(paragraph, hang, fonts().sans, theme().ink);
         paragraph.clear();
+        hang = 0;
+        item = false;
     };
 
     while (std::getline(lines, line)) {
-        // 1. Between ``` marks, everything is code, exactly as written.
-        if (line.compare(0, 3, "```") == 0) {
+        // 1. Between ``` marks, everything is code, exactly as written. ```scheme is drawn as
+        //    it is in a cell.
+        size_t start = line.find_first_not_of(' ');
+        if (start != std::string::npos && line.compare(start, 3, "```") == 0) {
             finish();
+            if (code && scheme && !block.empty()) {
+                block.pop_back();  // the last new line
+                draw_scheme(block, width);
+            }
+            block.clear();
             code = !code;
+            scheme = code && line.compare(start + 3, 6, "scheme") == 0;
             continue;
         }
         if (code) {
+            if (scheme) {
+                block += line + "\n";
+                continue;
+            }
             ImGui::PushFont(fonts().mono, 0);
             ImGui::TextUnformatted(line.c_str());
             ImGui::PopFont();
@@ -125,7 +141,6 @@ void draw_markdown(const std::string& text, float width) {
         }
 
         // 2. Lines that mean something special by how they begin.
-        size_t start = line.find_first_not_of(' ');
         if (start == std::string::npos) {  // blank: the end of a paragraph
             finish();
             ImGui::Dummy(ImVec2(0, size * 0.3f));
@@ -151,22 +166,28 @@ void draw_markdown(const std::string& text, float width) {
             finish();
             ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + indent - size * 0.6f, at.y + size * 0.68f), size * 0.14f, theme().ink);
-            body(line.substr(start + 2), indent, fonts().sans, theme().ink);
+            paragraph = line.substr(start + 2);
+            hang = indent;
+            item = true;
         } else if (digits > start && line.compare(digits, 2, ". ") == 0) {
             finish();
             ImVec2 at = ImGui::GetCursorScreenPos();
             std::string number = line.substr(start, digits - start + 1);
             ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + indent - size * 1.1f, at.y), theme().ink2, number.c_str());
-            body(line.substr(digits + 2), indent + size * 0.3f, fonts().sans, theme().ink);
+            paragraph = line.substr(digits + 2);
+            hang = indent + size * 0.3f;
+            item = true;
         } else if (line.compare(start, 2, "> ") == 0) {
             finish();
             body(line.substr(start + 2), size, fonts().italic, theme().ink2);
         } else {
-            // 3. Otherwise, more of a paragraph.
+            // 3. Otherwise, more of a paragraph, or of a list item if it's set in from the left.
+            if (item && start == 0) finish();
             if (!paragraph.empty()) paragraph += ' ';
             paragraph += line.substr(start);
         }
     }
     finish();
+    if (code && !block.empty()) draw_scheme(block, width);  // the closing ``` hasn't been typed yet
     ImGui::PopStyleVar();
 }

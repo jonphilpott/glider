@@ -45,6 +45,7 @@ Run it from this folder, as paths are relative to where you start it.
 - Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y): undo, redo.
 - Ctrl and + or -, or the + and - buttons: make the whole interface bigger or smaller
   (remembered). Ctrl+0: normal size.
+- F1, or the Help button: everything there is, to browse and search.
 - Ctrl+L, or the Listener button: show or hide the listener panel.
 - Ctrl+D, or the Dark button: switch between light and dark (remembered).
 
@@ -225,9 +226,18 @@ Also `wires`, `disconnect`, `remove-box`, `rename` and `move`. A box inside a gr
 `'group-1/life-2`. Changes are made when the line finishes, as one undo step. If any of
 them can't be made, none are.
 
-**Everything explains itself**, here and in notebooks: `(help)`, `(describe 'life)`,
-`(describe 'life-1)`, `(describe 'emit)`, `(apropos "grid")`, `(source 'life)`. Your own
-boxes join in if you describe them, as below. Guile's own functions are covered too.
+**Everything explains itself**, here and in notebooks:
+
+- **As you type**, the line along the bottom of the window shows how to call whatever you're
+  in the middle of, with the input you've got to in bold.
+- **Rest the mouse on a word** of Scheme to see what it means. That goes for your own
+  functions and sliders too, once their cell has run.
+- **F1** opens Help. If you're typing or pointing at something, it goes straight there.
+- Or ask in Scheme: `(help)`, `(describe 'life)`, `(describe 'life-1)`, `(describe 'emit)`,
+  `(apropos "grid")`, `(source 'life)`.
+
+Your own boxes join in if you describe them, as below. Guile's own functions are covered too.
+The guides in the Help window are chapters of this file.
 
 ## Writing a box in Scheme
 
@@ -413,7 +423,7 @@ in a Scheme box uses the same commands, without the `draw`.
 4. `src/engine.cpp` - which box runs when: waves, events and time
 5. `scheme/glider.scm`, `src/script.cpp` - the two halves of Scheme boxes
 6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp`, `src/syntax.cpp` - typing
-   Scheme, and explaining things
+   Scheme, and explaining things. `src/help.cpp` - the help line, pop-ups and window
 7. `src/group.cpp` - groups: boxes made of boxes
 8. `src/document.cpp` - files, the library and undo
 9. `src/commands.cpp` - how the listener panel changes the canvas

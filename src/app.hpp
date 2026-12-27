@@ -9,7 +9,7 @@
 
 class App {
 public:
-    explicit App(std::string library_dir) : doc(std::move(library_dir)) {}
+    explicit App(std::string library_dir);
 
     Document doc;
     bool quit = false;
@@ -43,6 +43,7 @@ private:
     void draw_code(const std::string& name);
     std::string unsaved_code() const;     // the names of any not saved
 
+    std::string readme;                   // the file, for the Help window
     std::string note;                     // good news, shown for a few seconds
     double note_until = 0;
 

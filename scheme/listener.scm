@@ -27,7 +27,7 @@
   #:use-module (system vm program)
   #:export (glider-setup glider-session glider-eval glider-prepare glider-definition? glider-declares? glider-affected glider-mentions-in?
             glider-keep! glider-page glider-survey glider-library-text glider-split
-            glider-show glider-inspect glider-about glider-undocumented))
+            glider-show glider-inspect glider-about glider-explain glider-help glider-undocumented))
 
 ;;; ------------------------------------------------------------------ pages ---
 ;;; What (describe ...) and friends give back: text to be shown as it is, without
@@ -165,6 +165,7 @@
 
 ;;; ----------------------------------------------- commands for the panel ---
 
+(subject! "The canvas, from the listener panel")
 (document! 'boxes
   "(boxes) or (boxes 'group-1)"
   "The names of the boxes on the canvas on show, or inside a group box. Panel only.")
@@ -310,6 +311,7 @@
       ((search-documentation-files symbol) => (lambda (words) (make-page (string-trim-both words))))
       (else (error (format #f "nothing is called ~a. Try (apropos \"~a\")" name name))))))
 
+(subject! "Finding things out")
 (document! 'describe
   "(describe 'thing)"
   "Explains anything: a box on the canvas ('life-1), a kind of box ('life), or something you can call ('emit). Given a value instead, says what it is.")
@@ -367,20 +369,38 @@
           ((find-card kind) (error (format #f "~a is written in C++; see src/boxes.cpp" kind)))
           (else (error (format #f "there is no kind of box called ~a" kind))))))
 
-(document! 'help "(help)" "Where to start.")
+(document! 'help "(help)" "Where to start. The Help button, or F1, has the same and more, to browse and search.")
 (define (help)
   (lines->page
     (append
       '("In a notebook, Shift+Enter runs a cell. In the panel, Enter runs the line; the up arrow brings back earlier ones."
+        "The Help button, or F1, opens all of this to browse and search. Rest the mouse on a word of Scheme to see what it means."
         "(describe 'life) explains something, (apropos \"grid\") searches, (source 'life) shows the code."
         "(in freq number), (out note number), (on freq ...) and so on make the notebook a box of your own: see (describe 'on)."
         "In a notebook, `in` is the latest input. A cell's result goes to the output, or use (emit out value)."
         "(define speed (slider 1 20)) makes a slider. Live cells that use speed run again when it moves."
         "The panel (Ctrl+L) can also see and change the canvas: try (boxes)."
-        ""
-        "Things to call:")
-      (columns (map (lambda (n) (list (symbol->string n) "" (car (documentation n)))) (documented-names))))))
+        "")
+      (append-map (match-lambda
+                    ((subject . entries)
+                     (cons subject (map (match-lambda ((_ example _) (string-append "  " example))) entries))))
+                  (entries-by-subject)))))
 
+;; Every entry, as ((subject (name example explanation) ...) ...).
+(define subject-order
+  '("Making a box" "Controls on a page" "Grids" "Automata" "Numbers and angles" "Drawing" "Shapes" "Colours and lines"
+    "Moving and turning" "Sound" "The canvas, from the listener panel" "Finding things out"
+    "Scheme: the basics" "Scheme: lists" "Scheme: numbers" "Scheme: text"))
+(define (entries-by-subject)
+  (map (lambda (subject)
+         (cons subject
+               (filter-map (lambda (name)
+                             (and (equal? subject (subject-of name))
+                                  (list (symbol->string name) (car (documentation name)) (cdr (documentation name)))))
+                           (documented-names))))
+       subject-order))
+
+(subject! "Making a box")
 (document! 'in
   "in, or (in name type [start] [\"about\"])"
   "In a notebook, `in` is the latest value to arrive, or #f if nothing has. (in freq number) gives the page an input called freq instead, and then `freq` is the latest value. The types are any, bang, number, text, list, grid, drawing and signal.")
@@ -402,6 +422,89 @@
     (on-release "(on-release (x y) do-something ...)" "On a page: the mouse was let go.")
     (face "(face width height draw-something ...)" "On a page: a picture to show on the box, drawn again after anything happens.")
     (sound "(sound output what-to-play)" "On a page: the sound to send from a signal output. (sound (left right) what-to-play) is for stereo.")))
+
+;;; Everyday Scheme, in a few words each. Guile's own explanations are thorough, but they
+;;; are written for people who already know.
+(define (document-all! subject entries)
+  (subject! subject)
+  (for-each (match-lambda ((name example explanation) (document! name example explanation))) entries))
+
+(document-all! "Scheme: the basics"
+  '((define "(define name value) or (define (name input ...) body ...)" "Gives something a name. With brackets round the name, it makes a function: (define (double x) (* 2 x)). The answer is whatever the last line of the body gives.")
+    (lambda "(lambda (input ...) body ...)" "A function without a name, handy for giving to another function: (map (lambda (x) (* x x)) '(1 2 3)). (lambda (first . others) ...) takes any number of inputs, and others is a list.")
+    (let "(let ((name value) ...) body ...)" "Names that exist only inside these brackets. The values can't refer to one another: see let*. With a name first, (let loop ((i 0)) ...), it's a loop: call (loop (+ i 1)) to go round again.")
+    (let* "(let* ((name value) ...) body ...)" "Like let, but each value can use the names before it.")
+    (if "(if test then else)" "One thing or the other. Only #f counts as false: 0 and the empty list are true.")
+    (cond "(cond (test answer ...) ... (else answer ...))" "The answer beside the first test that's true.")
+    (case "(case value ((this or-this) answer ...) ... (else answer ...))" "The answer beside the list that the value is in. The things in the lists are taken literally.")
+    (when "(when test body ...)" "Do all of these, but only if the test is true.")
+    (unless "(unless test body ...)" "Do all of these, but only if the test is false.")
+    (and "(and a b ...)" "The last of them if all are true, or #f. It stops at the first that's false.")
+    (or "(or a b ...)" "The first that's true, or #f if none are.")
+    (not "(not value)" "#t if it's #f, and #f if it's anything else.")
+    (begin "(begin a b ...)" "Do several things in order, where only one would fit. The answer is the last.")
+    (set! "(set! name value)" "Change what a name stands for.")
+    (do "(do ((i start next) ...) (finished? answer) body ...)" "A loop. (do ((i 0 (+ i 1))) ((= i 8)) ...) counts from 0 to 7.")
+    (quote "'something, or (quote something)" "Exactly this, without working it out: '(1 2 3) is a list, and 'saw is a symbol.")
+    (equal? "(equal? a b)" "Are they alike? Looks inside lists and text.")
+    (eq? "(eq? a b)" "Are they the very same thing? Good for symbols. Use = for numbers, and equal? for everything else.")))
+
+(document-all! "Scheme: lists"
+  '((list "(list a b ...)" "A list of these.")
+    (cons "(cons first rest)" "A list with one more thing on the front.")
+    (car "(car list)" "The first thing in a list. The same as first.")
+    (cdr "(cdr list)" "Everything in a list but the first. Say it \"could-er\".")
+    (first "(first list)" "The first thing in a list. There's second, third and so on, up to tenth.")
+    (last "(last list)" "The last thing in a list.")
+    (length "(length list)" "How many things are in a list.")
+    (list-ref "(list-ref list n)" "The thing at position n, counting from 0.")
+    (null? "(null? list)" "Is it the empty list?")
+    (pair? "(pair? value)" "Is it a list with something in it?")
+    (append "(append list ...)" "The lists joined end to end.")
+    (reverse "(reverse list)" "The list backwards.")
+    (map "(map f list ...)" "Gives each thing to f, and makes a list of the answers. With several lists, f gets one from each.")
+    (for-each "(for-each f list ...)" "Gives each thing to f, for what it does and not for its answers.")
+    (filter "(filter test list)" "Only the things for which the test is true.")
+    (fold "(fold f start list)" "Boils a list down to one thing: f gets each item and the answer so far, and gives the new answer. (fold + 0 '(1 2 3)) is 6.")
+    (apply "(apply f list)" "Calls f with the things in the list as its inputs. (apply + '(1 2 3)) is 6.")
+    (iota "(iota count [start [step]])" "A list of numbers: (iota 4) is (0 1 2 3).")
+    (member "(member thing list)" "Is it in the list? Gives the rest of the list from there, or #f.")
+    (assq-ref "(assq-ref list key)" "Looks up a symbol in a list of pairs: (assq-ref '((a . 1) (b . 2)) 'b) is 2.")
+    (vector "(vector a b ...)" "Like a list, but it's quick to get at any part. You can write one as #(1 2 3).")
+    (vector-ref "(vector-ref vector n)" "The thing at position n, counting from 0.")
+    (vector-set! "(vector-set! vector n value)" "Changes the thing at position n.")))
+
+(document-all! "Scheme: numbers"
+  '((+ "(+ a b ...)" "Add. For sounds, use +~.")
+    (- "(- a b ...)" "Take away. (- a) is minus a.")
+    (* "(* a b ...)" "Multiply. For sounds, use *~.")
+    (/ "(/ a b ...)" "Divide. (/ 1 3) is exactly a third. Write (/ 1 3.) for 0.333, which is quicker to work with.")
+    (= "(= a b ...)" "Are the numbers equal?")
+    (< "(< a b ...)" "Is each smaller than the next? There's also >, <= and >=.")
+    (quotient "(quotient a b)" "How many whole times b goes into a.")
+    (remainder "(remainder a b)" "What's left over from that. It has the same sign as a.")
+    (modulo "(modulo a b)" "What's left over, going round like a clock: (modulo -1 12) is 11.")
+    (floor "(floor x)" "The whole number below. 2.7 gives 2.0: see inexact->exact.")
+    (round "(round x)" "The nearest whole number.")
+    (abs "(abs x)" "Without the minus sign.")
+    (min "(min a b ...)" "The smallest.")
+    (max "(max a b ...)" "The largest.")
+    (sqrt "(sqrt x)" "Square root.")
+    (expt "(expt a b)" "a to the power b.")
+    (sin "(sin angle)" "Goes from 0 up to 1, down to -1 and back in one turn. Angles are in radians: see deg.")
+    (cos "(cos angle)" "Like sin, but starts at 1.")
+    (random "(random n)" "A random number from 0 up to, but not including, n. (random 10) is a whole number, and (random 1.0) a fraction.")
+    (inexact->exact "(inexact->exact x)" "Turns 2.0 into 2, which counting and list-ref insist on.")
+    (exact->inexact "(exact->inexact x)" "Turns 1/3 into 0.333.")
+    (logbit? "(logbit? n number)" "Is bit n of the number a 1? Bit 0 is the units, bit 1 the twos, bit 2 the fours.")))
+
+(document-all! "Scheme: text"
+  '((string-append "(string-append a b ...)" "Pieces of text joined together.")
+    (number->string "(number->string n)" "A number as text.")
+    (string->symbol "(string->symbol text)" "Text as a symbol: \"saw\" gives saw.")
+    (symbol->string "(symbol->string symbol)" "A symbol as text.")
+    (format "(format #f \"text ~a\" value ...)" "Text with values put in it, one for each ~a. ~,2f is a number with two places after the point.")
+    (display "(display value)" "Prints it. In a notebook, it appears under the cell.")))
 
 ;;; --------------------------------------------------------------- controls ---
 ;;; A cell can contain controls: (define speed (slider 1 20)). The trick is that
@@ -429,6 +532,7 @@
       (let ((p (car *positions*))) (set! *positions* (cdr *positions*)) p)
       start))
 
+(subject! "Controls on a page")
 (document! 'slider
   "(slider low high [start [step]])"
   "In a notebook: a slider under the cell, giving a number. Use it as (define speed (slider 1 20)). It moves in whole numbers if low and high are whole and at least 10 apart, or in steps if you say.")
@@ -897,11 +1001,79 @@
                  (else '())))))))
     (if (list? (cdr result)) (cdr result) '())))
 
+;; What one word of someone's Scheme means, for the help that appears as they work. Returns
+;; (example . explanation), or #f. `module` is the page it's on, or #f. `quoted?` says it was
+;; written 'like-this.
+(define *manual* (make-hash-table))    ; what earlier searches found, as (example . explanation)
+;; With no page, look among everything a library box can use.
+(define (glider-explain module name quoted?)
+  (define symbol (string->symbol name))
+  ;; Guile's manual, if it has anything. An entry looks like this:
+  ;;    - Scheme Procedure: string-pad s len [chr]
+  ;;        Take that characters from...
+  ;; Searching takes several milliseconds, so remember what it said.
+  (define (from-manual)
+    (or (hashq-ref *manual* symbol)
+        (let* ((found (search-documentation-files symbol))
+               (lines (if (string? found) (string-split (string-trim-both found) #\newline) '("")))
+               (heading (string-match "^- [^:]*: (.*)$" (car lines)))
+               (words (lambda (lines) (string-join (map string-trim-both lines) " "))))
+          (hashq-set! *manual* symbol
+                      (if heading
+                          (cons (string-append "(" (match:substring heading 1) ")") (words (cdr lines)))
+                          (cons #f (words lines))))
+          (hashq-ref *manual* symbol))))
+  ;; (name a b [c] [#:d] ...), going by the procedure itself.
+  (define (call f)
+    (let* ((all (or (procedure-arguments f) '()))
+           (get (lambda (key) (or (assq-ref all key) '())))
+           (rest (assq-ref all 'rest)))
+      (string-append "(" (string-join
+                           (append (list name)
+                                   (map (lambda (a) (short a 40)) (get 'required))
+                                   (map (lambda (a) (format #f "[~a]" (short a 40))) (get 'optional))
+                                   (map (lambda (k) (format #f "[~s]" (car k))) (get 'keyword))
+                                   (cond ((not rest) '()) ((eq? rest '_) '("...")) (else (list (format #f "~a ..." rest))))))
+                     ")")))
+  (define (explain variable ours?)
+    (let ((v (and variable (variable-bound? variable) (variable-ref variable))))
+      (cond ((or (not variable) (not (variable-bound? variable)) (macro? v)) #f)
+            ((and ours? (procedure? v) (not (output? v)))
+             (cons (call v) (or (procedure-documentation v) "Defined on this page.")))
+            ((procedure? v)
+             (let ((manual (from-manual)))
+               (cons (or (car manual) (call v)) (or (procedure-documentation v) (cdr manual)))))
+            (ours? (cons name (if (output? v) "An output of this page." (string-append "Now " (short v 200) "."))))
+            (else (cons name (short v 200))))))
+  (let ((result
+         (attempt ""
+           (lambda ()
+             (cond
+               (quoted? (let ((card (find-card name)))
+                          (and card (cons name (string-append "A kind of box. " (card-about card))))))
+               ;; 1. The page's own names come first, as they hide any others.
+               ((and module (module-local-variable module symbol)) => (lambda (v) (explain v #t)))
+               ;; 2. Then what we've written about, and 3. whatever Guile has.
+               ((documentation symbol))
+               (else (explain (module-variable (or module (resolve-module '(glider))) symbol) #f)))))))
+    (cdr (if (car result) '(#f . #f) result))))
+
+;; Everything there is to know, for the Help window: (things-to-call . boxes). The first is
+;; as in entries-by-subject, and each box is (name explanation ports-and-settings).
+(define (glider-help)
+  (cons (entries-by-subject)
+        (map (lambda (c)
+               (list (card-name c) (card-about c)
+                     (string-join (cdr (string-split (page-text (describe-card c)) #\newline)) "\n")))
+             (all-cards))))
+
 ;; For the tests: names people can use that nobody has explained.
 (define (glider-undocumented)
-  (let ((plumbing '(make-definition make-output set-face-size! document! documentation documented-names
+  (let ((plumbing '(make-definition make-output set-face-size! document! subject! subject-of documentation documented-names
                     attempt value->plain plain->value start-run! emitted output? thing? thing-value)))
     (append (filter (lambda (name) (not (or (documentation name) (memq name plumbing)
                                             (string-prefix? "glider-" (symbol->string name)))))
                     (module-map (lambda (name _) name) (resolve-interface '(glider))))
-            (filter (lambda (name) (not (documentation name))) (map car %commands)))))
+            (filter (lambda (name) (not (documentation name))) (map car %commands))
+            ;; Entries that Help wouldn't show, for want of a subject.
+            (filter (lambda (name) (not (member (subject-of name) subject-order))) (documented-names)))))

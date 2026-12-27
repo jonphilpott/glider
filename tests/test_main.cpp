@@ -13,6 +13,7 @@
 #include "audio.hpp"
 #include "inspector.hpp"
 #include "drawing.hpp"
+#include "help.hpp"
 #include "notebook.hpp"
 #include "syntax.hpp"
 #include "synth.hpp"
@@ -1612,6 +1613,76 @@ static void test_automata() {
         }
 }
 
+// Which call is being typed, and which part of its example to show in bold.
+static void test_help() {
+    // 1. A | marks the cursor. The answer is the calls it's inside, and which input it's at.
+    auto calls = [](std::string code) {
+        const size_t cursor = code.find('|');
+        code.erase(cursor, 1);
+        std::string out;
+        for (const Call& c : calls_around(code, read_syntax(code), (int)cursor)) out += c.name + std::to_string(c.input) + " ";
+        return out;
+    };
+    auto is = [&](const char* code, const std::string& expected) {
+        const std::string got = calls(code);
+        if (got != expected) std::printf("  %s\n    gave %s\n", code, got.c_str());
+        CHECK(got == expected);
+    };
+    is("|(map f x)", "");
+    is("(map| f x)", "map-1 ");
+    is("(map |f x)", "map0 ");
+    is("(map f| x)", "map0 ");
+    is("(map f |x)", "map1 ");
+    is("(map f x |)", "map2 ");
+    is("(map (f 1 2) |", "map1 ");
+    is("(map (f 1 |2) x)", "f1 map0 ");
+    is("(map f x)|", "");
+    is("(evolve row '(-1 0 |1) f)", "evolve1 ");         // not a call to -1
+    is("(evolve row '(-1 0 1) |)", "evolve2 ");
+    is("(define (life me |. others) (+ me 1))", "define0 ");
+    is("(define (life me) (+ me |1))", "+1 define1 ");
+    is("(lambda (rect| x) 1)", "lambda0 ");              // an input that happens to be called rect
+    is("(let ((line| 5)) line)", "let0 ");
+    is("(let loop ((line| 5)) line)", "let1 ");
+    is("(let ((a (rect 1 |2))) a)", "rect1 let0 ");
+    is("(text \"a (b c\" |5 6)", "text1 ");              // brackets in words don't count
+    is("(text \"a b| c\" 5 6)", "text0 ");
+    is("(map ; a (comment\n f |x)", "map1 ");
+    is("(|", "");
+    is("())|", "");
+    is("(a [b |c])", "b0 a0 ");
+    is("|", "");
+    // Never read past the end, wherever the cursor is in whatever sort of mess.
+    const std::string mess = "(map (f '( \"x (\\\" ) [ ;)\n `(,a) #\\( #| ) |# ) \"open";
+    for (size_t n = 0; n <= mess.size(); ++n)
+        for (size_t c = 0; c <= n; ++c) calls_around(mess.substr(0, n), read_syntax(mess.substr(0, n)), (int)c);
+
+    // Looking words up, in a library box's code: ours, Guile's, a kind of box, and nonsense.
+    Document d("library");
+    auto look = [](const char* name, bool quoted = false) {
+        SCM found = scm_call_3(listener_procedure("glider-explain"), SCM_BOOL_F, to_scheme_text(name), scm_from_bool(quoted));
+        return scm_is_pair(found) && scm_is_string(scm_car(found)) ? from_scheme_text(scm_car(found)) + " | " + from_scheme_text(scm_cdr(found)) : "";
+    };
+    CHECK(has(look("evolve"), "(evolve world view rule") && has(look("map"), "Gives each thing"));
+    CHECK(has(look("string-pad"), "(string-pad s len") && has(look("string-pad"), "| Take that"));
+    CHECK(has(look("life", true), "Conway") && look("saw", true).empty() && look("no-such-thing").empty() && look("").empty());
+
+    // 2. The parts of an example.
+    auto part = [](const std::string& example, int n) {
+        auto [from, to] = input_in(example, n);
+        return example.substr(from, to - from);
+    };
+    CHECK(part("(evolve world view rule [#:edge value])", 1) == "view");
+    CHECK(part("(evolve world view rule [#:edge value])", 3).empty());
+    CHECK(part("(curve points [closed? [tension]])", 2) == "tension");
+    CHECK(part("(map f list ...)", 5) == "list");
+    CHECK(part("(let ((name value) ...) body ...)", 0) == "((name value) ...)");
+    CHECK(part("(let ((name value) ...) body ...)", 3) == "body");
+    CHECK(part("(connect 'from 'to), (connect 'from 'to 'input)", 1) == "'to");
+    CHECK(part("(save-svg drawing \"name.svg\")", 1) == "\"name.svg\"");
+    CHECK(part("(noise~ ['pink])", 0) == "'pink" && part("(now)", 0).empty() && part("ink", 0).empty() && part("(f a)", -1).empty());
+}
+
 static void test_panel() {
     Document d("library");
     double now = 0;
@@ -1677,7 +1748,7 @@ static void test_panel() {
     says("(describe 'life)", "one generation");
     says("(describe 'emit)", "(emit output [value])");
     says("(describe emit)", "(emit output [value])");
-    says("(describe 'fold)", "PROC");
+    says("(describe 'filter-map)", "PROC");
     says("(describe 'hash-set!)", "Find the entry");
     says("(define (sq x) \"Squares it.\" (* x x)) (describe 'sq)", "Squares it.");
     says("(describe 42)", "42");
@@ -2852,6 +2923,52 @@ static void test_interface() {
         chord(ImGuiKey_Y);
         CHECK(app.doc.root->boxes.size() == 1);
 
+        // Help: the line at the bottom, resting the mouse on a word, and F1.
+        {
+            Document& doc = app.doc;
+            const size_t before = doc.root->boxes.size();
+            auto* page = static_cast<NotebookBox*>(doc.root->add(doc.make_box("notebook")));
+            page->x = 500;
+            page->y = 60;
+            page->type("(define (wolfram n) (lambda (l me r) n))");
+            page->type("(evolve (wolfram 30) list)");
+            doc.changed(*doc.root);
+            wait();
+            auto window = [&](const char* name) -> ImGuiWindow* {
+                for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                    if (w->Active && !w->Hidden && std::string(w->Name).find(name) != std::string::npos) return w;
+                return nullptr;
+            };
+            // The word under the mouse, according to F1, which searches for it.
+            const float x = 500 + 12 + 16;
+            ImVec2 spot(-1, -1);
+            for (float y = 95; y < 200 && spot.y < 0; y += 5) {  // below the title, which has one of its own
+                move(at(x + 30, y));
+                wait();
+                if (window("##Tooltip")) spot = at(x + 30, y);
+            }
+            CHECK(spot.y >= 0);
+            // It goes away while typing, even if the mouse is still there.
+            press(0, true);
+            press(0, false);
+            wait();
+            io.AddInputCharacter(' ');
+            wait();
+            CHECK(!window("##Tooltip"));
+            io.AddKeyEvent(ImGuiKey_F1, true); frame(); io.AddKeyEvent(ImGuiKey_F1, false); frame(); frame();
+            CHECK(window("Help"));
+            move(at(5, 5));
+            press(0, true);
+            press(0, false);
+            wait();
+            io.AddKeyEvent(ImGuiKey_F1, true); frame(); io.AddKeyEvent(ImGuiKey_F1, false); frame(); frame();
+            CHECK(!window("Help"));
+            doc.root->remove(page->id);
+            doc.changed(*doc.root);
+            wait();
+            CHECK(doc.root->boxes.size() == before);
+        }
+
         // Several boxes at once.
         {
             Group& all = *app.doc.root;
@@ -3656,6 +3773,7 @@ int main(int argc, char** argv) {
         test_controls();
         test_any_value();
         test_automata();
+        test_help();
         test_panel();
         test_drawing();
         test_fonts_match();

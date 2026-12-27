@@ -63,6 +63,7 @@ public:
     // Run a line that can see and change `where`. Afterwards, `where` may have been
     // replaced by a new copy, so look it up again.
     Entry evaluate(Group& where, const std::string& source);
+    const Kept& panel_names() const { return panel_session; }  // what's been defined there
 
     // ---- code inside documents (commands.cpp) ----
     // A document can hold Scheme, inside its notebooks. Just opening a file
