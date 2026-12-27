@@ -37,6 +37,7 @@
             polyline polygon regular-polygon bezier quad-bezier curve
             begin-shape vertex end-shape
             text text-size text-align draw-grid stamp
+            drawing->svg save-svg
             clamp lerp remap dist pi tau deg
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
@@ -46,7 +47,7 @@
             thing-value
             ;; for C++
             glider-read glider-write glider-load glider-new glider-carry
-            glider-run glider-draw))
+            glider-run glider-draw glider-save-svg))
 
 ;;; ---------------------------------------------------------- documentation ---
 ;;; Everything explains itself: each definition below is preceded by a (document! ...)
@@ -667,6 +668,173 @@
           (vector-set! copy 1 new)
           (add-shape! p copy)
           (loop (cdr shapes) its new))))))
+
+;;; ------------------------------------------------------------- saving as SVG ---
+;;; SVG is a picture written as text: <path d="M 0 0 L 9 9"/> is a line. Its curves are
+;;; the same beziers as ours, so they're saved as true curves, which stay smooth at any
+;;; size and can be edited in a program such as Inkscape.
+;;;
+;;; SVG has transforms as well, but we work out where everything ends up and write that.
+;;; It makes simpler files, which more programs (and plotters) understand.
+
+;; Three decimal places are plenty, and keep files small. No "-0.0" or "1e-17".
+(define (svg-number n)
+  (let* ((thousandths (inexact->exact (round (* 1000 n)))) (whole (quotient thousandths 1000)))
+    (if (= thousandths (* 1000 whole))
+        (number->string whole)
+        (number->string (exact->inexact (/ thousandths 1000))))))
+
+;; A colour as (text . how solid). On paper, ink is always dark.
+(define (svg-colour c)
+  (case c
+    ((1) '("#111111" . 1)) ((2) '("#9a9a9a" . 1)) ((3) '("#ffffff" . 1))
+    (else (cons (string-append "#" (string-pad (number->string (quotient (- c 4294967296) 256) 16) 6 #\0))
+                (/ (modulo c 256) 255)))))
+;; For example: fill="#ff0000" fill-opacity="0.5"
+(define (svg-paint name c)
+  (if (eqv? c 0)
+      (format #f " ~a=\"none\"" name)
+      (let ((it (svg-colour c)))
+        (string-append (format #f " ~a=\"~a\"" name (car it))
+                       (if (= 1 (cdr it)) "" (format #f " ~a-opacity=\"~a\"" name (svg-number (cdr it))))))))
+
+;; Some characters mean something in SVG, so they have to be spelled out. Control
+;; characters aren't allowed at all.
+(define (svg-escape words)
+  (string-concatenate
+    (map (lambda (c)
+           (case c
+             ((#\<) "&lt;") ((#\>) "&gt;") ((#\&) "&amp;") ((#\") "&quot;")
+             (else (if (or (char<? c #\space) (memv (char->integer c) '(#xFFFE #xFFFF))) " " (string c)))))
+         (string->list words))))
+
+;; One shape, as text, or "" if there's nothing to see.
+(define (shape->svg s)
+  (match s
+    (#(kind matrix packed fill stroke weight extra)
+     (define n (f64vector->list packed))
+     (define-syntax-rule (m i) (f64vector-ref matrix i))
+     ;; How much bigger the matrix makes a length, on average.
+     (define size (sqrt (abs (- (* (m 0) (m 3)) (* (m 1) (m 2))))))
+     (define thickness (max 0.5 (* weight size)))
+     ;; Where a point ends up, as "x y".
+     (define (at x y)
+       (string-append (svg-number (+ (* (m 0) x) (* (m 2) y) (m 4))) " "
+                      (svg-number (+ (* (m 1) x) (* (m 3) y) (m 5)))))
+     (define (path commands filled outlined)
+       (format #f "<path d=\"~a\"~a~a/>\n" (string-join commands " ")
+               (svg-paint "fill" filled)
+               (if (eqv? outlined 0) ""
+                   (string-append (svg-paint "stroke" outlined) " stroke-width=\"" (svg-number thickness) "\""))))
+     (define (shape . commands) (path commands fill stroke))
+     ;; "L x y L x y ..." for the rest of a list of numbers, or with C, three points each.
+     (define (lines rest)
+       (match rest ((x y . more) (cons (string-append "L " (at x y)) (lines more))) (_ '())))
+     (define (curves rest)
+       (match rest
+         ((a b c d e f . more) (cons (string-append "C " (at a b) " " (at c d) " " (at e f)) (curves more)))
+         (_ '())))
+     (define (move x y) (string-append "M " (at x y)))
+     ;; Part of an ellipse as beziers, a quarter turn or less in each. A bezier can't be
+     ;; exactly round, but this well-known recipe is within 0.03%.
+     (define (round-part x y rx ry start end)
+       (let* ((count (max 1 (inexact->exact (ceiling (- (/ (abs (- end start)) (/ pi 2)) 1e-9)))))
+              (step (/ (- end start) count))
+              (pull (* 4/3 (tan (/ step 4)))))
+         (curves
+           (append-map
+             (lambda (i)
+               (let* ((a (+ start (* i step))) (b (+ a step)))
+                 (list (+ x (* rx (- (cos a) (* pull (sin a))))) (+ y (* ry (+ (sin a) (* pull (cos a)))))
+                       (+ x (* rx (+ (cos b) (* pull (sin b))))) (+ y (* ry (- (sin b) (* pull (cos b)))))
+                       (+ x (* rx (cos b))) (+ y (* ry (sin b))))))
+             (iota count)))))
+     (define (whole-ellipse x y rx ry) `(,(move (+ x rx) y) ,@(round-part x y rx ry 0 tau) "Z"))
+     (define (box x y w h) (list (move x y) (string-append "L " (at (+ x w) y)) (string-append "L " (at (+ x w) (+ y h)))
+                                 (string-append "L " (at x (+ y h))) "Z"))
+     (define (fine? x) (and (finite? x) (< (abs x) 1e7)))
+     (cond
+       ;; The same things that src/drawing.cpp refuses to draw.
+       ((not (and (every fine? n) (every fine? (f64vector->list matrix)) (finite? weight) (> size 0))) "")
+       (else
+        (match (cons kind n)
+          ((0 x y x2 y2 . rest) (apply shape (move x y) (lines (cons* x2 y2 rest))))
+          ((1 x y x2 y2 . rest) (apply shape (append (list (move x y)) (lines (cons* x2 y2 rest)) '("Z"))))
+          ((2 x y w h) (apply shape (box x y w h)))
+          ((3 x y w h radius)
+           (let* ((x (min x (+ x w))) (y (min y (+ y h))) (w (abs w)) (h (abs h))
+                  (r (clamp radius 0 (/ (min w h) 2))) (q (/ pi 2))
+                  (left (+ x r)) (right (- (+ x w) r)) (top (+ y r)) (bottom (- (+ y h) r)))
+             (apply shape
+               `(,(move (+ x w) bottom) ,@(round-part right bottom r r 0 q)
+                 ,@(lines (list left (+ y h))) ,@(round-part left bottom r r q (* 2 q))
+                 ,@(lines (list x top)) ,@(round-part left top r r (* 2 q) (* 3 q))
+                 ,@(lines (list right y)) ,@(round-part right top r r (* 3 q) (* 4 q)) "Z"))))
+          ((4 x y rx ry) (apply shape (whole-ellipse x y rx ry)))
+          ((5 x y r start end)
+           (apply shape (move (+ x (* r (cos start))) (+ y (* r (sin start)))) (round-part x y r r start end)))
+          ((6 x y . rest) (apply shape (move x y) (curves rest)))
+          ((7 x y)
+           (if (eqv? stroke 0) ""
+               (path (whole-ellipse x y (/ thickness size 2) (/ thickness size 2)) stroke 0)))
+          ((8 x y . rest) (apply shape (append (list (move x y)) (curves rest) '("Z"))))
+          ((9 x y wanted align)
+           ;; We say where the top of the text goes, but SVG wants the line it sits on. And
+           ;; our size is the height of a whole line, where SVG's is the "em", which is
+           ;; smaller. These two numbers convert between them, for the font Noto Sans.
+           (let* ((tall (if (> wanted 0) wanted 13)) (em (* 0.734 tall)) (down (* 0.785 tall)))
+             (string-concatenate
+               (map (lambda (words i)
+                      (format #f "<text transform=\"matrix(~a)\" font-family=\"Noto Sans, DejaVu Sans, sans-serif\" font-size=\"~a\" text-anchor=\"~a\"~a xml:space=\"preserve\">~a</text>\n"
+                              (string-join
+                                (append (map (lambda (i) (number->string (f64vector-ref matrix i))) (iota 4))
+                                        (list (at x (+ y down (* i tall))))) " ")
+                              (svg-number em)
+                              (cond ((= align 0) "start") ((= align 1) "end") (else "middle"))
+                              (svg-paint "fill" (if (eqv? fill 0) ink fill)) (svg-escape words)))
+                    (string-split extra #\newline) (iota (+ 1 (string-count extra #\newline)))))))
+          ((10 x y w h)
+           (let* ((across (vector-ref extra 0)) (down (vector-ref extra 1)) (cells (vector-ref extra 2))
+                  (cw (/ w (max 1 across))) (ch (/ h (max 1 down))))
+             ;; Each run of neighbouring cells is one rectangle, and they're all one path.
+             (define (runs row column)
+               (define (live? c) (and (< c across) (> (bytevector-u8-ref cells (+ c (* row across))) 0)))
+               (cond ((>= column across) '())
+                     ((not (live? column)) (runs row (+ column 1)))
+                     (else (let ((end (let loop ((c column)) (if (live? c) (loop (+ c 1)) c))))
+                             (append (box (+ x (* column cw)) (+ y (* row ch)) (* cw (- end column)) ch)
+                                     (runs row end))))))
+             (let ((all (append-map (lambda (row) (runs row 0)) (iota down))))
+               (if (null? all) "" (path all (if (eqv? fill 0) ink fill) 0)))))
+          (_ "")))))))      ; too few points to draw
+
+(document! 'drawing->svg
+  "(drawing->svg drawing)"
+  "The drawing as SVG text.")
+(define (drawing->svg d)
+  (unless (drawing? d) (error "drawing->svg: needs a drawing, not" d))
+  (let ((w (svg-number (drawing-width d))) (h (svg-number (drawing-height d))))
+    (string-append
+      (format #f "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"~a\" height=\"~a\" viewBox=\"0 0 ~a ~a\">\n" w h w h)
+      (string-concatenate (map shape->svg (drawing-shapes d)))
+      "</svg>\n")))
+
+(document! 'save-svg
+  "(save-svg drawing \"name.svg\")"
+  "Save a drawing as an SVG file, replacing any there already. Without a folder in its name, it goes where Glider was started. In the panel, (save-svg (value 'view-1) \"picture.svg\") saves what a view is showing.")
+(define (save-svg d name)
+  (unless (string? name) (error "save-svg: the file's name should be text, not" name))
+  ;; Always .svg, so that a slip of the finger can't replace some other kind of file.
+  (let* ((name (if (string-suffix-ci? ".svg" name) name (string-append name ".svg")))
+         (folder (dirname name))
+         (svg (drawing->svg d)))    ; before touching the file, in case of an error
+    (unless (file-exists? folder) (mkdir folder))
+    (call-with-output-file name (lambda (port) (display svg port)) #:encoding "UTF-8")
+    name))
+
+;; For C++: returns (error . #f) or (#f . name).
+(define (glider-save-svg plain name)
+  (attempt "svg" (lambda () (save-svg (plain->value plain) name))))
 
 ;;; --------------------------------------------------------- the `box` macro ---
 ;;;

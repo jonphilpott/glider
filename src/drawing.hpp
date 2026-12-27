@@ -44,6 +44,13 @@ struct Drawing {
 // Understand a drawing in the form that value->plain gives it.
 DrawingPtr read_drawing(SCM plain);
 
+// Save it as an SVG file, replacing any there already. Returns what went wrong, or "".
+std::string save_svg(const Drawing& drawing, const std::string& file);
+
+// Somewhere to type a file's name, and a button to save the drawing there. `name` is what
+// to suggest, such as "view-1".
+void svg_saver(const Drawing& drawing, const std::string& name);
+
 // Paint with the top left corner at `at`, `zoom` times its natural size. Anything beyond
 // its edges is cut off.
 void paint_drawing(const Drawing& drawing, ImVec2 at, float zoom);

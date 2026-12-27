@@ -14,6 +14,7 @@
 #include <cmath>
 #include <map>
 
+#include "drawing.hpp"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
@@ -571,6 +572,12 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
                         inspect(b->name + " " + p.port->name, *p.now);
                     ImGui::PopID();
                 }
+            // If it has a drawing, offer to save it. What it sent matters more than what it
+            // was sent, and ports on the way out are listed after those on the way in.
+            const Drawing* picture = nullptr;
+            for (const PortHit& p : ports)
+                if (p.box == b->id && p.now && p.now->drawing()) picture = p.now->drawing()->get();
+            if (picture) svg_saver(*picture, b->name);
             ImGui::Separator();
             if (auto* notebook = dynamic_cast<NotebookBox*>(b)) {
                 if (ImGui::Selectable("open")) open_request = b->id;

@@ -118,6 +118,13 @@ void App::draw_header() {
     ImGui::TextUnformatted("Glider");
     ImGui::PopFont();
     ImGui::SameLine(0, 24 * s);
+    // A patch's own Scheme waits for this, so that merely opening a file can't run it. It
+    // comes first so that it's never off the edge of a narrow window, and is greyed out
+    // instead of vanishing, as otherwise "New" would jump under the mouse.
+    ImGui::BeginDisabled(!doc.code_waiting());
+    if (pill("Run")) doc.allow_code();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
     if (pill("New")) start(Action::New);
     ImGui::SameLine();
     if (pill("Open...")) start(Action::Open);
@@ -141,12 +148,6 @@ void App::draw_header() {
     if (pill("+")) resize_interface(ui_scale() + 0.1f);
     ImGui::SameLine();
     if (pill("Listener")) toggle_panel();
-    if (doc.code_waiting()) {
-        ImGui::SameLine(0, 24 * s);
-        ImGui::TextUnformatted("This patch contains Scheme. If you trust it:");
-        ImGui::SameLine();
-        if (pill("Run")) doc.allow_code();
-    }
 
     ImGui::SameLine(0, 24 * s);
     ImGui::PushFont(fonts().italic, 0);
@@ -195,8 +196,11 @@ void App::frame(double now) {
     ImGuiViewport* screen = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(screen->WorkPos);
     ImGui::SetNextWindowSize(screen->WorkSize);
+    // NoScrollWithMouse: if the header doesn't fit (a small window, a long file name), the
+    // wheel would otherwise slide this whole window sideways, instead of the canvas.
     ImGui::Begin("main", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_NoScrollWithMouse);
 
     draw_header();
 

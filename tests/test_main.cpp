@@ -1223,6 +1223,25 @@ static void test_drawing() {
     for (int i = 4; i < 7; ++i) d.step(i * 0.1);
     CHECK(v->input(0)->drawing() && (*v->input(0)->drawing())->shapes.size() == 6);
 
+    // As SVG.
+    std::filesystem::create_directories("build/svg");
+    std::filesystem::remove("build/svg/a.svg");
+    CHECK(has(run("(drawing->svg (draw 30 20 (lambda (w h) (translate 1 2) (line 0 0 3.25 4))))").result,
+              "viewBox=\\\"0 0 30 20\\\""));
+    e = run("(save-svg (draw 30 20 (lambda (w h) (translate 1 2) (scale 2) (line 0 0 3.25 4) (fill 1 0 0 0.5) (no-stroke)"
+            "(rect 0 0 5 5) (text \"a<b&c\" 1 1) (circle 0 0 (/ 1. 0.)) (draw-grid (make-grid 2 2 1) 0 0 4 4)"
+            "(polyline '((1 1))) (scale 0) (circle 1 1 1))) \"build/svg/a\")");
+    CHECK(e.result == "\"build/svg/a.svg\"");
+    std::string svg = slurp("build/svg/a.svg");
+    CHECK(has(svg, "<path d=\"M 1 2 L 7.5 10\" fill=\"none\" stroke=\"#111111\" stroke-width=\"2\"/>"));
+    CHECK(has(svg, "<path d=\"M 1 2 L 11 2 L 11 12 L 1 12 Z\" fill=\"#ff0000\" fill-opacity=\"0.502\"/>"));
+    CHECK(has(svg, ">a&lt;b&amp;c</text>") && !has(svg, "inf") && !has(svg, "nan"));
+    CHECK(std::count(svg.begin(), svg.end(), '\n') == 6);  // the three that make no sense are left out
+    CHECK(has(run("(save-svg 5 \"build/svg/a.svg\")").error, "drawing") && slurp("build/svg/a.svg") == svg);
+    CHECK(!run("(save-svg (draw (lambda (w h) 1)) \"/no/such/place/a.svg\")").error.empty());
+    CHECK(has(run("(save-svg (value 'view-1) \"build/svg/view.svg\")").result, "view.svg"));
+    CHECK(std::count(svg.begin(), svg.end(), 'Z') >= 3);
+
     // 9. Painting. Nothing may upset ImGui, however silly.
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();

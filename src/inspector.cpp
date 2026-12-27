@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "box.hpp"
+#include "drawing.hpp"
 #include "imgui.h"
 #include "script.hpp"
 #include "theme.hpp"
@@ -83,7 +84,10 @@ void draw_inspector() {
         else if (auto* t = now.value.text()) ImGui::TextUnformatted(t->c_str(), t->c_str() + std::min<size_t>(t->size(), 20000));
         else ImGui::TextUnformatted(brief(now.value).c_str());
         if (auto* g = now.value.grid()) draw_big_grid(**g);
-        if (now.value.drawing()) draw_value(now.value, 4 * s, ImGui::GetContentRegionAvail().x);  // as wide as it will go
+        if (auto* d = now.value.drawing()) {
+            draw_value(now.value, 4 * s, ImGui::GetContentRegionAvail().x);  // as wide as it will go
+            svg_saver(**d, "drawing");
+        }
 
         // 3. What's inside it. Hold on to the click until the loop is over, since
         //    going deeper changes the list we're reading.

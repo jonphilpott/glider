@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
+#include <filesystem>
 
 #include "box.hpp"
+#include "imgui_stdlib.h"
 #include "theme.hpp"
 
 // -------------------------------------------------------------- reading ---
@@ -273,4 +276,57 @@ void paint_drawing(const Drawing& drawing, ImVec2 at, float zoom) {
     Painter painter{draw, at, zoom};
     for (const Shape& s : drawing.shapes) painter.paint(s);
     draw->PopClipRect();
+}
+
+// -------------------------------------------------------------- saving ---
+
+std::string save_svg(const Drawing& drawing, const std::string& file) {
+    static SCM saver = scheme_procedure("glider-save-svg");
+    TimeLimit limit(5000);  // a drawing of 200,000 shapes takes a while to write out
+    return from_scheme_text(scm_car(scm_call_2(saver, drawing.original.get(), to_scheme_text(file))));
+}
+
+static bool exists(const std::string& file) {
+    std::error_code ec;  // asking this way means it can't throw
+    return std::filesystem::exists(file, ec);
+}
+
+// "view-1" becomes drawings/view-1.svg, or drawings/view-1-2.svg if that's taken, and so on.
+static std::string unused_name(const std::string& name) {
+    std::string clean;
+    for (char c : name) clean += std::isalnum((unsigned char)c) || c == '-' || c == '_' ? c : '-';
+    std::string file = "drawings/" + clean + ".svg";
+    for (int i = 2; exists(file); ++i) file = "drawings/" + clean + "-" + std::to_string(i) + ".svg";
+    return file;
+}
+
+void svg_saver(const Drawing& drawing, const std::string& name) {
+    // There's only ever one of these on show, so it can remember what's typed itself.
+    static std::string suggested_for, file, message;
+    static int last_frame = -1;
+    const int frame = ImGui::GetFrameCount();
+    if (suggested_for != name || last_frame < frame - 1) {  // it has just appeared
+        suggested_for = name;
+        file = unused_name(name);
+        message.clear();
+    }
+    last_frame = frame;
+
+    ImGui::PushID("svg");
+    const float width = 200 * ui_scale();
+    ImGui::SetNextItemWidth(width);
+    const bool enter = ImGui::InputText("##file", &file, ImGuiInputTextFlags_EnterReturnsTrue);
+    underline(width);
+    ImGui::SameLine();
+    const std::string whole = file.size() > 4 && file.compare(file.size() - 4, 4, ".svg") == 0 ? file : file + ".svg";
+    // Say so before writing over something. Enter alone won't do it.
+    const bool taken = exists(whole);
+    const bool pressed = pill(taken ? "Replace SVG" : "Save SVG");
+    if ((pressed || (enter && !taken)) && !file.empty()) {
+        std::string error = save_svg(drawing, whole);
+        message = error.empty() ? "Saved " + whole : error;
+        if (error.empty()) file = unused_name(name);  // ready for the next one
+    }
+    if (!message.empty()) ImGui::TextDisabled("%s", message.c_str());
+    ImGui::PopID();
 }

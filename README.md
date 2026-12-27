@@ -84,8 +84,8 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - **Right-click a notebook or note** on the canvas to choose its paper: white, yellow,
   green, pink or blue.
 - **Escape** stops editing, and keeps what you've written.
-- Opening a patch never runs its Scheme: you're asked first. Then definitions, live cells
-  and cells with controls run, but the rest keep their old answers.
+- Opening a patch never runs the Scheme inside it until you press **Run**. Then
+  definitions, live cells and cells with controls run, but the rest keep their old answers.
 
 ## The listener panel
 
@@ -194,6 +194,11 @@ in a Scheme box uses the same commands, without the `draw`.
   colour is `ink`, `grey` or `paper`, which follow dark mode, or `(rgb r g b [a])` or
   `(hsv h s v [a])`, with every part from 0 to 1.
 - Helpers: `lerp`, `remap`, `dist`, `clamp`, `pi`, `tau`.
+- **Saving as SVG**: right-click a box that's showing or sending a drawing, or click a
+  drawing in a notebook to inspect it. Files go in `drawings/` unless you type somewhere
+  else. Or in Scheme: `(save-svg drawing "flower.svg")`. Curves are saved as real curves.
+  Ink is always dark in a file, even in dark mode, and the background is clear unless you
+  use `background`.
 - **Angles are in radians**, as in Processing, phosphor and Scheme's own `sin`. luaplot's
   are in degrees: use `(rotate (deg 45))`.
 
@@ -256,7 +261,7 @@ in a Scheme box uses the same commands, without the `draw`.
 5. Proper sound, built from the DSP parts in the partials library. A `signal` wire type
    carries audio, separately from `any`, and Scheme never runs on the audio thread.
 6. Drawing (the commands are done; the rest is below)
-7. Whatever takes our fancy (camera, MIDI)
+7. Whatever takes our fancy (camera, MIDI, talking to an Arduino over serial)
 
 We began with s7 and changed to Guile 3.0: it was four times faster at Life written in
 plain Scheme, and s7 couldn't interrupt some endless loops.
@@ -265,9 +270,6 @@ plain Scheme, and s7 couldn't interrupt some endless loops.
 
 The commands are done (see "Drawing" above). Still to come:
 
-- Saving a drawing as SVG, and later sending it to the plotter.
-- Trails and feedback need remembered pixels, which a list of shapes can't give. That
-  will be a separate canvas box. Shaders are a further step.
 - Noise and flow fields, as in luaplot.
 
 ## Outside code
