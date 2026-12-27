@@ -5,3 +5,7 @@
 # Remember this machine's light/dark choice and interface size.
 /.glider-dark
 /.glider-scale
+
+# What Glider makes when you ask it to.
+/recordings/
+/pictures/

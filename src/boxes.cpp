@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ctime>
 #include <random>
 
 #include "audio.hpp"
 #include "box.hpp"
+#include "controls.hpp"
 #include "drawing.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -29,6 +31,13 @@ bool valid_library_name(const std::string& name) {
     for (unsigned char c : name)
         if (!std::isalnum(c) && c != '-' && c != '_' && c != ' ') return false;
     return !name.empty();
+}
+
+std::string time_stamp() {
+    const std::time_t now = std::time(nullptr);
+    char text[32];
+    std::strftime(text, sizeof text, "%Y-%m-%d-%H%M%S", std::localtime(&now));
+    return text;
 }
 
 // ---------------------------------------------------------------- widgets ---
@@ -361,37 +370,60 @@ static std::unique_ptr<Box> create() {
     return std::make_unique<T>();
 }
 
-// To add a box, add one line here. (Those that make sound are listed in synth.cpp.)
-static const std::pair<const char*, std::unique_ptr<Box> (*)()> registry[] = {
-    {"button", create<ButtonBox>}, {"number", create<NumberBox>}, {"clock", create<ClockBox>},
-    {"counter", create<CounterBox>}, {"add", create<AddBox>},     {"noise", create<NoiseBox>},
-    {"view", create<ViewBox>},     {"patch", create<PatchBox>},   {"in", create<InBox>},
-    {"out", create<OutBox>},       {"param", create<ParamBox>},   {"beep", create<BeepBox>},
-    {"notebook", create<NotebookBox>}, {"note", create<NoteBox>}, {"mtof", create<MtofBox>},
+// To add a box, add one line here. (Sliders and
+// so on are listed in controls.cpp, and those that make sound in synth.cpp.) The
+// menu shows the groups in the order they first appear.
+static const BoxKind registry[] = {
+    {"button", create<ButtonBox>, "control"},   {"number", create<NumberBox>, "control"},
+    {"clock", create<ClockBox>, "time"},        {"counter", create<CounterBox>, "time"},
+    {"add", create<AddBox>, "values"},          {"mtof", create<MtofBox>, "values"},
+    {"noise", create<NoiseBox>, "values"},      {"view", create<ViewBox>, "values"},
+    {"notebook", create<NotebookBox>, "pages"}, {"note", create<NoteBox>, "pages"},
+    {"patch", create<PatchBox>, "patches"},     {"in", create<InBox>, "patches"},
+    {"out", create<OutBox>, "patches"},         {"param", create<ParamBox>, "patches"},
+    {"beep", create<BeepBox>, "sound: sources"},
 };
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {
-    for (auto& entry : registry) {
-        if (type_name == entry.first) {
-            auto box = entry.second();
-            box->type_name = type_name;
-            return box;
-        }
-    }
-    for (auto& entry : sound_boxes())
-        if (type_name == entry.first) {
-            auto box = entry.second();
-            box->type_name = type_name;
-            return box;
-        }
+    // Boxes that have been renamed. Old patches still open, and are saved with the new name.
+    static const std::map<std::string, std::string> renamed = {{"gain", "*~"}, {"synth", "play"}};
+    auto now = renamed.find(type_name);
+    const std::string& name = now == renamed.end() ? type_name : now->second;
+
+    auto make = [&](const BoxKind& kind) {
+        auto box = kind.make();
+        box->type_name = name;
+        return box;
+    };
+    for (const BoxKind& kind : registry)
+        if (name == kind.name) return make(kind);
+    for (const BoxKind& kind : control_boxes())
+        if (name == kind.name) return make(kind);
+    for (const BoxKind& kind : sound_boxes())
+        if (name == kind.name) return make(kind);
     return nullptr;
+}
+
+const std::vector<std::pair<std::string, std::vector<std::string>>>& box_groups() {
+    static const auto groups = [] {
+        std::vector<std::pair<std::string, std::vector<std::string>>> all;
+        auto add = [&](const BoxKind& kind) {
+            auto at = std::find_if(all.begin(), all.end(), [&](auto& g) { return g.first == kind.group; });
+            if (at == all.end()) at = all.insert(all.end(), {kind.group, {}});
+            at->second.push_back(kind.name);
+        };
+        for (const BoxKind& kind : registry) add(kind);
+        for (const BoxKind& kind : control_boxes()) add(kind);
+        for (const BoxKind& kind : sound_boxes()) add(kind);
+        return all;
+    }();
+    return groups;
 }
 
 const std::vector<std::string>& box_types() {
     static const std::vector<std::string> names = [] {
         std::vector<std::string> n;
-        for (auto& entry : registry) n.push_back(entry.first);
-        for (auto& entry : sound_boxes()) n.push_back(entry.first);
+        for (auto& group : box_groups()) n.insert(n.end(), group.second.begin(), group.second.end());
         return n;
     }();
     return names;

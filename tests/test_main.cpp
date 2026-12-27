@@ -2,9 +2,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <set>
 #include <sstream>
 
 #include "app.hpp"
@@ -647,7 +649,7 @@ static void test_supplied_boxes() {
     button->fire = true;
     d.step(1.2);
     CHECK(cells() == grid->cells);
-    for (Box* b : {life, scan, sequencer, slider}) CHECK(problem(b).empty());
+    for (Box* b : {life, scan, sequencer}) CHECK(problem(b).empty());
 }
 
 // ---------------------------------------------------------------- listeners ---
@@ -696,6 +698,486 @@ static void test_everything_is_documented() {
     SCM missing = scm_call_0(listener_procedure("glider-undocumented"));
     if (!scm_is_null(missing)) { scm_display(missing, scm_current_output_port()); scm_newline(scm_current_output_port()); }
     CHECK(scm_is_null(missing));
+}
+
+// ------------------------------------------------------- notebooks as boxes ---
+
+static NotebookBox* put_notebook(Document& d);
+static NotebookBox* page_called(Document& d, const char* name) { return dynamic_cast<NotebookBox*>(d.root->find_named(name)); }
+
+// Change a cell and run it again, as if with Shift+Enter.
+static void rewrite(NotebookBox* n, const std::string& code) {
+    for (Cell& c : n->cells)
+        if (!c.text && (c.declares || c.entry.source.find("(box") != std::string::npos)) {
+            c.entry.source = code;
+            c.wanted = n->fire = true;
+            return;
+        }
+}
+
+static void test_pages_as_boxes() {
+    const std::string code =
+        "\n (doc \"Adds up.\")\n (in x number \"a number\")\n (in out-loud bang \"say it again\")\n"
+        " (out sum number event \"so far\")\n (setting by 1 \"multiplied by this\")\n (state total 0)\n"
+        " (on x (set! total (+ total (* by x))) (emit sum total))";
+    Document d("library");
+    double now = 0;
+    auto step = [&] { d.step(now += 0.1); d.checkpoint(); };
+    NotebookBox* n = put_notebook(d);
+    n->name = "adder";
+    Box* source = put(*d.root, "number");
+    auto* r = static_cast<Recorder*>(d.root->add(std::make_unique<Recorder>()));
+    d.changed(*d.root);
+    step();
+
+    // 1. Running the cell gives the page ports and settings, as well as its own.
+    n->type(code);
+    step();
+    CHECK(n->is_box() && n->about == "Adds up." && n->cells[0].entry.error.empty());
+    CHECK(n->inputs.size() == 2 && n->outputs.size() == 1 && n->num("by") == 1);
+    CHECK(d.root->connect({source->id, 0, n->id, in_key(n, "x")}));
+    CHECK(d.root->connect({n->id, out_key(n, "sum"), r->id, 0}));
+    *source->setting("value") = 5.0;
+    d.changed(*d.root);
+    source->fire = true;
+    step();
+    step();
+    const double first = r->got.back();
+    CHECK(first == 5);
+
+    // 2. Its settings work, and new code keeps the total, the setting and the wires.
+    *n->setting("by") = 10.0;
+    n->fire = source->fire = true;
+    step();
+    CHECK(r->got.back() == first + 50);
+    std::string newer = code;
+    newer.replace(newer.find("(emit sum total)"), 16, "(emit sum (- total))");
+    rewrite(n, newer);
+    step();
+    source->fire = true;
+    step();
+    CHECK(r->got.back() == -(first + 100) && n->num("by") == 10 && d.root->wires.size() == 2);
+
+    // 3. A mistake is reported, and the last version carries on.
+    rewrite(n, "(in x number) (on y 1)");
+    step();
+    CHECK(has(n->problem(), "not an input") && n->is_box() && d.root->wires.size() == 2);
+    rewrite(n, "(setting width 5)");
+    step();
+    CHECK(has(n->problem(), "every notebook has a setting called width") && n->num("width") == 300);
+    // One that goes wrong as it runs says on which line.
+    rewrite(n, "\n (in x number)\n (out sum number event)\n (on x\n  (car x))");
+    step();
+    source->fire = true;
+    step();
+    CHECK(has(n->problem(), "line 5"));
+    rewrite(n, code);
+    step();
+    CHECK(n->problem().empty() && n->cells[0].entry.error.empty());
+
+    // 4. Losing a port loses its wire.
+    std::string without = code;
+    without.replace(without.find("(emit sum total)"), 16, "1");
+    without.replace(without.find("(out sum number event \"so far\")"), 31, "");
+    rewrite(n, without);
+    step();
+    step();
+    CHECK(d.root->wires.size() == 1 && n->outputs.size() == 1 && n->outputs[0].key == 0);
+    rewrite(n, code);
+    step();
+    d.root->connect({n->id, out_key(n, "sum"), r->id, 0});
+    d.changed(*d.root);
+    step();
+
+    *n->setting("by") = 10.0;  // the setting went too, when the code didn't have it
+    n->fire = true;
+    step();
+
+    // 5. Save and open. Before Run, nothing runs, but every wire and setting is there.
+    CHECK(d.save("build/box-page.glider"));
+    {
+        Document e("library");
+        CHECK(e.open("build/box-page.glider") && e.code_waiting() && e.root->wires.size() == 2);
+        NotebookBox* m = page_called(e, "adder");
+        CHECK(!m->is_box() && m->num("by") == 10 && m->inputs.size() == 2);
+        for (int i = 0; i < 3; ++i) e.step(i);
+        CHECK(!m->is_box());
+        e.allow_code();
+        e.step(4);
+        e.step(5);
+        CHECK(m->is_box() && m->num("by") == 10 && !e.dirty);
+    }
+
+    // 6. Turn the cell into something else, and it's a plain notebook again.
+    rewrite(n, "(+ 1 2)");
+    step();
+    step();
+    CHECK(!n->is_box() && n->inputs.size() == 1 && n->settings.size() == 6 && n->unit == nullptr);
+
+    // 7. A box can wake itself, though a cell can't.
+    r->got.clear();
+    n->type("(out tick number event) (state n 0) (on-wake (set! n (+ n 1)) (emit tick n) (wake-in 0.1))");
+    step();
+    n->type("(on-start (wake-in 0.1))");  // written later, but still a start
+    step();
+    step();
+    CHECK(d.root->connect({n->id, out_key(n, "tick"), r->id, 0}));
+    d.changed(*d.root);
+    for (int i = 0; i < 10; ++i) step();
+    CHECK(r->got.size() >= 8);
+
+    // 8. The page follows a slider above, without being live.
+    NotebookBox* live = put_notebook(d);
+    d.changed(*d.root);
+    live->type("(define times (slider 1 9 2))");
+    step();
+    live->type("(in x number) (out y number) (on x (emit y (* x times)))");
+    step();
+    CHECK(live->is_box() && live->cells[1].entry.error.empty() && live->problem().empty());
+    auto answer = [&] {
+        d.evaluate(*d.root, "(send '" + live->name + " 'x 10)");
+        step();
+        step();
+        auto it = live->last_out.find(out_key(live, "y"));
+        return it == live->last_out.end() ? 0 : *it->second.number();
+    };
+    CHECK(answer() == 20);
+    live->cells[0].positions = {5};
+    live->cells[0].wanted = live->fire = true;
+    step();
+    CHECK(answer() == 50);
+}
+
+// Undo, with the page on the screen as it would be.
+static void test_box_page_undo() {
+    Document d("library");
+    double now = 0;
+    auto step = [&] { d.step(now += 0.1); };
+    NotebookBox* n = put_notebook(d);
+    n->name = "page";
+    Box* source = put(*d.root, "number");
+    d.changed(*d.root);
+    step();
+    n->type("(in x number) (out y number) (setting by 2) (on x (emit y (* by x)))");
+    step();
+    d.root->connect({source->id, 0, n->id, in_key(n, "x")});
+    d.changed(*d.root);
+    step();
+    d.checkpoint();
+    // Delete the whole page, and bring it back.
+    d.root->remove(n->id);
+    d.changed(*d.root);
+    step();
+    CHECK(d.undo());
+    for (int i = 0; i < 3; ++i) step();
+    n = page_called(d, "page");
+    CHECK(n && n->is_box() && d.root->wires.size() == 1);
+    // Delete only the cell. The ports and wire go, and undo returns them.
+    CHECK(d.evaluate(*d.root, "(set 'page 'cells \"\")").error.empty());
+    for (int i = 0; i < 3; ++i) step();
+    CHECK(!n->is_box() && n->inputs.size() == 1 && d.root->wires.empty());
+    while (d.can_undo() && d.root->wires.empty()) d.undo();
+    for (int i = 0; i < 3; ++i) step();
+    n = page_called(d, "page");
+    CHECK(n && n->is_box() && n->inputs.size() == 1 && d.root->wires.size() == 1 && n->num("by") == 2);
+}
+
+// To the library and back, and changing code that's in there, all without another editor.
+static void test_library_code() {
+    const std::string folder = "build/test-code";
+    std::filesystem::remove_all(folder);
+    Document d(folder);
+    double now = 0;
+    auto step = [&] { d.step(now += 0.1); };
+    NotebookBox* n = put_notebook(d);
+    d.changed(*d.root);
+    step();
+    n->type("(define (twice x) (* 2 x))");
+    n->type("(+ 1 1)");
+    n->type("(doc \"Doubles.\")\n(in x number \"it\") (out y number \"twice it\")\n(setting plus 0 \"and this\")");
+    n->type(";; This is it.\n(on x (emit y (+ plus (twice x))))\n(+ 1 1)");
+    step();
+    CHECK(n->is_box());
+    CHECK(d.save_to_library(*n, "double") && !d.save_to_library(*n, "double") && !d.save_to_library(*n, "slider") && !d.save_to_library(*n, "../x"));
+    CHECK(d.script_names() == std::vector<std::string>{"double"} && d.about_type("double") == "Doubles.");
+    std::string text;
+    CHECK(d.read_code("double", text) && has(text, "(define (twice") && has(text, "\n\n;; This is it.\n(on x") && !has(text, "(box") && !has(text, "(+ 1 1)"));
+    CHECK(!d.read_code("../../README", text));
+
+    Box* source = put(*d.root, "number");
+    Box* b = put(d, "double");
+    CHECK(problem(b).empty());
+    d.root->connect({source->id, 0, b->id, in_key(b, "x")});
+    *b->setting("plus") = 3.0;
+    *source->setting("value") = 10.0;
+    d.changed(*d.root);
+    step();
+    step();
+    CHECK(*b->last_out[out_key(b, "y")].number() == 23);
+    // Change its code here.
+    CHECK(d.read_code("double", text));
+    text.replace(text.find("(* 2 x)"), 7, "(* 3 x)");
+    CHECK(d.write_code("double", text).empty());
+    step();
+    source->fire = true;
+    step();
+    CHECK(*b->last_out[out_key(b, "y")].number() == 33);
+    CHECK(d.write_code("double", "(in (").empty());
+    step();
+    CHECK(!d.code_error("double").empty());
+    CHECK(d.write_code("double", text).empty());
+    step();
+    CHECK(d.code_error("double").empty());
+
+    // Bring it into the patch: the same box, with the same wires and settings.
+    const int id = b->id;
+    d.checkpoint();
+    NotebookBox* page = d.bring_code_in(*d.root, *static_cast<ScriptBox*>(b));
+    CHECK(page && page->id == id && d.root->wires.size() == 1 && page->num("plus") == 3);
+    for (int i = 0; i < 3; ++i) step();
+    source->fire = true;
+    step();
+    CHECK(page->is_box() && *page->last_out[out_key(page, "y")].number() == 33 && page->cells.size() == 3);
+    // Its page would make the very same file.
+    CHECK(page->library_text() == text);
+    CHECK(d.undo());
+    CHECK(dynamic_cast<ScriptBox*>(d.root->find(id)));
+}
+
+// A page's cells share everything: ports, settings and states are ordinary names.
+static void test_page_cells() {
+    Document d("library");
+    double now = 0;
+    auto step = [&] { d.step(now += 0.1); d.checkpoint(); };
+    NotebookBox* n = put_notebook(d);
+    n->name = "page";
+    d.changed(*d.root);
+    step();
+    auto type = [&](const char* code) -> Cell& {
+        n->type(code);
+        step();
+        step();
+        size_t i = n->cells.size() - 1;
+        while (i && n->cells[i].entry.source != code) --i;
+        return n->cells[i];
+    };
+    auto edit = [&](const char* old, const char* code) -> Cell& {
+        for (Cell& c : n->cells)
+            if (c.entry.source == old) {
+                c.entry.source = code;
+                c.wanted = n->fire = true;
+                step();
+                step();
+                return *std::find_if(n->cells.begin(), n->cells.end(), [&](Cell& k) { return k.entry.source == code; });
+            }
+        CHECK(!"cell found");
+        return n->cells[0];
+    };
+    auto send = [&](const char* line) { CHECK(d.evaluate(*d.root, line).error.empty()); step(); step(); };
+    auto sent = [&](const char* port) {
+        auto it = n->last_out.find(out_key(n, port));
+        return it == n->last_out.end() || !it->second.number() ? -1 : *it->second.number();
+    };
+
+    // 1. A port at a time. A plain `in` or `out` stays until there's a declared one.
+    type("(in x number)");
+    CHECK(n->inputs.size() == 1 && n->inputs[0].name == "x" && n->outputs.size() == 1 && n->outputs[0].key == 0);
+    type("(out y number event)");
+    CHECK(n->outputs.size() == 1 && n->outputs[0].name == "y");
+    type("(state total 100)");
+    type("(on x (set! total (+ total x)) (emit y total))");
+    send("(send 'page 'x 5)");
+    CHECK(sent("y") == 105);
+
+    // 2. Other cells see it all, can change it, and can use the outputs.
+    CHECK(type("(list x total)").entry.result == "(5 105)");
+    type("(begin (set! total 7) (emit y 1))");
+    CHECK(sent("y") == 1);
+    send("(send 'page 'x 1)");
+    CHECK(sent("y") == 8);
+
+    // 3. New code keeps the state. Changing the state's own line starts it afresh.
+    edit("(on x (set! total (+ total x)) (emit y total))", "(on x (set! total (+ total (* 2 x))) (emit y total))");
+    send("(send 'page 'x 2)");
+    CHECK(sent("y") == 12);
+    edit("(state total 100)", "(state total 50)");
+    send("(send 'page 'x 3)");
+    CHECK(sent("y") == 56);
+
+    // 4. Each name belongs to one cell, and can't be both declared and defined.
+    CHECK(has(type("(out x number)").entry.error, "another cell on this page already has"));
+    CHECK(has(edit("(out x number)", "(define total 3)").entry.error, "use (set! total ...)"));
+    edit("(define total 3)", "'fine");
+    send("(send 'page 'x 0)");
+    CHECK(sent("y") == 56 && n->problem().empty());
+
+    // 5. Rename an input in one cell and then the other. In between, the cell that's wrong
+    //    says so, and the old version carries on.
+    edit("(in x number)", "(in pitch number)");
+    CHECK(has(n->problem(), "not an input") && n->is_box() && n->inputs[0].name == "x");
+    edit("(on x (set! total (+ total (* 2 x))) (emit y total))", "(on pitch (emit y (* 10 pitch)))");
+    CHECK(n->problem().empty() && n->inputs.size() == 1 && n->inputs[0].name == "pitch");
+    send("(send 'page 'pitch 4)");
+    CHECK(sent("y") == 40);
+    CHECK(has(edit("(list x total)", "(+ x 1)").entry.error, "nbound variable: x"));
+
+    // 6. A name given up goes back to what it meant before.
+    type("(setting length 3)");
+    CHECK(type("(+ length 1)").entry.result == "4");
+    edit("(setting length 3)", "'gone");
+    CHECK(type("(length '(1 2))").entry.result == "2");
+
+    // 7. A live cell runs when an input or a setting that it uses changes, even by way of
+    //    another cell.
+    type("(setting gain 2)");
+    type("(define (louder v) (* gain v))");
+    Cell& l = type("(louder pitch)");
+    CHECK(l.entry.result == "8");
+    l.entry.live = l.wanted = n->fire = true;
+    step();
+    auto live = [&] { return std::find_if(n->cells.begin(), n->cells.end(), [](Cell& c) { return c.entry.live; })->entry.result; };
+    send("(send 'page 'pitch 5)");
+    CHECK(live() == "10");
+    send("(set 'page 'gain 3)");
+    CHECK(live() == "15");
+
+    // 8. "Run all" starts again: states too.
+    edit("'gone", "(on-start (emit y 77))");
+    CHECK(sent("y") == 77);
+    type("(begin (set! total 9) (emit y 2))");
+    CHECK(sent("y") == 2);
+    edit("(begin (set! total 9) (emit y 2))", "total");
+    for (const char* unwanted : {"(begin (set! total 7) (emit y 1))", "(+ x 1)", "(+ length 1)"}) edit(unwanted, "0");
+    // (It doesn't matter if something fails on the way.)
+    edit("'fine", "(car 5)");
+    std::find_if(n->cells.begin(), n->cells.end(), [](Cell& c) { return c.entry.source == "total"; })->entry.source = "'after";
+    n->run_all();
+    step();
+    step();
+    for (Cell& c : n->cells) {
+        if (c.entry.source == "'after") CHECK(c.entry.result == "9");  // so this one wasn't run
+        else if (c.entry.error.empty() == (c.entry.source == "(car 5)")) {
+            std::printf("  %s: %s\n", c.entry.source.c_str(), c.entry.error.c_str());
+            CHECK(!"right about that cell");
+        }
+    }
+    CHECK(sent("y") == 77 && n->problem().empty());
+    CHECK(type("(+ 0 total)").entry.result == "50");
+    CHECK(live() == "15");  // it waited until the input was back
+
+    // 9. Folds are saved, and folding isn't running.
+    n->cells[1].folded = true;
+    n->cells[1].entry.result = "same";
+    n->type("'last");
+    step();
+    CHECK(has(n->str("cells"), "(folded (code \"(out y number event)\""));
+    CHECK(d.save("build/folds.glider"));
+    Document e("library");
+    CHECK(e.open("build/folds.glider"));
+    NotebookBox* m = page_called(e, "page");
+    CHECK(m->asleep() && m->cells[1].folded && !m->cells[0].folded && m->inputs[0].name == "pitch");
+
+    // 10. The words can't be used in the panel, and an old (box ...) can still be pasted in.
+    CHECK(has(d.evaluate(*d.root, "(state x 1)").error, "belongs in a notebook"));
+    NotebookBox* old = put_notebook(d);
+    d.changed(*d.root);
+    old->type("(box (in a number) (out b number) (define (half v) (/ v 2)) (on a (emit b (half a))))");
+    step();
+    step();
+    CHECK(old->is_box() && old->problem().empty() && old->inputs[0].name == "a");
+
+    // 11. A slider becomes a setting in the library. One that can't is refused.
+    NotebookBox* s = put_notebook(d);
+    d.changed(*d.root);
+    s->type("(define speed (slider 1 20 5))\n(define loud (toggle #t))\n(define kind (choice '(saw sine) 1))");
+    s->type("(out o any) (on-start (emit o (list speed loud kind)))");
+    step();
+    step();
+    CHECK(s->library_text() == "(setting speed 5)\n(define loud #t)\n(define kind (list-ref (quote (saw sine)) 1))\n\n"
+                               "(out o any) (on-start (emit o (list speed loud kind)))\n");
+    s->type("(define twice (* 2 (slider 1 5)))");
+    step();
+    bool refused = false;
+    try {
+        s->library_text();
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+static void test_controls() {
+    Document d("library");
+    Patch& p = *d.root;
+    double now = 0;
+    auto step = [&] { d.step(now += 0.1); };
+    auto sent = [](Box* b, int key = 0) { auto* n = b->last_out[key].number(); return n ? *n : -999; };
+
+    // A slider keeps to its range and its steps, whichever way round the ends are.
+    Box* source = put(p, "number");
+    Box* slider = put(p, "slider");
+    Box* knob = put(p, "knob");
+    p.connect({source->id, 0, slider->id, 0});
+    p.connect({slider->id, 0, knob->id, 0});
+    *slider->setting("low") = 10.0;
+    *slider->setting("high") = 20.0;
+    *slider->setting("step") = 2.5;
+    *knob->setting("low") = 100.0;
+    *knob->setting("high") = -100.0;
+    d.changed(p);
+    for (auto& t : std::vector<std::pair<double, double>>{{13, 12.5}, {99, 20}, {-5, 10}}) {
+        *source->setting("value") = t.first;
+        source->fire = true;
+        step();
+        CHECK(sent(slider) == t.second && slider->num("value") == t.second && sent(knob) == t.second);
+    }
+
+    // A toggle: numbers set it, and bangs flip it.
+    Box* toggle = put(p, "toggle");
+    Box* button = put(p, "button");
+    p.connect({button->id, 0, toggle->id, 0});
+    d.changed(p);
+    step();
+    CHECK(sent(toggle) == 0);
+    for (double want : {1, 0, 1}) {
+        button->fire = true;
+        step();
+        CHECK(sent(toggle) == want);
+    }
+
+    // A menu sends numbers as numbers and words as words.
+    Box* menu = put(p, "menu");
+    *menu->setting("options") = std::string(" saw, 440 ,two words,, -3");
+    *menu->setting("position") = 1.0;
+    d.changed(p);
+    menu->fire = true;
+    step();
+    CHECK(sent(menu) == 440 && sent(menu, 1) == 1);
+    d.evaluate(p, "(send '" + menu->name + " 'set \"two words\")");
+    step();
+    CHECK(menu->last_out[0].text() && *menu->last_out[0].text() == "two words" && sent(menu, 1) == 2);
+    d.evaluate(p, "(send '" + menu->name + " 'set 99)");
+    step();
+    CHECK(sent(menu) == -3);
+    *menu->setting("options") = std::string(" , ");
+    menu->fire = true;
+    step();
+
+    Box* pad = put(p, "pad");
+    *pad->setting("right") = 50.0;
+    *pad->setting("x") = 80.0;
+    d.changed(p);
+    pad->fire = true;
+    step();
+    CHECK(sent(pad, 0) == 50 && sent(pad, 1) == 0.5);
+
+    // Patches from when the slider was written in Scheme, with its ports by name.
+    std::ofstream("build/old-slider.glider") << "(patch (box 1 \"slider\" (at 0 0) (set \"at\" 0.25) (set \"low\" 40) (set \"high\" 80))"
+                                                " (box 2 \"view\" (at 0 90)) (wire 1 \"value\" 2 0))";
+    CHECK(d.open("build/old-slider.glider") && d.error.empty() && d.root->wires.size() == 1);
+    step();
+    step();
+    CHECK(held(d.root->find(2)) == 50);
 }
 
 static void test_syntax() {
@@ -1084,7 +1566,7 @@ static void test_panel() {
     says("(apropos \"grid\")", "scan");
     says("(apropos \"grid\")", "neighbours");
     says("(apropos \"xyzzy\")", "nothing mentions");
-    says("(source 'slider)", "(doc \"A slider.");
+    says("(source 'scan)", "(doc \"");
     says("(help)", "apropos");
     CHECK(has(run("(source 'clock)").error, "boxes.cpp"));
     CHECK(has(run("(describe 'xyzzy)").error, "apropos"));
@@ -1103,6 +1585,29 @@ static void test_panel() {
 // We draw Scheme's letters ourselves, on top of a field where ImGui's are invisible. If the
 // two disagree about where a letter goes, the cursor appears in the wrong place. So draw
 // the same words both ways and compare the corners of every letter.
+// Fonts that share a sentence must have letters as tall as each other, on the same line.
+static void test_fonts_match() {
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().DisplaySize = ImVec2(800, 600);
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    load_fonts();
+    ImGui::NewFrame();
+    for (float size : {11.0f, 13.0f, 14.0f, 16.0f, 18.0f, 20.0f, 23.0f, 28.0f, 40.0f}) {
+        const ImFontGlyph x = *fonts().sans->GetFontBaked(size)->FindGlyph('x');
+        for (ImFont* font : {fonts().italic, fonts().bold, fonts().mono}) {
+            // The same baseline, and the top of the x within a pixel. (Not the bottom: an italic x
+            // has curly feet, which dip a little below the line.)
+            ImFontBaked* baked = font->GetFontBaked(size);
+            CHECK(baked->Ascent == fonts().sans->GetFontBaked(size)->Ascent);
+            CHECK(std::fabs(baked->FindGlyph('x')->Y0 - x.Y0) <= 1);
+        }
+    }
+    ImGui::EndFrame();
+    ImGui::DestroyContext();
+    fonts() = {};
+}
+
 static void test_letters_line_up() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1312,10 +1817,10 @@ static void test_drawing() {
 static double pretend_time = 1000;
 
 struct Studio {
-    Document d{"library"};
+    Document d;
     Patch& p = *d.root;
     std::vector<float> left, right;
-    Studio() { audio().clock = [] { return pretend_time; }; }
+    explicit Studio(const std::string& library = "library") : d(library) { audio().clock = [] { return pretend_time; }; }
     ~Studio() {  // let everything fade, so that the next test starts in silence
         d.clear();
         play(0.3);
@@ -1455,7 +1960,7 @@ static void test_sound_engine() {
     {
         Studio s;
         Box* wobble = s.add("osc", {{"freq", 5.0}});
-        Box* depth = s.add("gain", {{"gain", 100.0}});
+        Box* depth = s.add("*~", {{"gain", 100.0}});
         Box* osc = s.add("osc", {{"freq", 1000.0}});
         Box* speaker = s.add("speaker", {{"volume", 0.5}});
         s.wire(wobble, 0, depth, 0);
@@ -1469,7 +1974,7 @@ static void test_sound_engine() {
     {
         Studio s;
         Box* osc = s.add("osc");
-        Box* gain = s.add("gain", {{"gain", 0.5}});
+        Box* gain = s.add("*~", {{"gain", 0.5}});
         Box* env = s.add("envelope", {{"attack", 0.01}, {"decay", 0.05}, {"sustain", 0.5}, {"release", 0.05}});
         Box* key = s.add("number", {{"value", 0.0}});
         Box* speaker = s.add("speaker", {{"volume", 1.0}});
@@ -1507,7 +2012,7 @@ static void test_sound_engine() {
         Box* kick = s.add("kick");
         Box* clock = s.add("clock", {{"seconds", 0.2}});
         Box* mix = s.add("mix");
-        Box* gain = s.add("gain", {{"gain", 0.9}});
+        Box* gain = s.add("*~", {{"gain", 0.9}});
         Box* speaker = s.add("speaker", {{"volume", 1.0}});
         s.wire(clock, 0, kick, 0);
         s.wire(kick, 0, mix, 0);
@@ -1527,7 +2032,7 @@ static void test_sound_engine() {
         s.play(0.5);
         CHECK(s.peak() > 0.05 && s.peak() < 0.9);  // recovered
         // A box plugged into itself.
-        Box* itself = s.add("gain", {{"gain", 0.5}});
+        Box* itself = s.add("*~", {{"gain", 0.5}});
         CHECK(s.wire(itself, 0, itself, 0));
         s.play(0.1);
     }
@@ -1544,7 +2049,7 @@ static void test_sound_engine() {
         auto* pb = static_cast<PatchBox*>(s.add("patch"));
         Patch& in = *pb->contents;
         Box* a = put(in, "in");
-        Box* g = put(in, "gain");
+        Box* g = put(in, "*~");
         Box* z = put(in, "out");
         CHECK(in.connect({a->id, 0, g->id, 0}) && in.connect({g->id, 0, z->id, 0}));
         s.d.changed(in);
@@ -1583,7 +2088,7 @@ static void test_sound_engine() {
 // Sounds described in Scheme, and the synth box that plays them.
 static void test_synth() {
     auto stereo_synth = [](Studio& s) {
-        Box* synth = s.add("synth");
+        Box* synth = s.add("play");
         Box* speaker = s.add("speaker", {{"volume", 1.0}});
         s.wire(synth, 0, speaker, 0);
         s.wire(synth, 1, speaker, 1);
@@ -1616,14 +2121,14 @@ static void test_synth() {
         // A part added in front. That fades across.
         page->type("(clip~ (filter~ (*~ 0.5 (osc~ 400)) 5000))");
         s.play(0.2);
-        CHECK(s.jump() < 0.08 && units().size() == 4);
+        CHECK(s.jump() < 0.08 && units().size() == 5);
         s.play(0.5);
         CHECK(s.strength(400) > 0.25);
         // Things that aren't sounds are ignored, and mistakes leave the sound as it was.
         page->type("5");
         page->type("(osc~ 100 #:shape 'wobbly)");
         s.play(0.3);
-        CHECK(s.strength(400) > 0.25 && units().size() == 4);
+        CHECK(s.strength(400) > 0.25 && units().size() == 5);
         // Stereo.
         page->type("(stereo~ (*~ 0.5 (osc~ 300)) (*~ 0.5 (osc~ 500)))");
         s.play(0.2);
@@ -1734,7 +2239,101 @@ static void test_synth() {
         CHECK(has(says("(filter~ (osc~ 1) (list 1 2))"), "cutoff should be") && has(says("(filter~ (osc~ 1) '(1 2))"), "should be a number or a sound"));
         CHECK(has(says("(pan~ (osc~ 1) 0.5)"), "stereo"));
     }
-    // 5. The drone.
+    // 5. Arithmetic, as boxes and as Scheme, which must agree.
+    {
+        // Send steady values through, by way of the Scheme versions, and read the result.
+        // The speakers' output has steady values taken out, so look at a unit's instead.
+        struct Probe : Unit {
+            float got[2] = {};
+            Probe() : Unit({{}, {}}, 0) {}
+            void process(const Sound& s) override { got[0] = s.in[0][s.count - 1], got[1] = s.in[1][s.count - 1]; }
+        };
+        auto reads = [&](const char* text, double left, double right) {
+            Studio s;
+            auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+            Box* play = s.add("play");
+            s.wire(page, 0, play, 0);
+            page->type(text);
+            s.play(0.3);
+            std::vector<UnitPtr> units;
+            std::vector<Connection> wires;
+            play->inner_sounds(units, wires);
+            auto probe = std::make_shared<Probe>();
+            units.push_back(play->unit);
+            units.push_back(probe);
+            wires.push_back({play->unit, 0, probe, 0});
+            wires.push_back({play->unit, 1, probe, 1});
+            audio().connect(units, wires);
+            float some[9600];
+            audio().render(some, 4800);
+            const bool ok = std::fabs(probe->got[0] - left) < 0.001 && std::fabs(probe->got[1] - right) < 0.001;
+            if (!ok) std::printf("  %s gave %g %g\n", text, probe->got[0], probe->got[1]);
+            return ok;
+        };
+        // (+~ 3 (*~ 0 noise)) is a steady 3, made of sound.
+        CHECK(reads("(+~ 1 (+~ 3 (*~ 0 (noise~))))", 4, 4));
+        CHECK(reads("(-~ (+~ 3 (*~ 0 (noise~))) 1)", 2, 2));
+        CHECK(reads("(-~ 10 (+~ 3 (*~ 0 (noise~))))", 7, 7));
+        CHECK(reads("(*~ 2 (+~ 3 (*~ 0 (noise~))) (+~ 5 (*~ 0 (noise~))))", 30, 30));
+        CHECK(reads("(scale~ (*~ 0 (noise~)) 200 1000)", 600, 600));
+        CHECK(reads("(limit~ (+~ 3 (*~ 0 (noise~))) -1 1)", 1, 1));
+        CHECK(reads("(crossfade~ (+~ 3 (*~ 0 (noise~))) 0 0.0)", 3, 3));
+        CHECK(reads("(crossfade~ (+~ 3 (*~ 0 (noise~))) 7 1)", 7, 7));
+        CHECK(reads("(smooth~ (+~ 3 (*~ 0 (noise~))) 0.01)", 3, 3));
+        CHECK(reads("(pan~ (+~ 3 (*~ 0 (noise~))) (+~ -1 (*~ 0 (noise~))))", 3 * std::sqrt(2), 0));
+        CHECK(reads("(pan~ (stereo~ 3 5) (+~ 0 (*~ 0 (noise~))))", 3, 5));
+        CHECK(reads("(+~ pitch~ gate~)", 220, 220));
+    }
+    // The boxes, and a note gliding.
+    {
+        Studio s;
+        Box* a = s.add("osc", {{"freq", 300.0}});
+        Box* minus = s.add("-~");
+        Box* plus = s.add("+~");
+        Box* times = s.add("*~", {{"gain", 0.5}});
+        Box* pan = s.add("pan", {{"position", -1.0}});
+        Box* speaker = s.add("speaker", {{"volume", 1.0}});
+        s.wire(a, 0, minus, 0);
+        s.wire(a, 0, plus, 0);
+        s.wire(plus, 0, times, 0);
+        s.wire(times, 0, pan, 0);
+        s.wire(pan, 0, speaker, 0);
+        s.wire(pan, 1, speaker, 1);
+        s.play(0.2);
+        s.play(0.5);
+        CHECK(std::fabs(s.strength(300) - 0.8 * 0.5 * std::sqrt(2)) < 0.05);
+        s.left = s.right;
+        CHECK(s.peak() < 0.001);
+        s.wire(a, 0, minus, 1);  // minus itself
+        s.p.disconnect({plus->id, 0, times->id, 0});
+        s.wire(minus, 0, times, 0);
+        s.play(0.2);
+        s.play(0.2);
+        CHECK(s.peak() < 0.001);
+    }
+    // 6. Boxes with new names still open under their old ones.
+    {
+        Document d("library");
+        CHECK(d.make_box("gain")->type_name == "*~" && d.make_box("synth")->type_name == "play");
+        std::set<std::string> once;
+        for (auto& group : box_groups())
+            for (auto& name : group.second) CHECK(once.insert(name).second);
+        CHECK(once.size() == box_types().size() && !once.count("gain"));
+    }
+    // 7. A notebook as an effect: sound goes in to `play`, and one side does for both.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        Box* synth = stereo_synth(s);
+        Box* a = s.add("osc", {{"freq", 300.0}});
+        s.wire(page, 0, synth, 0);
+        s.wire(a, 0, synth, 3);
+        page->type("(*~ 0.5 in~)");
+        s.play(0.2);
+        s.play(0.3);
+        CHECK(s.strength(300) > 0.3 && s.left == s.right);
+    }
+    // 8. The drone.
     {
         Studio s;
         CHECK(s.d.open("patches/drone.glider"));
@@ -1775,6 +2374,159 @@ static void test_synth() {
             if (!std::isfinite(x)) { CHECK(!"finite"); break; }
         s.d.root->remove(page->id);
     }
+}
+
+// Boxes with sound ports, written in Scheme.
+static void test_scheme_sound() {
+    // A folder of our own, as the other half of the tests may be running too.
+    const std::string folder = "build/test-sound-scripts";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    auto script = [&](const std::string& name, const std::string& text) { std::ofstream(folder + "/" + name + ".scm") << text; };
+    auto edit = [](Studio& s) {
+        s.play(0.6);  // the folder is only looked at now and then
+    };
+    script("tone", "(box (in freq signal 300 \"hz\") (in amount number 0.5) (out out signal) (out done bang)\n"
+                   " (setting octave 1) (state n 0) (on amount (set! n (+ n 1)) (emit done))\n"
+                   " (sound out (*~ amount (osc~ (*~ freq octave)))))");
+    script("both", "(box (in a signal) (in b signal) (out l signal) (out r signal) (sound (l r) (stereo~ b a)))");
+    script("tap", "(box (in hit signal) (out out signal) (sound out (kick~ hit)))");
+    Studio s(folder);
+    Box* tone = s.add("tone");
+    Box* both = s.add("both");
+    Box* speaker = s.add("speaker", {{"volume", 1.0}});
+    auto* r = static_cast<Recorder*>(s.p.add(std::make_unique<Recorder>()));
+    CHECK(s.wire(tone, 0, both, 0) && s.wire(both, 1, speaker, 0) && s.wire(both, 0, speaker, 1));
+    CHECK(s.wire(tone, 1, r, 0));
+    s.play(0.2);
+    s.play(0.4);
+    CHECK(s.strength(300) > 0.3);
+    s.left = s.right;
+    CHECK(s.peak() < 0.001);
+
+    // The knob, a number down a wire, a setting, and an ordinary input.
+    CHECK(tone->num("freq") == 300);
+    *tone->setting("freq") = 400.0;
+    tone->fire = true;
+    s.play(0.2);
+    CHECK(s.jump() < 0.05);
+    s.play(0.4);
+    CHECK(s.strength(400) > 0.3 && s.strength(300) < 0.01);
+    Box* number = s.add("number", {{"value", 500.0}});
+    CHECK(s.wire(number, 0, tone, 0));
+    s.play(0.2);
+    s.play(0.4);
+    CHECK(s.strength(500) > 0.3 && tone->num("freq") == 500);
+    *tone->setting("octave") = 2.0;
+    tone->fire = true;
+    s.play(0.2);
+    s.play(0.4);
+    CHECK(s.strength(1000) > 0.3 && r->got.empty());
+    Box* quiet = s.add("number", {{"value", 0.1}});
+    CHECK(s.wire(quiet, 0, tone, 1));
+    s.play(0.2);
+    s.play(0.4);
+    CHECK(s.strength(1000) > 0.05 && s.strength(1000) < 0.1 && r->got.size() == 1);
+
+    // Edit the file while it plays. A mistake changes nothing, and is explained.
+    const auto unit = tone->unit;
+    script("tone", "(box (in freq signal 300) (in amount number 0.5) (out out signal) (out done bang) (setting octave 1)\n"
+                   " (sound out (*~ 0.5 (osc~ (*~ 3 freq)))))");
+    edit(s);
+    CHECK(s.jump() < 0.1 && tone->unit == unit);
+    s.play(0.4);
+    CHECK(s.strength(1500) > 0.3);
+    script("tone", "(box (in freq signal 300) (in amount number 0.5) (out out signal) (out done bang) (setting octave 1)\n"
+                   " (sound out (*~ 0.5 (osc~ freq #:shape 'wobbly))))");
+    edit(s);
+    CHECK(s.strength(1500) > 0.3);
+    // New ports, which need a new player.
+    script("tone", "(box (in freq signal 300) (in extra signal) (in amount number 0.5) (out out signal) (out done bang) (setting octave 1)\n"
+                   " (sound out (*~ 0.5 (osc~ (+~ freq extra)))))");
+    edit(s);
+    s.play(0.4);
+    CHECK(s.strength(500) > 0.3 && tone->unit != unit);
+
+    // A bang at a signal input is one tap, not two, and not zero.
+    Box* tap = s.add("tap");
+    Box* button = s.add("button");
+    s.wire(button, 0, tap, 0);
+    s.p.remove(tone->id);
+    s.d.changed(s.p);
+    s.wire(tap, 0, speaker, 0);
+    s.play(0.3);
+    s.play(0.1);
+    CHECK(s.peak() < 0.001);
+    button->fire = true;
+    s.play(0.1);
+    CHECK(s.peak() > 0.2);
+    s.play(2);
+    s.play(0.1);
+    CHECK(s.peak() < 0.01);
+
+    // Mistakes that can be found while reading the file.
+    auto wrong = [&](const char* source, const char* expected) {
+        static int n = 0;
+        const std::string name = "wrong-" + std::to_string(++n);
+        script(name, source);
+        auto* b = dynamic_cast<ScriptBox*>(s.d.make_box(name).release());
+        std::unique_ptr<ScriptBox> keep(b);
+        const bool ok = b && has(b->script->error, expected);
+        if (!ok && b) std::printf("  %s: %s\n", source, b->script->error.c_str());
+        return ok;
+    };
+    CHECK(wrong("(box (out o number) (sound o (osc~ 1)))", "not a signal output"));
+    CHECK(wrong("(box (in i signal) (on i 5))", "flows all the time"));
+    CHECK(wrong("(box (in i signal \"x\" \"y\"))", "must be a number"));
+    CHECK(wrong("(box (out o signal) (sound (o) 5))", "should look like"));
+    // And those that can't.
+    auto fails = [&](const char* name, const char* source, const char* expected) {
+        script(name, source);
+        auto* b = static_cast<ScriptBox*>(s.add(name));
+        s.play(0.05);
+        const bool ok = has(b->problem(), expected);
+        if (!ok) std::printf("  %s: %s\n", source, b->problem().c_str());
+        return ok;
+    };
+    CHECK(fails("f1", "(box (out o signal) (sound o (pan~ (osc~ 1) 0)))", "only one side"));
+    CHECK(fails("f2", "(box (out o signal) (sound o \"hi\"))", "sends a signal"));
+    CHECK(fails("f3", "(box (out o signal) (sound o (osc~ pitch~)))", "pitch~"));
+    CHECK(fails("f4", "(box (out o signal) (sound o (osc~ 1 #:shape 'wobbly)))", "wobbly"));
+
+    // The README's example.
+    {
+        script("siren", R"scheme((box
+  (doc "A siren.")
+  (in speed signal 0.5 "how fast it wails")     ; the start value gives it a knob
+  (out out signal "the sound")
+  (setting shape "saw" "saw, square, sine...")
+  (sound out (osc~ (scale~ (osc~ speed) 400 900) #:shape (string->symbol shape)))))scheme");
+        Box* siren = s.add("siren");
+        s.wire(siren, 0, speaker, 0);
+        s.play(0.5);
+        CHECK(problem(siren).empty() && s.peak() > 0.3);
+    }
+
+    // The supplied patch.
+    Studio t;
+    CHECK(t.d.open("patches/instruments.glider") && t.d.error.empty());
+    t.d.allow_code();
+    t.play(0.1);  // while the last test's siren fades
+    t.play(2);
+    CHECK(t.peak() > 0.1 && t.peak() < 1 && t.jump() < 0.3);
+    for (auto& b : t.d.root->boxes)
+        if (auto* scheme = dynamic_cast<ScriptBox*>(b.get())) {
+            if (!scheme->problem().empty()) std::printf("  %s\n", scheme->problem().c_str());
+            CHECK(scheme->problem().empty());
+        } else if (auto* page = dynamic_cast<NotebookBox*>(b.get())) {
+            for (auto& c : page->cells) {
+                if (!c.entry.error.empty()) std::printf("  %s: %s\n", page->name.c_str(), c.entry.error.c_str());
+                CHECK(c.entry.error.empty());
+            }
+            CHECK(page->sticky || (page->is_box() && page->problem().empty()));
+        }
+    CHECK(t.d.root->wires.size() == 16);
+    CHECK(t.d.save("build/instruments.glider") && t.d.open("build/instruments.glider") && t.d.error.empty());
 }
 
 static void test_sound_boxes() {
@@ -1836,9 +2588,9 @@ static void test_sound_boxes() {
     // 4. Every sound box is happy with every setting at its extremes, and wild signals.
     for (auto& kind : sound_boxes()) {
         Studio s;
-        Box* b = s.add(kind.first);
+        Box* b = s.add(kind.name);
         Box* wild = s.add("osc", {{"freq", 3000.0}});
-        Box* more = s.add("gain", {{"gain", 20000.0}});
+        Box* more = s.add("*~", {{"gain", 20000.0}});
         Box* clock = s.add("clock", {{"seconds", 0.05}});
         Box* speaker = s.add("speaker");
         s.wire(wild, 0, more, 0);
@@ -1865,7 +2617,7 @@ static void test_sound_boxes() {
         auto pick = [&](int n) { return (int)(rng() % n); };
         for (int turn = 0; turn < 300; ++turn) {
             auto& boxes = s.p.boxes;
-            if (boxes.size() < 12 && pick(2)) s.add(sound_boxes()[pick((int)sound_boxes().size())].first);
+            if (boxes.size() < 12 && pick(2)) s.add(sound_boxes()[pick((int)sound_boxes().size())].name);
             else if (boxes.size() > 2 && !pick(5)) s.p.remove(boxes[pick((int)boxes.size())]->id);
             else if (s.p.wires.size() && !pick(3)) s.p.disconnect(s.p.wires[pick((int)s.p.wires.size())]);
             else if (boxes.size() > 1) {
@@ -1982,7 +2734,7 @@ static void test_interface() {
         chord(ImGuiKey_Y);
         CHECK(app.doc.root->boxes.size() == 1);
 
-        // Click a slider written in Scheme, then drag it.
+        // Click a slider, then drag it.
         {
             Document& doc = app.doc;
             Box* s = doc.root->add(doc.make_box("slider"));
@@ -1996,24 +2748,186 @@ static void test_interface() {
             io.AddKeyEvent(ImGuiKey_Escape, false);
             // Search down the box for its face, which is the last thing in it.
             ImVec2 spot(-1, -1);
-            double before = s->num("at");
-            for (float y = 130; y > 20 && s->num("at") == before; y -= 4) {
-                spot = at(600 + 12 + 30, 300 + y);
+            double before = s->num("value");
+            for (float y = 50; y > 20 && s->num("value") == before; y -= 4) {
+                spot = at(600 + 12 + 40, 300 + y);
                 move(spot);
                 press(0, true);
                 press(0, false);
                 wait();
             }
-            CHECK(std::fabs(s->num("at") - 0.25) < 0.02);  // 30 along a face 120 wide
+            CHECK(std::fabs(s->num("value") - 0.25) < 0.02);  // 40 along a face 160 wide
             CHECK(doc.can_undo());
             float x = s->x;
             move(spot);
             press(0, true);
-            move(ImVec2(spot.x + 60, spot.y));
+            move(ImVec2(spot.x + 80, spot.y));
             press(0, false);
-            CHECK(std::fabs(s->num("at") - 0.75) < 0.02);
+            CHECK(std::fabs(s->num("value") - 0.75) < 0.02);
             CHECK(s->x == x);  // it was the slider that moved, not the box
             CHECK(std::fabs(*s->last_out.begin()->second.number() - 0.75) < 0.02);
+        }
+
+        // The other controls, and a sequencer that's written on a page.
+        {
+            Document& doc = app.doc;
+            Patch& root = *doc.root;
+            auto add = [&](const char* type, float x, float y) {
+                Box* b = root.add(doc.make_box(type));
+                b->x = x;
+                b->y = y;
+                return b;
+            };
+            Box* keys = add("keyboard", 420, 40);
+            Box* knob = add("knob", 420, 200);
+            Box* pad = add("pad", 420, 340);
+            auto* heard = static_cast<Recorder*>(root.add(std::make_unique<Recorder>()));
+            auto* gate = static_cast<Recorder*>(root.add(std::make_unique<Recorder>()));
+            heard->x = gate->x = 5000;
+            root.connect({keys->id, 0, heard->id, 0});
+            root.connect({keys->id, 1, gate->id, 0});
+            doc.changed(root);
+            wait();
+            // Press the first white key, slide to the next, and let go. The keys begin below
+            // the title, 12 across from the edge of the box, and are 15 wide.
+            move(at(420 + 12 + 7, 40 + 90));
+            press(0, true);
+            move(at(420 + 12 + 22, 40 + 90));
+            press(0, false);
+            CHECK((heard->got == Numbers{48, 50}) && (gate->got == Numbers{1, 1, 0}));
+            CHECK(keys->x == 420);
+            wait();
+            // Up is more. 75 pixels is half of the knob's range.
+            move(at(420 + 12 + 58, 200 + 50));
+            press(0, true);
+            move(at(420 + 12 + 58, 200 + 50 - 30));
+            press(0, false);
+            CHECK(std::fabs(knob->num("value") - 0.7) < 0.03 && knob->y == 200);
+            wait();
+            move(at(420 + 12 + 15, 340 + 40));
+            press(0, true);
+            press(0, false);
+            CHECK(std::fabs(pad->num("x") - 0.1) < 0.02 && pad->num("y") > 0.8);
+            wait();
+            const size_t before = root.boxes.size();
+            for (Box* b : {keys, knob, pad, (Box*)heard, (Box*)gate}) root.remove(b->id);
+            CHECK(root.boxes.size() == before - 5);
+
+            std::string code;
+            CHECK(doc.read_code("sequencer", code));
+            auto* page = static_cast<NotebookBox*>(add("notebook", 420, 40));
+            doc.changed(root);
+            frame();
+            page->type(code);
+            *page->setting("shows") = std::string("folded");
+            wait();
+            CHECK(page->is_box() && page->cells[0].entry.error.empty());
+            const std::string pattern = page->str("pattern");
+            move(at(420 + 12 + 8, 40 + 100));
+            press(0, true);
+            press(0, false);
+            CHECK(page->str("pattern") != pattern && page->x == 420);
+            wait();
+
+            // Unfold it. A click on a cell's mark folds that cell, and a click on what's left
+            // of it opens it again. A right-click is for the cell's menu, not the box's.
+            CHECK(!page->resizable);
+            *page->setting("shows") = std::string("page");
+            frame();
+            frame();
+            CHECK(page->resizable && !page->cells[0].folded);
+            auto press_escape = [&] {
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                frame();
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                frame();
+            };
+            const ImVec2 mark = at(420 + 12 + 5, 40 + 40);
+            move(mark);
+            press(0, true);
+            press(0, false);
+            CHECK(page->cells[0].folded && page->x == 420 && has(page->str("cells"), "(folded (code"));
+            press(1, true);
+            press(1, false);
+            CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+            // The next click only puts the menu away.
+            move(at(420 + 60, 20));
+            press(0, true);
+            press(0, false);
+            CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0 && page->cells[0].folded);
+            wait();
+            move(at(420 + 12 + 60, 40 + 40));
+            press(0, true);
+            press(0, false);
+            CHECK(!page->cells[0].folded && page->is_box());
+            press_escape();
+            press_escape();
+            wait();
+
+            // Taking a picture draws all of it, and does nothing else.
+            const std::string now = doc.to_text(root);
+            const ImVec2 usual = io.DisplaySize;
+            for (int i = 0; i < 3; ++i) {
+                io.DisplaySize = app.picture_size();
+                ImGui::NewFrame();
+                app.draw_picture();
+                ImGui::Render();
+            }
+            CHECK(app.picture_size().x > 700 && app.picture_size().x < 3000);
+            io.DisplaySize = usual;
+            frame();
+            frame();
+            CHECK(doc.to_text(root) == now);
+            root.remove(page->id);
+            doc.changed(root);
+            wait();
+        }
+
+        // Double-click a library box's title to edit its code, right here.
+        {
+            const std::string file = "library/test-only.scm", first = "(box (doc \"x\") (out y number) (on-start (emit y 1)))";
+            struct Tidy { std::string file; ~Tidy() { std::filesystem::remove(file); } } tidy{file};
+            std::ofstream(file) << first;
+            Document& doc = app.doc;
+            Box* b = doc.root->add(doc.make_box("test-only"));
+            b->x = 420;
+            b->y = 40;
+            doc.changed(*doc.root);
+            wait();
+            move(at(420 + 20, 40 + 16));
+            for (int i = 0; i < 2; ++i) {
+                io.AddMouseButtonEvent(0, true);
+                frame();
+                io.AddMouseButtonEvent(0, false);
+                frame();
+            }
+            for (int i = 0; i < 5; ++i) frame();
+            // The cursor is already in the code. Go to the end and add a comment.
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(ImGuiKey_End, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_End, false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            frame();
+            io.AddInputCharactersUTF8(" ; hello");
+            frame();
+            frame();
+            std::string text;
+            CHECK(doc.read_code("test-only", text) && text == first);  // not until it's saved
+            io.AddKeyEvent(ImGuiMod_Shift, true);
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            io.AddInputCharacter('\n');
+            frame();
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            frame();
+            CHECK(doc.read_code("test-only", text) && text == first + " ; hello");
+            app.select_tab(0);
+            frame();
+            frame();
+            doc.root->remove(b->id);
+            doc.changed(*doc.root);
+            wait();
         }
 
         // Double-click empty space, type a name, press Enter.
@@ -2438,6 +3352,84 @@ static void test_interface() {
     ImGui::DestroyContext();
 }
 
+static void test_recorder() {
+    std::filesystem::remove_all("build/test-recordings");
+    Studio s;
+    Box* osc = s.add("osc", {{"freq", 440.0}});
+    Box* recorder = s.add("recorder", {{"folder", "build/test-recordings"}});
+    CHECK(s.wire(osc, 0, recorder, 0));  // the left side only, so it's used for both
+    s.play(0.2);
+    s.d.evaluate(s.p, "(send '" + recorder->name + " 'record 1)");
+    s.play(0.5);
+    s.d.evaluate(s.p, "(send '" + recorder->name + " 'record 0)");
+    s.play(0.1);
+    s.d.evaluate(s.p, "(send '" + recorder->name + " 'record)");  // another, straight away
+    s.play(0.1);
+    s.p.remove(recorder->id);  // removing the box finishes the file
+    s.d.changed(s.p);
+
+    std::vector<std::string> files;
+    for (auto& f : std::filesystem::directory_iterator("build/test-recordings")) files.push_back(f.path().string());
+    CHECK(files.size() == 2);
+    std::sort(files.begin(), files.end(), [](auto& a, auto& b) { return std::filesystem::file_size(a) > std::filesystem::file_size(b); });
+    if (files.empty()) return;
+    std::ifstream in(files[0], std::ios::binary);
+    std::ostringstream all;
+    all << in.rdbuf();
+    const std::string wav = all.str();
+    auto number = [&](size_t at) { uint32_t v; std::memcpy(&v, &wav[at], 4); return v; };
+    CHECK(wav.compare(0, 4, "RIFF") == 0 && wav.compare(8, 8, "WAVEfmt ") == 0 && wav.compare(50, 4, "data") == 0);
+    CHECK(number(4) == wav.size() - 8 && number(54) == wav.size() - 58 && number(24) == 48000 && number(46) == (wav.size() - 58) / 8);
+    // Half a second, give or take a screen refresh, with nothing missing or out of place.
+    const size_t frames = (wav.size() - 58) / 8;
+    CHECK(frames >= 23000 && frames <= 25000);
+    s.left.resize(frames);
+    bool same = true;
+    for (size_t i = 0; i < frames; ++i) {
+        float pair[2];
+        std::memcpy(pair, &wav[58 + i * 8], 8);
+        s.left[i] = pair[0];
+        same = same && pair[0] == pair[1];
+    }
+    CHECK(same && s.strength(440) > 0.5 && s.jump() < 0.07);
+}
+
+// The same sound, whether it's written in a file or on a page.
+static void test_sound_pages() {
+    Studio s;
+    Box* number = s.add("number", {{"value", 330.0}});
+    auto* n = static_cast<NotebookBox*>(s.add("notebook"));
+    Box* speaker = s.add("speaker", {{"volume", 0.5}});
+    s.play(0.1);
+    n->type("(in freq signal 220 \"pitch\") (out sound signal \"it\") (sound sound (*~ 0.5 (osc~ freq)))");
+    s.play(0.1);
+    CHECK(s.p.connect({number->id, 0, n->id, in_key(n, "freq")}));
+    CHECK(s.p.connect({n->id, out_key(n, "sound"), speaker->id, 0}));
+    s.d.changed(s.p);
+    s.play(0.3);
+    s.play(0.5);
+    CHECK(s.strength(330) > 0.1 && n->num("freq") == 330);
+    // Change the code as it plays: the pitch stays, and there's no gap or click.
+    rewrite(n, "(in freq signal 220 \"pitch\") (out sound signal \"it\") (sound sound (*~ 0.4 (osc~ (*~ 2 freq))))");
+    s.play(0.2);
+    CHECK(s.jump() < 0.05 && s.peak() > 0.1);
+    s.play(0.5);
+    CHECK(s.strength(660) > 0.1 && s.strength(330) < 0.01);
+
+    // Undo and redo, over and over, mustn't upset the sound engine.
+    s.d.checkpoint();
+    for (int i = 0; i < 4; ++i) {
+        s.d.undo();
+        s.play(0.1);
+        s.d.undo();
+        s.play(0.1);
+        s.d.redo();
+        s.play(0.1);
+    }
+    for (float x : s.left)
+        if (!std::isfinite(x)) { CHECK(!"finite"); break; }
+}
+
 // With no arguments, everything. `sound` or `rest` does part of it, so that `make test` can
 // do both at once.
 int main(int argc, char** argv) {
@@ -2462,9 +3454,15 @@ int main(int argc, char** argv) {
         test_syntax();
         test_notebook();
         test_notebook_cells();
+        test_pages_as_boxes();
+        test_page_cells();
+        test_box_page_undo();
+        test_library_code();
+        test_controls();
         test_any_value();
         test_panel();
         test_drawing();
+        test_fonts_match();
         test_letters_line_up();
         test_interface();
     }
@@ -2472,6 +3470,9 @@ int main(int argc, char** argv) {
         test_sound_engine();
         test_sound_boxes();
         test_synth();
+        test_scheme_sound();
+        test_sound_pages();
+        test_recorder();
     }
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures != 0;

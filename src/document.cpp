@@ -14,6 +14,7 @@
 #include "document.hpp"
 
 #include "audio.hpp"
+#include "notebook.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -45,6 +46,8 @@ void Document::clear() {
     start_history();
 }
 
+static bool notebooks_reshaped(Patch& p);
+
 void Document::step(double now) {
     if (scripts.refresh()) reload_scripts();
     if (stale) {
@@ -54,6 +57,8 @@ void Document::step(double now) {
     }
     last_time = now;
     engine.step(now);
+    // Has a notebook just become a box, or a different one? Then its ports are new.
+    if (notebooks_reshaped(*root)) reload_scripts();
     audio().tidy();
 }
 
@@ -163,6 +168,8 @@ static std::string word(SCM list) {
     return scm_is_symbol(head) ? from_scheme_text(scm_symbol_to_string(head)) : "";
 }
 
+static double lerp(double a, double b, double t) { return a + (b - a) * t; }
+
 static double as_number(SCM p) {
     if (!scm_is_real(p)) throw std::runtime_error("patch file: expected a number");
     return scm_to_double(p);
@@ -243,6 +250,7 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
             if (id <= 0 || patch->find(id)) throw std::runtime_error("patch file: bad box id");
             box->id = id;
             auto* pb = dynamic_cast<PatchBox*>(box.get());
+            double old_slider = -1;  // sliders used to save how far along they were, 0 to 1
 
             // Skip "box", the id and the type; what's left are the details.
             for (SCM d = scm_cdr(scm_cdr(scm_cdr(entry))); scm_is_pair(d); d = scm_cdr(d)) {
@@ -262,7 +270,9 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
                     Value value = scm_is_string(v) ? Value(as_text(v)) : Value(as_number(v));
                     if (Value* existing = box->setting(name)) *existing = value;
                     // Patches get their settings from inside, later on.
-                    else if (pb || ports_unknown(*box)) box->add_setting(name, value);
+                    // So do notebooks, if the box written in them has any.
+                    else if (pb || ports_unknown(*box) || dynamic_cast<NotebookBox*>(box.get())) box->add_setting(name, value);
+                    else if (type == "slider" && name == "at" && value.number()) old_slider = *value.number();
                 } else if (what == "library" && pb) {
                     pb->library = as_text(item(detail, 1));
                     auto contents = load_library_patch(pb->library, in_use, pb->missing);
@@ -277,6 +287,8 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
                     pb->contents->owner = pb;
                 }
             }
+            if (old_slider >= 0) *box->setting("value") = lerp(box->num("low"), box->num("high"), old_slider);
+            box->restored();
             patch->add(std::move(box));
         }
     }
@@ -286,8 +298,18 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
 
     // 3. Connect, counting any wires that no longer make sense.
     int lost = 0;
-    for (const NamedWire& n : wires) {
-        const Wire& w = n.wire;
+    // A name usually leads straight to a port. But a box that has since moved from Scheme
+    // to C++ numbers its ports instead, so then look for one called that.
+    auto named = [](const std::vector<Port>& ports, int& key, const std::string& name) {
+        for (const Port& p : ports)
+            if (p.key == key) return;
+        for (const Port& p : ports)
+            if (p.name == name) key = p.key;
+    };
+    for (NamedWire& n : wires) {
+        Wire& w = n.wire;
+        if (Box* from = patch->find(w.from_box)) named(from->outputs, w.from_key, n.from_name);
+        if (Box* to = patch->find(w.to_box)) named(to->inputs, w.to_key, n.to_name);
         if (Box* from = patch->find(w.from_box)) add_port_if_missing(*from, from->outputs, w.from_key, n.from_name);
         if (Box* to = patch->find(w.to_box)) add_port_if_missing(*to, to->inputs, w.to_key, n.to_name);
         bool duplicate = std::find(patch->wires.begin(), patch->wires.end(), w) != patch->wires.end();
@@ -345,6 +367,18 @@ std::vector<std::string> Document::script_names() const {
     return names;
 }
 
+static bool notebooks_reshaped(Patch& p) {
+    bool any = false;
+    for (auto& b : p.boxes) {
+        if (auto* n = dynamic_cast<NotebookBox*>(b.get())) {
+            any = any || n->reshaped;
+            n->reshaped = false;
+        }
+        if (Patch* inside = b->inner()) any = notebooks_reshaped(*inside) || any;
+    }
+    return any;
+}
+
 // Bring every Scheme box in `p` up to date. Returns the patches that lost a wire,
 // because its port was removed from the file or now carries something else.
 static void update_scripts(Patch& p, std::vector<Patch*>& lost) {
@@ -366,6 +400,78 @@ void Document::reload_scripts() {
     if (lost.empty()) return;
     changed(*lost[0]);  // rewriting other copies of a library patch may delete the rest
     error = "a Scheme box changed its ports, so some wires were removed";
+}
+
+// ---- reading and writing their code, without leaving Glider
+
+static std::string script_file(const std::string& folder, const std::string& name) {
+    if (!valid_library_name(name)) throw std::runtime_error("library names may use letters, numbers, space, - and _");
+    return folder + "/" + name + ".scm";
+}
+
+bool Document::read_code(const std::string& name, std::string& text) const {
+    return valid_library_name(name) && read_file(script_file(library_dir, name), text);
+}
+
+// Every box made from it changes at the next step(), as it would if the file had been
+// written by any other editor.
+std::string Document::write_code(const std::string& name, const std::string& text) {
+    try {
+        std::string file = script_file(library_dir, name);
+        // If it's a link to somewhere else, write over what it leads to, not the link.
+        std::error_code ec;
+        const fs::path real = fs::canonical(file, ec);
+        if (!ec) file = real.string();
+        return write_file(file, text) ? "" : "cannot write " + file;
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+}
+
+bool Document::save_to_library(NotebookBox& page, const std::string& name) {
+    std::error_code ec;
+    try {
+        const std::string file = script_file(library_dir, name);
+        auto& native = box_types();
+        if (fs::exists(file) || std::find(native.begin(), native.end(), name) != native.end())
+            throw std::runtime_error("there is already a box called \"" + name + "\"");
+        fs::create_directories(library_dir, ec);
+        if (!write_file(file, page.library_text())) throw std::runtime_error("cannot write " + file);
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    error.clear();
+    note = "\"" + name + "\" is now in the add menu, under library";
+    return true;
+}
+
+// The box is swapped for a notebook with the same code in it. Ports of both are identified
+// by name, so the wires don't notice.
+NotebookBox* Document::bring_code_in(Patch& where, ScriptBox& box) {
+    std::string text;
+    if (box.broken() || !read_code(box.script->name, text)) {
+        error = "cannot use " + box.script->file;
+        return nullptr;
+    }
+    auto page = std::make_unique<NotebookBox>();
+    page->type_name = "notebook";
+    page->id = box.id;
+    page->name = box.name;
+    page->x = box.x;
+    page->y = box.y;
+    page->home = &where;
+    page->hold(*box.script, text);
+    for (const Setting& s : box.settings) page->add_setting(s.name, s.value, s.about);
+    page->restored();
+    NotebookBox* made = page.get();
+    for (auto& slot : where.boxes)
+        if (slot.get() == &box) {
+            slot = std::move(page);
+            break;
+        }
+    changed(where);
+    return made;
 }
 
 // Show what went wrong while loading, if anything did.
@@ -504,6 +610,7 @@ static void keep_state(Patch& old, Patch& fresh) {
                     same = same_setting(previous->settings[i].value, slot->settings[i].value);
                 if (!same) previous->fire = true;
                 previous->settings = slot->settings;
+                previous->restored();
                 slot = std::move(previous);
             }
             break;

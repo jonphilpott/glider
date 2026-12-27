@@ -1,11 +1,13 @@
 // main.cpp - open a window and run the frame loop.
 //
 //   ./glider [--dark] [--scale 1.5] [patch.glider]
-//   ./glider --screenshot picture.png [patch.glider]   (draw, save, exit)
+//   ./glider --screenshot picture.png [patch.glider]   (draw the window, save, exit)
+//   ./glider --picture picture.png patch.glider        (the same, for the whole canvas)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -19,12 +21,74 @@
 #include "sound.hpp"
 #include "theme.hpp"
 
+// Save a picture of the whole canvas, which may be a lot bigger than the window. We draw it
+// into a "texture" (an image in the graphics card's memory) instead of onto the screen, and
+// tell ImGui that the window is that size. Returns what went wrong, or "".
+static std::string take_picture(SDL_Renderer* renderer, App& app) {
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 mouse = io.MousePos;
+    SDL_Texture* canvas = nullptr;
+    SDL_Surface* pixels = nullptr;
+    std::string problem;
+
+    // Things may settle into new sizes when they first come into view, so draw it a few times
+    // and only bother the graphics card with the last. (Clocks stand still until we're done.)
+    const int passes = 4;
+    for (int i = 0; i < passes && problem.empty(); ++i) {
+        // 1. Twice the usual sharpness, unless that's more than the graphics card can do.
+        const ImVec2 size = app.picture_size();
+        const float most = (float)std::max<Sint64>(2048, SDL_GetNumberProperty(SDL_GetRendererProperties(renderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
+        const float sharp = std::min(2.0f, most / std::max(size.x, size.y));
+        if (sharp < 0.1f) {
+            problem = "the canvas is too big for a picture";
+            break;
+        }
+
+        // 2. The usual start of a frame, but with a pretend window, and the mouse nowhere.
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        io.DisplaySize = size;
+        io.DisplayFramebufferScale = ImVec2(sharp, sharp);
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        ImGui::NewFrame();
+        app.draw_picture();
+        ImGui::Render();
+        if (i + 1 < passes) continue;
+
+        // 3. Draw it.
+        const int width = std::max(1, (int)(size.x * sharp)), height = std::max(1, (int)(size.y * sharp));
+        canvas = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, width, height);
+        if (!canvas || !SDL_SetRenderTarget(renderer, canvas)) {
+            problem = SDL_GetError();
+            break;
+        }
+        SDL_SetRenderScale(renderer, sharp, sharp);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    }
+
+    // 4. Copy it back from the graphics card, and save.
+    if (problem.empty()) {
+        std::error_code ec;
+        const std::filesystem::path folder = std::filesystem::path(app.picture_file).parent_path();
+        if (!folder.empty()) std::filesystem::create_directories(folder, ec);
+        pixels = SDL_RenderReadPixels(renderer, nullptr);
+        if (!pixels || !SDL_SavePNG(pixels, app.picture_file.c_str())) problem = std::string("picture: ") + SDL_GetError();
+    }
+    SDL_DestroySurface(pixels);
+    SDL_SetRenderTarget(renderer, nullptr);  // back to the window
+    SDL_DestroyTexture(canvas);
+    io.AddMousePosEvent(mouse.x, mouse.y);
+    return problem;
+}
+
 int main(int argc, char** argv) {
-    std::string open, screenshot;
+    std::string open, screenshot, picture;
     bool force_dark = false;
     float scale = 0;  // 0 means "whatever was used last time"
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--screenshot" && i + 1 < argc) screenshot = argv[++i];
+        else if (std::string(argv[i]) == "--picture" && i + 1 < argc) picture = argv[++i];
         else if (std::string(argv[i]) == "--dark") force_dark = true;
         else if (std::string(argv[i]) == "--scale" && i + 1 < argc) scale = (float)std::atof(argv[++i]);
         else open = argv[i];
@@ -109,7 +173,19 @@ int main(int argc, char** argv) {
             SDL_RenderClear(renderer);
             ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
 
-            if (!screenshot.empty() && ++frames == 30) {
+            ++frames;
+            if (!picture.empty() && frames == 30) {
+                app.picture_file = picture;
+                app.quit = true;
+            }
+            if (!app.picture_file.empty()) {
+                const std::string problem = take_picture(renderer, app);
+                if (!problem.empty() && !picture.empty()) std::fprintf(stderr, "%s\n", problem.c_str());
+                app.picture_taken(problem);
+                continue;  // that used up ImGui's frame, so begin another
+            }
+
+            if (!screenshot.empty() && frames == 30) {
                 SDL_Surface* picture = SDL_RenderReadPixels(renderer, nullptr);
                 if (!picture || !SDL_SavePNG(picture, screenshot.c_str()))
                     std::fprintf(stderr, "screenshot: %s\n", SDL_GetError());

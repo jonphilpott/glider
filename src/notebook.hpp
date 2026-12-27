@@ -3,6 +3,13 @@
 // It is a box like any other: small on the canvas, with an input and an output, or
 // opened as a full page in a tab of its own. Edit any cell, press Shift+Enter, and its
 // answer appears underneath.
+//
+// Cells can also say what sort of box the page is, in the same words as a file in library/:
+// (in freq number), (setting ...), (on freq ...), (face ...), (sound ...) and so on. They can
+// be spread over as many cells as you like. The page gets those ports, knobs and face, and
+// can make sound. Inside, we keep a ScriptBox (script.hpp), the same as those from the
+// library, and pass everything on to it. listener.scm explains the Scheme side, under
+// "declarations".
 #pragma once
 
 #include <string>
@@ -34,6 +41,14 @@ struct Cell {
     bool editing = false;     // text only: showing the source, not the result
     bool wanted = false;      // please run this
     Kept code;                // if live: the cell, compiled
+    bool folded = false;      // show only the first line of the source
+
+    // Its part in the box that the page makes. See glider-survey in listener.scm.
+    bool declares = false;    // some of the box is in here
+    bool feeds = false;       // it defines something that the box uses
+    bool has_face = false, has_sound = false;
+    std::vector<std::string> names;    // the inputs and settings declared here
+    std::vector<std::string> listens;  // those that it uses. If it's live, it runs when they change
 };
 
 class NotebookBox : public Box {
@@ -54,7 +69,52 @@ public:
 
     std::vector<Cell> cells;
 
+    // ---- being a box ----
+    SoundPort sound_port(bool output, int key) override;
+    void inner_sounds(std::vector<std::shared_ptr<Unit>>& units, std::vector<Connection>& wires) override;
+    void restored() override;
+    bool is_box() const { return part != nullptr; }
+    // Folded up on the canvas: only the controls, knobs and faces, and not the page behind them?
+    bool folded() { return str("shows") != "page"; }
+    // The page as a file for the library, with its text as comments. Throws if it can't be.
+    std::string library_text() const;
+    // Become a page holding a library file, with that script's ports.
+    void hold(const Script& script, const std::string& code);
+    std::string problem() const;    // whatever is wrong with the box, if anything
+    bool over_mark = false;         // the mouse is over the mark of a cell, which has its own menu
+    bool reshaped = false;   // our ports or sounds have changed: the document must look again
+    bool sticky = false;     // a sticky note, with no ports of its own
+
+protected:
+    std::string page_about;  // what `about` says when we aren't a box
+
 private:
+    std::shared_ptr<Script> script;   // what the declarations said, when last they worked
+    std::unique_ptr<ScriptBox> part;  // and the box they made
+    std::string built;                // the cells it was made from
+    std::string starts;               // what it does at the start, to see if that changes
+    bool renewed = false;             // every definition was forgotten since
+    bool lost = false;                // cells with declarations in have gone, or come back
+    struct Fault {                    // something wrong, and the cell it's in (or 0)
+        int cell = 0;
+        std::string message;
+    };
+    Fault build_fault;                // why the latest declarations can't be used
+    Fault find_fault(const std::string& message) const;
+    std::vector<std::pair<std::string, Value>> unsent;  // to outputs that don't exist yet
+    std::vector<Setting> heard;       // the settings, when live cells last looked at them
+    void survey();
+    void build();
+    bool adopt(SCM parts);
+    void drop_part();
+    void rebuild_ports();
+    void give_settings();             // from us to the part
+    void take_settings();             // and back
+    bool draw_extras(Cell& cell, float width, float zoom);
+    void send(Context& ctx, const Port& port, const Value& v, bool event);
+    void send_unsent(Context& ctx);
+    void run_listeners(Context& ctx, const std::vector<std::string>& changed);
+
     Kept session;           // our private Scheme names
     std::string written;    // the "cells" setting as we last read or wrote it
     bool awake = false, rousing = false, all = false;

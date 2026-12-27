@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <filesystem>
 #include <initializer_list>
+
+#include "imgui_internal.h"  // for ImFontLoader
 
 namespace {
 
@@ -97,6 +100,24 @@ void set_dark(bool on) {
     c[ImGuiCol_ScrollbarGrabActive] = c[ImGuiCol_ResizeGripActive] = v(t.ink);
 }
 
+// MIXING FONTS IN ONE LINE. When ImGui is asked for a font at size 14, that's the height of a
+// whole line, including whatever room the font's designer left above and below the letters.
+// Noto Sans leaves plenty and P052 hardly any, so at "the same size" P052's letters are a
+// fifth taller. They stand higher too, as its baseline (the line that letters sit on) is in a
+// different place. Two corrections put that right:
+//   1. Shrink the letters, until a small x is as tall in both. That's `italic_scale`.
+//   2. Use the baseline of Noto Sans. ImGui works that out for each size as it's needed, and
+//      rounds it to a whole pixel. So we step in there, and do the same sum with Noto Sans's
+//      numbers. Moving the letters by a fraction instead would be a pixel out at some sizes.
+static const float italic_scale = 0.836f;  // x-heights, as part of the size: 0.3935 / 0.4710
+static bool baseline_of_sans(ImFontAtlas* atlas, ImFontConfig* source, ImFontBaked* baked, void* data) {
+    // "Baked" is ImGui's word for a font made ready at one particular size.
+    if (!ImFontAtlasGetFontLoaderForStbTruetype()->FontBakedInit(atlas, source, baked, data)) return false;
+    baked->Ascent = std::ceil(0.7849f * baked->Size);                 // from the top to the baseline
+    baked->Descent = std::floor((0.7849f - 1) * baked->Size);         // and on to the bottom
+    return true;
+}
+
 void load_fonts() {
     ImGuiIO& io = ImGui::GetIO();
     // Take the first file that exists from each list (Ubuntu/Debian paths).
@@ -114,8 +135,18 @@ void load_fonts() {
     // P052 is a free version of Palatino.
     f.serif = first({"/usr/share/fonts/opentype/urw-base35/P052-Roman.otf",
                      "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"});
-    f.italic = first({"/usr/share/fonts/opentype/urw-base35/P052-Italic.otf",
-                      "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf"});
+    const char* palatino = "/usr/share/fonts/opentype/urw-base35/P052-Italic.otf";
+    f.heading_italic = first({palatino, "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf"});
+    f.italic = f.heading_italic;  // Noto Serif already matches Noto Sans
+    if (std::filesystem::exists(palatino)) {
+        // ImGui keeps a pointer to the loader, so it has to outlive this function: "static".
+        static ImFontLoader loader = *ImFontAtlasGetFontLoaderForStbTruetype();
+        loader.FontBakedInit = baseline_of_sans;
+        ImFontConfig matched;
+        matched.FontLoader = &loader;
+        matched.ExtraSizeScale = italic_scale;
+        f.italic = io.Fonts->AddFontFromFileTTF(palatino, 0, &matched);
+    }
     f.mono = first({"/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
                     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"});
     f.mono_bold = first({"/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",

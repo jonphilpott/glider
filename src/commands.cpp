@@ -6,6 +6,7 @@
 //   3. make the changes, in order
 // If any change can't be made, all of them are undone. A line works completely or
 // not at all.
+#include <map>
 #include <algorithm>
 #include <stdexcept>
 
@@ -218,7 +219,11 @@ void Document::rouse_notebooks() {
 // ----------------------------------------------------- what boxes are there? ---
 
 std::string Document::about_type(const std::string& type) {
-    if (auto native = ::make_box(type)) return native->about;
+    // The menu asks at every frame, and making a delay or a reverb isn't cheap.
+    static std::map<std::string, std::string> native;
+    auto known = native.find(type);
+    if (known != native.end()) return known->second;
+    if (auto box = ::make_box(type)) return native[type] = box->about;
     return scripts.about(type);
 }
 

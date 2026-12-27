@@ -280,3 +280,28 @@ bool edit_field(const char* id, std::string& text, float width, float most, bool
     if (scheme) ImGui::PopFont();
     return edited;
 }
+
+// ImGui calls this while a field is being edited, which is the only time its contents can
+// safely be altered. (The listener panel has a similar one, in listener.cpp.)
+int typist(ImGuiInputTextCallbackData* data) {
+    auto& e = *static_cast<Typist*>(data->UserData);
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackCharFilter) {
+        bool pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+        if (data->EventChar != '\n' || !pressed) return 0;  // pasted text goes straight in
+        if (ImGui::GetIO().KeyShift) e.run = true;
+        else e.enter = true;
+        return 1;  // "ignore this character"
+    }
+    if (e.landing && *e.landing) {
+        data->CursorPos = *e.landing == 2 ? data->BufTextLen : 0;
+        data->SelectionStart = data->SelectionEnd = data->CursorPos;
+        *e.landing = 0;
+    }
+    if (e.enter) {
+        e.enter = false;
+        // Start the new line two spaces in for every bracket still open.
+        int depth = e.scheme ? read_syntax(std::string(data->Buf, data->CursorPos)).open : 0;
+        data->InsertChars(data->CursorPos, ("\n" + std::string(2 * depth, ' ')).c_str());
+    }
+    return 0;
+}

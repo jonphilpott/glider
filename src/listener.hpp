@@ -47,13 +47,13 @@ bool brackets_closed(const std::string& text);
 
 // Run Scheme text, or a prepared procedure, and fill in `entry`. Whatever it sent
 // with (emit out ...) is added to `sent`, and patch changes to `changes`. `positions` are
-// for its controls, or SCM_BOOL_F if it can't have any.
+// for its controls, or SCM_BOOL_F if it can't have any. `cell` is a notebook cell's number.
 struct Outcome {
     bool stopped = false;      // it took too long
-    std::vector<Value> sent;
+    std::vector<std::pair<std::string, Value>> sent;  // (output name, value)
     SCM changes = SCM_EOL;     // only valid while this is a local variable, as that is
                                // where the garbage collector looks
     SCM controls = SCM_EOL;    // sliders and so on; the same goes for this
 };
 Outcome run_scheme(const Kept& session, SCM code, const Value* arriving, double time, SCM world, SCM positions,
-                   int limit, Entry& entry);
+                   int limit, Entry& entry, int cell = 0);

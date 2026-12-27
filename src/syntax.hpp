@@ -35,5 +35,14 @@ void draw_scheme(const std::string& text, float width);
 // `cursor_y` becomes how far down the field the cursor's line is, if it's being edited.
 bool edit_field(const char* id, std::string& text, float width, float most, bool scheme,
                 ImGuiInputTextCallback callback, void* user_data, int* leaving = nullptr, float* cursor_y = nullptr);
-// How tall that will be.
+// A callback for edit_field that types like a programmer's editor: Enter starts a new line,
+// indented to suit, and Shift+Enter sets `run` instead. Its user_data is one of these.
+struct Typist {
+    bool enter = false, run = false;
+    bool scheme = true;
+    int* landing = nullptr;  // if it's 1 or 2, put the cursor at the start or the end
+};
+int typist(ImGuiInputTextCallbackData* data);
+
+// How tall edit_field will be.
 float field_height(const std::string& text, float width, bool scheme);

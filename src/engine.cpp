@@ -151,14 +151,21 @@ void Engine::rebuild(Patch& root) {
     for (Box* from : order) {
         if (!from->unit) continue;
         from->plug_in();
-        auto& edges = nodes[from].edges;
-        for (const Edge& e : edges) {
-            bool wanted = false;
-            for (const Port& p : e.to->inputs)
-                if (p.key == e.in_key) wanted = p.type == Type::Signal && e.to->unit;
-            if (wanted) sounds.push_back({from->unit, e.out_key, e.to->unit, e.in_key});
+        auto is_signal = [](const std::vector<Port>& ports, int key) {
+            for (const Port& p : ports)
+                if (p.key == key) return p.type == Type::Signal;
+            return false;
+        };
+        std::vector<Edge> others;  // a Scheme box can send ordinary things too
+        for (const Edge& e : nodes[from].edges) {
+            if (!is_signal(from->outputs, e.out_key)) {
+                others.push_back(e);
+            } else if (e.to->unit && is_signal(e.to->inputs, e.in_key)) {
+                const auto a = from->sound_port(true, e.out_key), b = e.to->sound_port(false, e.in_key);
+                if (a.unit && b.unit) sounds.push_back({a.unit, a.number, b.unit, b.number});
+            }
         }
-        edges.clear();  // sound is all that these boxes send
+        nodes[from].edges = std::move(others);
     }
     connect_sounds();
 

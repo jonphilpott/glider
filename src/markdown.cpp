@@ -36,7 +36,7 @@ void split(const std::string& s, ImFont* normal, std::vector<Word>& words) {
         const char* marker = nullptr;
         ImFont* font = nullptr;
         if (s.compare(i, 2, "**") == 0) marker = "**", font = fonts().bold;
-        else if (s[i] == '*') marker = "*", font = fonts().italic;
+        else if (s[i] == '*') marker = "*", font = normal == fonts().serif ? fonts().heading_italic : fonts().italic;
         else if (s[i] == '`') marker = "`", font = fonts().mono;
         if (marker) {
             size_t length = std::string(marker).size(), start = i + length, end = s.find(marker, start);

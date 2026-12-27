@@ -1,15 +1,19 @@
 #include "app.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
 
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
 #include "notebook.hpp"
+#include "syntax.hpp"
 #include "theme.hpp"
 
-// Anything that would throw work away goes through here first.
+// Anything that would throw work away goes through here first. Library code belongs to no
+// patch in particular, so it's only in danger from leaving altogether.
 void App::start(Action a) {
-    if (doc.dirty) {
+    if (doc.dirty || (a == Action::Quit && !unsaved_code().empty())) {
         waiting = a;
         ask_discard = true;
     } else {
@@ -52,7 +56,7 @@ static NotebookBox* notebook_of(Patch& root, const View& view) {
 
 void App::open_tab(std::vector<int> route, int page) {
     for (size_t i = 0; i < views.size(); ++i)
-        if (views[i].route == route && views[i].page == page) {
+        if (views[i].route == route && views[i].page == page && views[i].code.empty()) {
             select = (int)i;
             return;
         }
@@ -61,6 +65,157 @@ void App::open_tab(std::vector<int> route, int page) {
     v.page = page;
     views.push_back(v);
     select = (int)views.size() - 1;
+}
+
+// ----------------------------------------------------------- library code ---
+// A box from the library has its code in a file, shared by every box made from it. This is a
+// page for editing it, looking and working much like a notebook with one cell.
+
+void App::open_code(const std::string& name) {
+    for (size_t i = 0; i < views.size(); ++i)
+        if (views[i].code == name) {
+            select = (int)i;
+            return;
+        }
+    if (!codes.count(name)) {
+        Code c;
+        if (!doc.read_code(name, c.text)) {
+            doc.error = "cannot read the code of " + name;
+            return;
+        }
+        c.saved = c.text;
+        codes[name] = c;
+    }
+    View v;
+    v.code = name;
+    views.push_back(v);
+    select = (int)views.size() - 1;
+}
+
+void App::save_code(const std::string& name) {
+    Code& c = codes[name];
+    c.trouble = doc.write_code(name, c.text);
+    if (!c.trouble.empty()) return;
+    c.saved = c.text;
+    c.changed_elsewhere = false;
+}
+
+std::string App::unsaved_code() const {
+    std::string names;
+    for (auto& entry : codes)
+        if (entry.second.text != entry.second.saved) names += (names.empty() ? "" : ", ") + entry.first;
+    return names;
+}
+
+void App::draw_code(const std::string& name) {
+    Code& c = codes[name];
+    const float s = ui_scale();
+
+    // 1. Has some other editor written to the file? If nothing here would be lost, just take
+    //    it. Otherwise, it's not for us to say which is right.
+    if (ImGui::GetTime() - c.looked > 0.5) {
+        c.looked = ImGui::GetTime();
+        std::string now;
+        if (doc.read_code(name, now) && now != c.saved) {
+            if (c.text == c.saved || c.text == now) {
+                c.text = c.saved = now;
+                c.changed_elsewhere = false;
+            } else {
+                c.changed_elsewhere = true;
+            }
+        }
+    }
+
+    // 2. The title and buttons.
+    const float room = ImGui::GetContentRegionAvail().x, width = std::min(room - 40 * s, 860 * s);
+    ImGui::Indent((room - width) / 2);
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    ImGui::PushFont(fonts().serif, 28 * s);
+    ImGui::TextUnformatted(name.c_str());
+    ImGui::PopFont();
+    bool save = false;
+    ImGui::BeginDisabled(c.text == c.saved && !c.changed_elsewhere);
+    if (pill(c.changed_elsewhere ? "Save this one" : "Save")) save = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shift+Enter. Every %s box changes at once, in every patch.", name.c_str());
+    ImGui::SameLine();
+    if (pill(c.changed_elsewhere ? "Take the other" : "Undo all changes")) {
+        doc.read_code(name, c.saved);
+        c.text = c.saved;
+        c.changed_elsewhere = false;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::PushFont(fonts().italic, 0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", c.changed_elsewhere ? "The file has been changed by something else as well."
+                              : c.text != c.saved ? "not saved yet"
+                                                  : "in the library, for every patch to use");
+    ImGui::PopFont();
+
+    // 3. What's wrong with it, if anything. The last version that worked is still running.
+    const std::string wrong = !c.trouble.empty() ? c.trouble : doc.code_error(name);
+    if (!wrong.empty()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        ImGui::TextUnformatted(wrong.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Dummy(ImVec2(0, 6 * s));
+
+    // 4. The code. It scrolls by itself, and so keeps the cursor in sight.
+    Typist state;
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    edit_field("##code", c.text, width, std::max(100 * s, ImGui::GetContentRegionAvail().y - 8 * s), true, typist, &state);
+    if (state.run || save) save_code(name);
+    ImGui::Unindent((room - width) / 2);
+}
+
+// --------------------------------------------------------------- pictures ---
+// The whole canvas, including whatever is off the screen. main.cpp calls draw_picture()
+// where it would usually call frame(), having pretended that the window is just big enough.
+
+static constexpr float picture_margin = 30;  // in patch units
+
+void App::ask_for_picture() {
+    std::string base = doc.path.empty() ? "untitled" : std::filesystem::path(doc.path).stem().string();
+    const std::string start = "pictures/" + base + "-" + time_stamp();
+    picture_file = start + ".png";
+    std::error_code ec;
+    for (int n = 2; std::filesystem::exists(picture_file, ec); ++n) picture_file = start + "-" + std::to_string(n) + ".png";
+}
+
+ImVec2 App::picture_size() const {
+    const View& v = views[current];
+    const float s = ui_scale();
+    return ImVec2(std::ceil((v.all_to.x - v.all_from.x + 2 * picture_margin) * s),
+                  std::ceil((v.all_to.y - v.all_from.y + 2 * picture_margin) * s));
+}
+
+void App::draw_picture() {
+    Patch* p = follow(*doc.root, views[current].route);
+    if (!p) return;
+    View view = views[current];  // a copy, so that where you were looking isn't disturbed
+    view.zoom = 1;
+    view.pan = ImVec2((picture_margin - view.all_from.x) * ui_scale(), (picture_margin - view.all_from.y) * ui_scale());
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::Begin("picture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar();
+    draw_canvas(doc, *p, view, true);
+    ImGui::End();
+    // Boxes that had never been on the screen may have changed size, now that they are.
+    views[current].all_from = view.all_from;
+    views[current].all_to = view.all_to;
+}
+
+void App::picture_taken(const std::string& problem) {
+    if (problem.empty()) {
+        doc.note = "saved " + picture_file;
+        doc.error.clear();
+    } else {
+        doc.error = problem;
+    }
+    picture_file.clear();
 }
 
 // Make everything bigger or smaller, keeping what's on each canvas in place.
@@ -148,10 +303,23 @@ void App::draw_header() {
     if (pill("+")) resize_interface(ui_scale() + 0.1f);
     ImGui::SameLine();
     if (pill("Listener")) toggle_panel();
+    ImGui::SameLine();
+    const View& view = views[current];
+    Patch* shown = view.page || !view.code.empty() ? nullptr : follow(*doc.root, view.route);
+    ImGui::BeginDisabled(!shown || shown->boxes.empty());
+    if (pill("Picture")) ask_for_picture();
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save a picture of the whole canvas, as a PNG file in pictures/.");
 
     ImGui::SameLine(0, 24 * s);
     ImGui::PushFont(fonts().italic, 0);
-    ImGui::TextDisabled("%s%s", doc.path.empty() ? "untitled" : doc.path.c_str(), doc.dirty ? "  (unsaved)" : "");
+    if (!doc.note.empty()) {
+        note = doc.note;
+        note_until = ImGui::GetTime() + 6;
+        doc.note.clear();
+    }
+    if (ImGui::GetTime() < note_until) ImGui::TextUnformatted(note.c_str());
+    else ImGui::TextDisabled("%s%s", doc.path.empty() ? "untitled" : doc.path.c_str(), doc.dirty ? "  (unsaved)" : "");
     if (!doc.error.empty()) {
         ImGui::SameLine(0, 24 * s);
         ImGui::Text("Problem: %s", doc.error.c_str());
@@ -169,7 +337,12 @@ void App::frame(double now) {
     doc.step(now);
 
     // --- keyboard shortcuts ---
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) save();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
+        // Whatever you're looking at is what you'd expect to be saved.
+        const std::string code = views[current].code;
+        if (code.empty()) save();
+        else save_code(code);
+    }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) start(Action::Open);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal)) start(Action::New);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal)) set_dark(!is_dark());
@@ -221,17 +394,25 @@ void App::frame(double now) {
                 if (p->owner && !p->owner->library.empty()) label += " " + p->owner->library;
             NotebookBox* notebook = notebook_of(*doc.root, view);
             if (notebook) label = notebook->name;
+            if (!view.code.empty()) label = view.code + (codes[view.code].text != codes[view.code].saved ? " *" : "");
             // The part after ### is the tab's identity, so renaming is harmless.
             label += "###tab";
             for (int id : view.route) label += "." + std::to_string(id);
             if (view.page) label += "/" + std::to_string(view.page);
+            if (!view.code.empty()) label += "=" + view.code;
 
             bool keep = true;
             ImGuiTabItemFlags flags = select == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(label.c_str(), i == 0 ? nullptr : &keep, flags)) {
                 current = (int)i;
                 Patch* p = follow(*doc.root, view.route);
-                if (p && notebook) {
+                if (!view.code.empty()) {
+                    ImGui::PushID(view.code.c_str());
+                    ImGui::BeginChild("code", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0));
+                    draw_code(view.code);
+                    ImGui::EndChild();
+                    ImGui::PopID();
+                } else if (p && notebook) {
                     ImGui::PushID(view.page);  // so each page remembers its own scrolling
                     ImGui::BeginChild("page", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0));
                     if (notebook->draw_page()) {
@@ -257,8 +438,11 @@ void App::frame(double now) {
     }
     if (show_panel) draw_panel();
     if (opened) {
-        // A notebook opens as a page; a patch box as another canvas.
+        // Notebooks and library boxes open as a page; a patch box as another canvas.
         Patch* p = follow(*doc.root, opened_from);
+        if (auto* script = p ? dynamic_cast<ScriptBox*>(p->find(opened)) : nullptr) {
+            open_code(script->script->name);
+        } else
         if (p && dynamic_cast<NotebookBox*>(p->find(opened))) {
             open_tab(opened_from, opened);
         } else {
@@ -273,7 +457,9 @@ void App::frame(double now) {
         ask_discard = false;
     }
     if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Throw away the changes to this patch?");
+        const std::string code = waiting == Action::Quit ? unsaved_code() : "";
+        if (doc.dirty || code.empty()) ImGui::TextUnformatted("Throw away the changes to this patch?");
+        if (!code.empty()) ImGui::Text("Throw away the changes to library code: %s?", code.c_str());
         if (ImGui::Button("Discard")) {
             ImGui::CloseCurrentPopup();
             perform(waiting);

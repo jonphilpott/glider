@@ -1,7 +1,7 @@
 # Glider
 
 A patching canvas for exploring ideas: boxes, wires, patches inside patches, and
-boxes you write yourself in a few lines of Scheme.
+boxes you write yourself in a few lines of Scheme, without leaving the canvas.
 
 ## Running it
 
@@ -11,6 +11,7 @@ boxes you write yourself in a few lines of Scheme.
     ./glider patches/notebook.glider # tune an automaton from a notebook
     ./glider patches/sound.glider    # Life plays the strings, with drums and a drone
     ./glider patches/drawing.glider  # shapes, and a kaleidoscope
+    ./glider patches/instruments.glider # a sequencer, a synth and an effect, written in the patch
     ./glider patches/demo.glider
     make test
 
@@ -27,10 +28,12 @@ Run it from this folder, as patch paths are relative to where you start it.
 - Drag the bottom right corner of a `notebook`, `note`, `view` or `scope` to resize it. Double-click
   the corner to let it choose its own height again.
 - Delete: select a box or wire, press Delete.
-- Open a patch box: double-click its title.
+- Open a patch, a notebook or a library box: double-click its title.
 - Box menu (right-click a box): rename, inspect its values, delete, save to library,
-  detach, show on parent, restart (Scheme boxes), open and run all
-  (notebooks).
+  detach, show on parent, restart (library boxes), folded and run all
+  (notebooks). Some boxes keep a few settings there too, such as the options of a `menu`.
+- The Picture button saves the whole canvas as a PNG file in `pictures/`, including
+  whatever is off the screen. So does `./glider --picture file.png patch.glider`.
 - Rest the mouse on a port or a box's title to see what it's for and its latest value.
 - Ctrl+N, Ctrl+O, Ctrl+S: new, open, save.
 - Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y): undo, redo.
@@ -41,16 +44,25 @@ Run it from this folder, as patch paths are relative to where you start it.
 
 ## Boxes so far
 
-- `button`, `number`, `clock`, `counter`, `add`, `noise`, `view`
+- Controls: `button`, `toggle`, `number`, `slider`, `knob`, `pad` (two sliders in a square),
+  `menu`, `keyboard` (piano keys). Each also has an input that moves it
+  (except `keyboard`), and is saved as you left it
+- Time: `clock`, `counter`
+- Values: `add`, `mtof` (turns a MIDI note number into a pitch in Hz), `noise` (a random
+  grid), `view`
 - `notebook`, `note`: pages of Scheme and text (see below)
-- Sound: `osc`, `pluck`, `kick`, `snare`, `hihat`, `filter`, `envelope`, `gain`, `mix`,
-  `delay`, `reverb`, `clip`, `chaos`, `speaker`, `scope`, `synth` (see below)
-- `mtof`: turns a MIDI note number into a pitch in Hz
+- Sound (see below):
+  - sources: `osc`, `pluck`, `kick`, `snare`, `hihat`, `chaos`, `envelope`, and `play`, for
+    sounds written in Scheme
+  - effects: `filter`, `clip`, `delay`, `reverb`
+  - mixing and sums: `*~` (volume), `+~`, `-~`, `mix`, `pan`, `crossfade`, `scale`, `limit`,
+    `smooth`
+  - listening: `speaker`, `recorder`, `scope`
 - `beep`: plays a MIDI note number (60 is middle C), with nothing to set up
 - `patch`: a box made of boxes
 - `in`, `out`, `param`: used inside a patch to make its ports and settings
-- Written in Scheme, in `library/`: `life`, `scan` (plays a grid), `sequencer`,
-  `slider`, `kaleidoscope`
+- Library, written in Scheme: `life`, `scan` (plays a grid), `sequencer`,
+  `kaleidoscope`, `acid` (a bass synth), `wah` (an effect)
 
 ## Sound
 
@@ -62,27 +74,34 @@ Try `patches/sound.glider`. The smallest patch that makes a noise is `osc` into 
   uses it for both.
 - **Sound ports take numbers and bangs too.** A number turns the knob of the same name, so
   a `slider` can drive a filter. A sound is *added* to the knob: a slow `osc`, made bigger
-  with a `gain`, moves a filter's cutoff up and down around where you've set it. The one
-  exception is `gain`, which multiplies.
+  with a `*~`, moves a filter's cutoff up and down around where you've set it. The one
+  exception is `gain` on the `*~` box, which multiplies.
 - **Pitches are in Hz.** For note numbers use the `mtof` box, or `(mtof 60)` in Scheme.
   `ftom` goes the other way.
 - `pluck` plays a note for each number that arrives, and up to eight can ring together, so
   a chord works. The others play one note at a time.
-- For a synth voice: `osc` into `gain` into `speaker`, with an `envelope` plugged into the
-  gain. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
+- For a synth voice: `osc` into `*~` into `speaker`, with an `envelope` plugged into the
+  gain of the `*~`. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
 - Several wires into one port are added together. Loops are fine, with a delay of 64
   samples (about 1.3 ms) each time round.
 - What you do by hand, such as pressing a button or turning a knob, is heard straight away.
   Anything triggered by a clock is always heard the same moment later (usually 27 ms), which
   is what keeps the rhythm exact.
 - Plugging and unplugging fades over 10 ms, so it doesn't click.
-- Sound can go in and out of patches, but not into Scheme, which never runs on the sound
-  thread. A limiter protects your ears if things get too loud.
+- **Sums**: `*~` with a gain of 0.5 halves a signal. `scale` stretches -1 to 1 into any
+  range, so a slow `osc` can sweep a filter from 200 to 2000. `smooth` turns jumps into
+  slides. `pan` and `crossfade` can be moved by a signal too.
+- **To record**, wire the same things to a `recorder` as to the `speaker` and press its
+  button. Each recording is a new WAV file in `recordings/`. It keeps the sound exactly, as
+  32-bit floats, before the limiter. Its `record` input takes 1 to start and 0 to stop, so a
+  `toggle` or a clock can do it. It carries on if the window is hidden.
+- Sound can go in and out of patches. A limiter protects your ears if things get too loud.
+- `gain` is now called `*~`, and `synth` is `play`. Old patches still open.
 
 ### Sounds written in Scheme
 
-Try `patches/drone.glider`: a whole instrument on one page. Plug a notebook into a `synth`,
-and the synth into a `speaker`. Then type a sound into a live cell:
+Try `patches/drone.glider`: a whole instrument on one page. Plug a notebook into `play`,
+and that into a `speaker`. Then type a sound into a live cell:
 
 ```scheme
 (define cutoff (slider 100 5000 800))   ; in one cell
@@ -90,17 +109,19 @@ and the synth into a `speaker`. Then type a sound into a live cell:
 (filter~ (osc~ 110) cutoff 0.5)         ; in a live one
 ```
 
-- A sound is a **description**, and a value like any other. The `synth` box compares each new
+- A sound is a **description**, and a value like any other. The `play` box compares each new
   one with the last and changes only what's different, so moving a slider never restarts it.
 - The names end in `~`, as in Pure Data: `osc~`, `noise~`, `pluck~`, `kick~`, `snare~`,
   `hihat~`, `envelope~`, `filter~`, `clip~`, `limit~`, `delay~`, `reverb~`, `chaos~`.
   `(help filter~)` explains each one.
 - `+~`, `-~` and `*~` do arithmetic on sounds. Adding mixes them. Anywhere that takes a
   number also takes a sound: `(osc~ (+~ 220 (*~ 5 (osc~ 6))))` is vibrato.
+- `scale~`, `limit~`, `smooth~` and `crossfade~` are the same as the boxes.
 - `(pan~ sound -1)` and `(stereo~ left right)` make stereo, and everything after that works
   on both sides.
-- To play notes, send Hz to the synth's `freq`, or 1 and 0 to its `gate`, and use `pitch~`
-  and `envelope~`: `(*~ (osc~ pitch~) (envelope~))`.
+- To play notes, send Hz to the `freq` of the `play` box, or 1 and 0 to its `gate`, and use
+  `pitch~` and `envelope~`: `(*~ (osc~ pitch~) (envelope~))`.
+- `in~` is whatever sound arrives at `play`, so a notebook can be an effect: `(reverb~ in~)`.
 - With several controls in one cell, each is labelled with the name you `define`.
 
 ## Notebooks
@@ -131,8 +152,13 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - `in` is the latest value to arrive. Each cell's result goes to the output as it runs, or
   use `(emit out value)`, which can send several things at once, such as a chord.
   `(when test value)` sends nothing if the test fails.
-- **Run all** forgets every definition and runs the page from the top, stopping at the
-  first problem. It shows whether the page still works without things you've deleted.
+- **Run all** forgets every definition and runs the page from the top. After a problem, only
+  cells that define things carry on. It shows whether the page still works without things
+  you've deleted.
+- **To fold a cell** to one line, click its mark in the margin, and click the line to open it
+  again. Its sliders, picture and answer stay in sight. **Fold all** makes an outline of the
+  page. On the canvas, right-click a notebook and choose **folded** to see only its controls,
+  like any other box. Right-click a mark for the cell's menu.
 - Each notebook has its own private definitions.
 - Any Scheme value can go down a wire, even a procedure. Connect a notebook to the `rule`
   input of `life` and run `(lambda (alive n) (if (= n 2) 1 0))`.
@@ -141,6 +167,40 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - **Escape** stops editing, and keeps what you've written.
 - Opening a patch never runs the Scheme inside it until you press **Run**. Then
   definitions, live cells and cells with controls run, but the rest keep their old answers.
+
+### A notebook is a box
+
+It starts with a plain `in` and `out`, but it can have ports of its own, and anything else
+that a box can have. Put these in a notebook, in one cell or several:
+
+```scheme
+(in note number "the note to move")
+(out result number "the moved note")
+```
+```scheme
+(define amount (slider -24 24 12))
+```
+```scheme
+(on note (emit result (+ note amount)))
+```
+
+Now it's a box that moves notes up or down. It can also have knobs, a face to click on, and
+sound. "Writing a box in Scheme", below, has all the words. Try `patches/instruments.glider`,
+where a sequencer, a synth and an effect are all written on the canvas.
+
+- Every cell can use the names declared in the others: try `(list note amount)` in a new
+  one, or `(emit result 60)`.
+- Running a cell replaces only what that cell said. The sound, the state and the wires carry
+  on. After a mistake, the cell says what's wrong, and the last version that worked carries on.
+- A name can only be declared in one cell.
+- `(on ...)`, `(face ...)` and `(sound ...)` always see the latest value of a slider. A
+  **live** cell also runs when an input or setting that it uses changes.
+- The plain `in` goes when you declare an input, and `out` when you declare an output.
+- **Save to library**, in its menu, puts it in the "add box" menu for every patch. The file
+  gets the page's declarations and definitions, with its text as comments. There are no
+  sliders in the library, so each becomes a setting. Tick boxes and menus stay as they are now.
+- The other way round, **detach from library** turns a library box into a notebook, with its
+  code in the patch.
 
 ## The listener panel
 
@@ -165,22 +225,23 @@ boxes join in if you describe them, as below. Guile's own functions are covered 
 
 ## Writing a box in Scheme
 
-Save this as `library/transpose.scm`, and `transpose` appears in the "add box" menu:
+The code can be in a notebook, as above, or in the library, which is a folder of files:
+`library/transpose.scm` is a box called `transpose`. It's the same language in both.
+
+**Double-click the title** of a library box to see and change its code. Shift+Enter (or
+Ctrl+S) saves it, and every running copy changes at once, keeping its state and wires. If
+there's a mistake, the page says what and on which line, and the last working version carries
+on. Any other editor will do as well: Glider notices when a file changes.
 
 ```scheme
-(box
-  (doc "Moves a note up or down.")
-  (in note number "the note to move")
-  (in amount number 12 "how far, in semitones")    ; 12 until something is connected
-  (out result number "the moved note")
-  (on note (emit result (+ note amount))))
+(doc "Moves a note up or down.")
+(in note number "the note to move")
+(setting amount 12 "how far, in semitones")
+(out result number "the moved note")
+(on note (emit result (+ note amount)))
 ```
 
-Edit it in any editor. When you save, every running copy changes at once and keeps
-its state and wires. If there's a mistake, the box says what and on which line, and
-the last working version carries on.
-
-**What goes inside `(box ...)`**
+**What you can say**
 
 - `(doc "words")`: what the box does. Inputs, outputs and settings can also end with a
   description. (For a `text` input, give a start value first, so it's clear which is
@@ -189,12 +250,14 @@ the last working version carries on.
   holding the latest value (`#f` if nothing has arrived and there's no start value).
 - `(out name type)`: an output. Add `event` or `value` on the end to declare which it
   sends (see below); otherwise it follows whatever ran the box.
-- Types: `any`, `bang`, `number`, `text`, `list`, `grid`, `drawing`. Use `any` for
+- Types: `any`, `bang`, `number`, `text`, `list`, `grid`, `drawing`, `signal` (sound, see
+  below). Use `any` for
   everything else, such as procedures.
 - `(setting name start-value)`: a number or text, editable on the box and saved with
   the patch. Add `hidden` to save it without showing it.
-- `(state name start-value)`: a private variable. It survives edits to the file, but
-  is not saved with the patch. Change it with `(set! name value)`.
+- `(state name start-value)`: a private variable. It survives edits to the code, but
+  is not saved with the patch. (In a notebook, changing this line itself starts it afresh, and
+  so does Run all.) Change it with `(set! name value)`.
 - `(define ...)`: helpers, which can use all of the above.
 - `(on name ...)` or `(on (name name) ...)`: do this when that input or setting
   changes. `(on-input ...)`: do this when any input arrives. An input nobody is waiting
@@ -207,6 +270,26 @@ the last working version carries on.
   runs.
 
 Every name must be different: an input and an output can't both be `cells`.
+
+**Boxes that make sound**
+
+```scheme
+(doc "A siren.")
+(in speed signal 0.5 "how fast it wails")     ; the start value gives it a knob
+(out out signal "the sound")
+(setting shape "saw" "saw, square, sine...")
+(sound out (osc~ (scale~ (osc~ speed) 400 900) #:shape (string->symbol shape)))
+```
+
+- `(sound output what-to-play)`, or `(sound (left right) what-to-play)` for stereo. It
+  describes the sound, in the language above, and is worked out again whenever an input or a
+  setting changes. Only what's different changes, so you can edit the file while it plays.
+- `(in name signal)` is a sound arriving. Numbers and bangs can be sent there as well, and
+  don't trouble Scheme. Give one to an `envelope~`, `pluck~` or drum and it plays a note for
+  each number that arrives.
+- `(emit output sound)` works too, if you'd rather decide when.
+- `acid`, in the library, is an instrument, and `wah` an effect. `patches/instruments.glider`
+  has both on the canvas.
 
 **What you can call**
 
@@ -259,6 +342,7 @@ in a Scheme box uses the same commands, without the `draw`.
 
 **Good to know**
 
+- Library files used to have `(box ...)` round everything. Those still work.
 - Whole numbers arrive as exact integers, so `(vector-ref v n)` just works.
 - A box that runs for more than a second is stopped, and stays stopped until you save
   the file or choose "restart".
@@ -294,7 +378,7 @@ in a Scheme box uses the same commands, without the `draw`.
 
 1. `src/value.hpp` - what travels down wires
 2. `src/box.hpp` - the box API
-3. `src/boxes.cpp` - the built-in boxes; add your own here
+3. `src/boxes.cpp` - the built-in boxes; add your own here. `src/controls.cpp` - sliders and so on
 4. `src/engine.cpp` - which box runs when: waves, events and time
 5. `scheme/glider.scm`, `src/script.cpp` - the two halves of Scheme boxes
 6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp`, `src/syntax.cpp` - typing
@@ -304,7 +388,8 @@ in a Scheme box uses the same commands, without the `draw`.
 9. `src/commands.cpp` - how the listener panel changes the patch
 10. `src/canvas.cpp`, `src/app.cpp`, `src/inspector.cpp` - drawing and the mouse
 11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` -
-    the sound boxes; add your own here. `src/sound.cpp` - the speakers
+    the sound boxes; add your own here. `src/player.cpp` - sounds described in Scheme. `src/recorder.cpp` - WAV files.
+    `src/sound.cpp` - the speakers
 12. `src/theme.cpp` - all colours and fonts; the look follows the BuddhaBox
    patch editor
 

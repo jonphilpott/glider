@@ -14,6 +14,7 @@
 struct View {
     std::vector<int> route;
     int page = 0;  // a notebook box in that patch, if this tab shows its page
+    std::string code;  // or a library box, if it shows that one's code
     ImVec2 pan{40, 40};
     float zoom = 1.0f;
 
@@ -33,11 +34,16 @@ struct View {
     std::string filter;        // text typed into the "add box" menu
     std::string library_name;  // text typed into "save to library"
     std::string new_name;      // text typed into "rename"
+
+    // The corners of the area that everything on the canvas fits in, as of the last frame, in
+    // patch coordinates. For taking a picture of it all.
+    ImVec2 all_from{0, 0}, all_to{0, 0};
 };
 
 // Find the patch a route leads to; nullptr if it no longer exists.
 Patch* follow(Patch& root, const std::vector<int>& route);
 
 // Draw the canvas into the current ImGui window. If the user asks to open a
-// patch box or a notebook, its id is returned; otherwise 0.
-int draw_canvas(Document& doc, Patch& patch, View& view);
+// patch box, a notebook or a library box, its id is returned; otherwise 0. `still` is for
+// taking a picture: everything is drawn, but the mouse and the keys do nothing.
+int draw_canvas(Document& doc, Patch& patch, View& view, bool still = false);

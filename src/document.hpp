@@ -13,6 +13,8 @@
 #include "patch.hpp"
 #include "script.hpp"
 
+class NotebookBox;
+
 class Document {
 public:
     explicit Document(std::string library_dir);
@@ -21,6 +23,7 @@ public:
     std::unique_ptr<Patch> root;
     std::string path;    // "" until saved or opened
     std::string error;   // last problem or warning, for the status bar
+    std::string note;    // good news, for the same place. The app shows it and clears it.
     bool dirty = false;  // unsaved changes?
 
     void clear();
@@ -45,6 +48,14 @@ public:
     std::unique_ptr<Box> make_box(const std::string& type_name);
     // The Scheme boxes in the library folder.
     std::vector<std::string> script_names() const;
+    // Their code, so it can be edited here. write_code returns what went wrong, or "".
+    bool read_code(const std::string& name, std::string& text) const;
+    std::string write_code(const std::string& name, const std::string& text);
+    std::string code_error(const std::string& name) const { return scripts.error(name); }
+    // A notebook with a (box ...) in it can become a file in the library, and a box from the
+    // library can become a notebook, with its code in the patch.
+    bool save_to_library(NotebookBox& page, const std::string& name);
+    NotebookBox* bring_code_in(Patch& where, ScriptBox& box);
     // What a kind of box does, for the "add box" menu.
     std::string about_type(const std::string& type);
 

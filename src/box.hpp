@@ -91,6 +91,9 @@ public:
                              // "width" and "height", where a height of 0 means "whatever
                              // suits the contents". See draw_sized().
 
+    std::vector<std::string> tucked;  // settings that aren't on the face, but in the menu you
+                             // get by right-clicking
+
     // ---- running state (NOT saved) ----
     std::map<int, Value> held;      // latest value seen on each input
     std::set<int> arrived;          // inputs that got something for THIS process() call
@@ -107,6 +110,10 @@ public:
     // that start things off by themselves (clock, button, number).
     virtual void wake(Context&) {}
 
+    // Our settings were just replaced, by opening a file or by undo. Only needed by a box
+    // whose ports depend on them.
+    virtual void restored() {}
+
     // Draw the inside of the box. `zoom` scales any sizes you choose yourself.
     // Return true if you changed a saved setting.
     virtual bool draw_face(float /*zoom*/) { return false; }
@@ -114,9 +121,15 @@ public:
     // Only patch boxes contain another patch; everyone else returns nullptr.
     virtual Patch* inner() { return nullptr; }
 
-    // Only for boxes with signal ports, which all come from synth.cpp. The key of a signal
-    // port is also its number within the unit.
+    // Only for boxes with signal ports: those in synth.cpp, and Scheme boxes that ask.
     std::shared_ptr<Unit> unit;
+    // Which unit does one of our signal ports belong to, and what's its number there?
+    // Usually they share one unit, and are numbered by their keys.
+    struct SoundPort {
+        std::shared_ptr<Unit> unit;
+        int number;
+    };
+    virtual SoundPort sound_port(bool /*output*/, int key) { return {unit, key}; }
     // Called before the sound engine first meets our unit, once any settings are loaded.
     virtual void plug_in() {}
     // Any more units that we have inside, and how they're wired. If that changes, set
@@ -186,10 +199,19 @@ void draw_grid(const Grid& grid, ImVec2 at, float width, float height);
 struct Note;  // in audio.hpp
 extern void (*play_note)(const Note& note);
 
+// A line in the list of native boxes. The group is its place in the "add box" menu.
+struct BoxKind {
+    const char* name;
+    std::unique_ptr<Box> (*make)();
+    const char* group;
+};
+// "2026-12-26-221530", for naming files. Sorted by name, they're in order of age.
+std::string time_stamp();
 // Create a native box by name; returns nullptr for an unknown name.
 std::unique_ptr<Box> make_box(const std::string& type_name);
-// Every native box name, for the "add box" menu.
+// Every native box name, and the same arranged for the menu: (group, names).
 const std::vector<std::string>& box_types();
+const std::vector<std::pair<std::string, std::vector<std::string>>>& box_groups();
 // Draw any value in a way that suits its type (used by the "view" box).
 void draw_value(const Value& v, float zoom, float width = 0);  // text wraps at `width`
 // The same in a few words, on one line.

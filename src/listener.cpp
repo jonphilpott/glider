@@ -17,19 +17,21 @@ bool brackets_closed(const std::string& s) { return read_syntax(s).open == 0; }
 static SCM item(SCM vector, int n) { return scm_c_vector_ref(vector, n); }
 
 Outcome run_scheme(const Kept& session, SCM code, const Value* arriving, double time, SCM world, SCM positions,
-                   int limit, Entry& entry) {
+                   int limit, Entry& entry, int cell) {
     static SCM eval = listener_procedure("glider-eval");
     Outcome out;
     SCM result;
     {
         SCM in = arriving ? scm_list_1(to_scheme(*arriving)) : SCM_EOL;
         TimeLimit until(limit);
-        result = scm_call_6(eval, session.get(), code, in, scm_from_double(time), world, positions);
+        result = scm_call_7(eval, session.get(), code, in, scm_from_double(time), world, positions,
+                            cell ? scm_from_int(cell) : SCM_BOOL_F);
     }
     entry.error = from_scheme_text(item(result, 0));
     out.stopped = scm_is_true(item(result, 1));
     entry.printed = from_scheme_text(item(result, 2));
-    for (SCM l = item(result, 3); scm_is_pair(l); l = scm_cdr(l)) out.sent.push_back(from_scheme(scm_cdar(l)));
+    for (SCM l = item(result, 3); scm_is_pair(l); l = scm_cdr(l))
+        out.sent.push_back({from_scheme_text(scm_caar(l)), from_scheme(scm_cdar(l))});
     entry.result = from_scheme_text(item(result, 4));
     entry.value.reset();
     if (scm_is_pair(item(result, 5))) entry.value = from_scheme(scm_car(item(result, 5)));

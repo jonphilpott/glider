@@ -1,6 +1,7 @@
 // app.hpp - the menu bar, tabs and dialogs around the canvas.
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -17,10 +18,33 @@ public:
     void select_tab(int i) { select = i; }
     const Transcript& panel_page() const { return panel; }
     void frame(double now);  // run the patch and draw everything once
+
+    // ---- a picture of the whole canvas (main.cpp takes it) ----
+    std::string picture_file;             // if it isn't "", please take one and call this
+    void ask_for_picture();
+    ImVec2 picture_size() const;          // how much room it needs
+    void draw_picture();                  // instead of frame()
+    void picture_taken(const std::string& problem);
     void request_quit();     // asks first if there are unsaved changes
 
 private:
     enum class Action { None, New, Open, Quit };
+
+    // The code of a library box, open in a tab. Kept if the tab is closed before it's saved.
+    struct Code {
+        std::string text, saved;   // as it is here, and as it was in the file
+        bool changed_elsewhere = false;
+        std::string trouble;       // from trying to save it
+        double looked = 0;         // when we last checked the file
+    };
+    std::map<std::string, Code> codes;    // by the name of the box
+    void open_code(const std::string& name);
+    void save_code(const std::string& name);
+    void draw_code(const std::string& name);
+    std::string unsaved_code() const;     // the names of any not saved
+
+    std::string note;                     // good news, shown for a few seconds
+    double note_until = 0;
 
     std::vector<View> views{View{}};  // views[0] is the top patch
     int current = 0;                  // which tab is showing

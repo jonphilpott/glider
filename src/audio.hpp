@@ -27,7 +27,7 @@
 constexpr int sound_rate = 48000;  // samples per second
 constexpr int sound_block = 64;    // we work in blocks of up to this many
 constexpr int most_knobs = 8;      // for one unit
-constexpr int most_outs = 3;
+constexpr int most_outs = 16;
 
 // What a unit is given for each block.
 struct Sound {

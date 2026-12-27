@@ -6,6 +6,8 @@
 // itself and returns them as data, and Scheme never calls back into C++.
 #include "script.hpp"
 
+#include "player.hpp"
+
 #include "drawing.hpp"
 
 #include <algorithm>
@@ -227,13 +229,14 @@ static std::string symbol_name(SCM s) { return from_scheme_text(scm_symbol_to_st
 
 // ----------------------------------------------------------------- scripts ---
 
-static Type type_called(const std::string& name) {
+Type type_called(const std::string& name) {
     if (name == "bang") return Type::Bang;
     if (name == "number") return Type::Number;
     if (name == "text") return Type::Text;
     if (name == "list") return Type::List;
     if (name == "grid") return Type::Grid;
     if (name == "drawing") return Type::Drawing;
+    if (name == "signal") return Type::Signal;
     return Type::Any;
 }
 
@@ -248,13 +251,16 @@ static void load(Script& script) {
     SCM result;
     {
         TimeLimit limit(load_limit);
-        result = scm_call_2(loader, to_scheme_text(script.name + ".scm"), to_scheme_text(source.str()));
+        result = scm_call_2(loader, to_scheme_text(script.label), to_scheme_text(source.str()));
     }
     if (scm_is_true(scm_car(result))) {
         script.error = from_scheme_text(scm_car(result));
         return;
     }
-    SCM d = scm_cdr(result);
+    read_definition(script, scm_cdr(result));
+}
+
+void read_definition(Script& script, SCM d) {
     script.error.clear();
     script.definition = Kept(item(d, 0));
     script.version++;
@@ -285,6 +291,13 @@ static void load(Script& script) {
         if (!start.number() && !start.text()) start = 0.0;
         script.knobs.push_back({{from_scheme_text(nth(s, 0)), start, from_scheme_text(nth(s, 3))}, (bool)scm_is_true(nth(s, 2))});
     }
+    // A signal input with a start value has a knob, like those of the native sound boxes.
+    script.own_knobs = script.knobs.size();
+    size_t i = 0;
+    for (SCM l = item(d, 1); scm_is_pair(l); l = scm_cdr(l), ++i) {
+        SCM start = nth(scm_car(l), 4);
+        if (scm_is_real(start)) script.knobs.push_back({{script.inputs[i].name, scm_to_double(start), script.inputs[i].about}, true});
+    }
     script.has_face = scm_is_true(item(d, 4));
     script.has_mouse = scm_is_true(item(d, 5));
     script.about = from_scheme_text(item(d, 6));
@@ -314,6 +327,7 @@ std::unique_ptr<Box> Scripts::make(const std::string& name) {
         auto script = std::make_shared<Script>();
         script->name = name;
         script->file = file;
+        script->label = name + ".scm";
         touched(*script);
         load(*script);
         it = loaded.emplace(name, script).first;
@@ -347,6 +361,11 @@ std::string Scripts::about(const std::string& name) {
     return known.second;
 }
 
+std::string Scripts::error(const std::string& name) const {
+    auto it = loaded.find(name);
+    return it == loaded.end() ? "" : it->second->error;
+}
+
 bool Scripts::refresh() {
     bool any = false;
     for (auto& entry : loaded)
@@ -359,9 +378,52 @@ bool Scripts::refresh() {
 
 // --------------------------------------------------------------- one box ---
 
-ScriptBox::ScriptBox(std::shared_ptr<Script> s) : script(std::move(s)) {
+ScriptBox::ScriptBox(std::shared_ptr<Script> s, std::map<int, Value> already) : script(std::move(s)) {
+    held = std::move(already);
     fire = true;  // so that on-start runs
     update();
+}
+ScriptBox::~ScriptBox() = default;  // here, because script.hpp doesn't know what a Player is
+
+// ---- sound. The box's code describes it, and the Player (player.hpp) makes it.
+
+int ScriptBox::signal_number(const std::vector<Port>& ports, int key) {
+    int n = 0;
+    for (const Port& p : ports) {
+        if (p.type != Type::Signal) continue;
+        if (p.key == key) return n;
+        ++n;
+    }
+    return -1;
+}
+Box::SoundPort ScriptBox::sound_port(bool output, int key) {
+    return output ? SoundPort{player->out, signal_number(outputs, key)} : SoundPort{player->in, signal_number(inputs, key)};
+}
+void ScriptBox::inner_sounds(std::vector<UnitPtr>& units, std::vector<Connection>& wires) {
+    if (player) player->gather(units, wires);
+}
+
+// The ports may have changed. If they haven't, keep the player, so the sound carries on
+// while you edit the file.
+void ScriptBox::update_player() {
+    std::vector<Player::Input> in;
+    std::vector<std::string> out;
+    for (const Port& p : inputs) {
+        if (p.type != Type::Signal) continue;
+        const Value* had = input(p.key);
+        in.push_back({p.name, num(p.name, had && had->number() ? *had->number() : 0)});
+    }
+    for (const Port& p : outputs)
+        if (p.type == Type::Signal) out.push_back(p.name);
+    if (player && player->outputs == out &&
+        std::equal(in.begin(), in.end(), player->inputs.begin(), player->inputs.end(),
+                   [](auto& a, auto& b) { return a.name == b.name; }))
+        return;
+    sounds.clear();
+    sounds.resize(out.size());
+    player = in.empty() && out.empty() ? nullptr : std::make_unique<Player>(in, out);
+    unit = player ? player->out : nullptr;
+    rewired = true;
 }
 
 void ScriptBox::update() {
@@ -383,6 +445,8 @@ void ScriptBox::update() {
                 settings.back().value = s.value;
     }
 
+    update_player();
+
     // 2. New Scheme variables, with the old state copied over.
     create(first ? SCM_BOOL_F : instance.get());
     if (first) starting = true;
@@ -397,9 +461,14 @@ void ScriptBox::restart() {
     create(SCM_BOOL_F);
 }
 
+void ScriptBox::look_again() {
+    redraw = fire = true;
+    resound = player != nullptr;
+}
+
 void ScriptBox::create(SCM old_instance) {
     static SCM maker = scheme_procedure("glider-new"), carry = scheme_procedure("glider-carry");
-    SCM file = to_scheme_text(script->name + ".scm");
+    SCM file = to_scheme_text(script->label);
     SCM values = SCM_EOL;
     for (size_t i = settings.size(); i-- > 0;) values = scm_cons(to_scheme(settings[i].value), values);
 
@@ -408,6 +477,7 @@ void ScriptBox::create(SCM old_instance) {
     redraw = true;
     given.clear();  // the new variables are empty, so send every input again
     known = settings;
+    resound = player != nullptr;
 
     TimeLimit limit(run_limit);
     SCM result = scm_call_3(maker, file, script->definition.get(), values);
@@ -431,13 +501,13 @@ SCM ScriptBox::news() {
     SCM list = SCM_EOL;
     for (size_t i = 0; i < inputs.size(); ++i) {
         const Value* v = input(inputs[i].key);
-        if (!v) continue;
+        if (!v || inputs[i].type == Type::Signal) continue;  // those are for the player
         auto seen = given.find(inputs[i].key);
         if (seen != given.end() && same_value(seen->second, *v)) continue;
         given[inputs[i].key] = *v;
         list = scm_cons(scm_cons(scm_from_size_t(i), to_scheme(*v)), list);
     }
-    for (size_t i = 0; i < settings.size() && i < known.size(); ++i) {
+    for (size_t i = 0; i < script->own_knobs && i < known.size(); ++i) {
         if (same_setting(settings[i].value, known[i].value)) continue;
         known[i] = settings[i];
         list = scm_cons(scm_cons(scm_from_size_t(inputs.size() + i), to_scheme(settings[i].value)), list);
@@ -446,14 +516,14 @@ SCM ScriptBox::news() {
 }
 
 // Operations: 0 inputs or settings arrived, 1 start, 2 wake, 3 press, 4 drag,
-// 5 release. The same numbers appear in glider-run.
+// 5 release, 6 only describe the sound. The same numbers appear in glider-run.
 void ScriptBox::run(Context& ctx, int operation, SCM arrived, double x, double y) {
     if (halted || !instance) return;
     static SCM runner = scheme_procedure("glider-run");
     // 1. Run it.
     SCM result;
     {
-        SCM args[] = {to_scheme_text(script->name + ".scm"), instance.get(), scm_from_int(operation),
+        SCM args[] = {to_scheme_text(script->label), instance.get(), scm_from_int(operation),
                       news(), arrived, scm_from_double(ctx.now()), scm_from_double(x), scm_from_double(y)};
         TimeLimit limit(run_limit);
         result = scm_call_n(runner, args, 8);
@@ -465,9 +535,33 @@ void ScriptBox::run(Context& ctx, int operation, SCM arrived, double x, double y
     if (scm_is_true(item(result, 1))) halted = true;
 
     // 3. Do what it asked for, even if it failed part-way.
+    bool described = false;
     for (SCM l = item(result, 2); scm_is_pair(l); l = scm_cdr(l)) {
-        size_t which = scm_to_size_t(scm_caar(l));
-        if (which < outputs.size()) ctx.emit(outputs[which].key, from_scheme(scm_cdar(l)));
+        // An output is known by its position, or by its name in a notebook. That could be the
+        // notebook's own `out`, which isn't one of ours, and has a key of 0.
+        size_t which = outputs.size();
+        if (scm_is_string(scm_caar(l))) {
+            const std::string name = from_scheme_text(scm_caar(l));
+            for (which = 0; which < outputs.size() && outputs[which].name != name; ) ++which;
+            if (which == outputs.size() && name == "out") ctx.emit(0, from_scheme(scm_cdar(l)));
+        } else {
+            which = scm_to_size_t(scm_caar(l));
+        }
+        if (which >= outputs.size()) continue;
+        if (outputs[which].type == Type::Signal) {
+            sounds[signal_number(outputs, outputs[which].key)] = from_scheme(scm_cdar(l));
+            described = true;
+        } else {
+            ctx.emit(outputs[which].key, from_scheme(scm_cdar(l)));
+        }
+    }
+    resound = false;
+    if (described) {
+        SCM list = SCM_EOL;
+        for (size_t i = sounds.size(); i-- > 0;) list = scm_cons(sounds[i] ? to_scheme(*sounds[i]) : SCM_BOOL_F, list);
+        player->play(list, {ctx.late(), ctx.by_hand()});
+        rewired = rewired || player->changed;
+        player->changed = false;
     }
     if (scm_is_true(item(result, 3))) {
         due = scm_to_double(item(result, 3));
@@ -486,16 +580,34 @@ void ScriptBox::run(Context& ctx, int operation, SCM arrived, double x, double y
 
 void ScriptBox::process(Context& ctx) {
     SCM triggered = SCM_EOL;
-    for (size_t i = 0; i < inputs.size(); ++i)
-        if (arrived.count(inputs[i].key)) triggered = scm_cons(scm_from_size_t(i), triggered);
-    run(ctx, 0, triggered);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        const Port& p = inputs[i];
+        if (!arrived.count(p.key)) continue;
+        if (p.type != Type::Signal) {
+            triggered = scm_cons(scm_from_size_t(i), triggered);
+            continue;
+        }
+        // Numbers and bangs at a signal input go straight to the sound engine, without
+        // troubling Scheme. If it has a knob, turn that as well.
+        const Value& v = *input(p.key);
+        player->arrive(signal_number(inputs, p.key), v, {ctx.late(), ctx.by_hand()});
+        for (size_t k = script->own_knobs; k < settings.size() && k < known.size(); ++k)
+            if (v.number() && settings[k].name == p.name) settings[k].value = known[k].value = v;
+    }
+    if (scm_is_pair(triggered)) run(ctx, 0, triggered);
 }
 
 void ScriptBox::wake(Context& ctx) {
+    // Knobs that belong to signal inputs. Scheme needn't know.
+    for (size_t i = script->own_knobs; player && i < settings.size() && i < known.size(); ++i) {
+        if (same_setting(settings[i].value, known[i].value)) continue;
+        known[i] = settings[i];
+        player->arrive(signal_number(inputs, port_key(settings[i].name)), settings[i].value, {0, true});
+    }
     if (halted || !instance) return;
     // 1. Settings edited by the user count as arrivals, so (on size ...) works.
     SCM changed = SCM_EOL;
-    for (size_t i = 0; i < settings.size() && i < known.size(); ++i)
+    for (size_t i = 0; i < script->own_knobs && i < known.size(); ++i)
         if (!same_setting(settings[i].value, known[i].value))
             changed = scm_cons(scm_from_size_t(inputs.size() + i), changed);
     if (starting) {
@@ -503,6 +615,7 @@ void ScriptBox::wake(Context& ctx) {
         run(ctx, 1, SCM_EOL);
     }
     if (scm_is_pair(changed)) run(ctx, 0, changed);
+    if (resound) run(ctx, 6, SCM_EOL);  // the file was edited
 
     // 2. The mouse.
     while (!mouse.empty()) {
@@ -527,7 +640,7 @@ void ScriptBox::record_face() {
     SCM result;
     {
         TimeLimit limit(run_limit);
-        result = scm_call_2(drawer, to_scheme_text(script->name + ".scm"), instance.get());
+        result = scm_call_2(drawer, to_scheme_text(script->label), instance.get());
     }
     if (scm_is_true(item(result, 0))) error = from_scheme_text(item(result, 0));
     if (scm_is_true(item(result, 1))) halted = true;
@@ -560,34 +673,47 @@ void ScriptBox::paint_face(float zoom) {
     if (!mouse.empty()) fire = true;
 }
 
-bool ScriptBox::draw_face(float zoom) {
-    bool changed = false;
-    // 1. Settings, unless the script asked for them to be hidden.
-    if (!broken())
-        for (size_t i = 0; i < settings.size() && i < script->knobs.size(); ++i) {
-            if (!script->knobs[i].shown) continue;
-            const char* name = settings[i].name.c_str();
-            changed |= settings[i].value.text() ? text_widget(*this, name, zoom) : number_widget(*this, name, zoom);
-        }
+std::string ScriptBox::problem() const {
+    if (!script->error.empty()) return script->error;
+    return error.empty() && player ? player->error : error;
+}
 
-    // 2. The script's own drawing.
+bool ScriptBox::draw_knobs(float zoom, const std::vector<std::string>* only) {
+    bool changed = false;
+    for (size_t i = 0; i < settings.size() && i < script->knobs.size(); ++i) {
+        // Not if the script asked for it to be hidden.
+        if (!script->knobs[i].shown) continue;
+        if (only && std::find(only->begin(), only->end(), settings[i].name) == only->end()) continue;
+        const char* name = settings[i].name.c_str();
+        changed |= settings[i].value.text() ? text_widget(*this, name, zoom) : number_widget(*this, name, zoom);
+    }
+    return changed;
+}
+
+bool ScriptBox::draw_picture(float zoom) {
     if (instance && script->has_face) {
         if (redraw && !halted) record_face();
         paint_face(zoom);
     }
+    // A mouse handler may have altered a setting since the last frame.
+    const bool changed = changed_by_mouse;
+    changed_by_mouse = false;
+    return changed;
+}
 
-    // 3. Anything wrong: with the file as it is now, or with the last run.
-    const std::string& problem = script->error.empty() ? error : script->error;
-    if (!problem.empty()) {
+bool ScriptBox::draw_face(float zoom) {
+    // 1. Settings, and the script's own drawing.
+    bool changed = !broken() && draw_knobs(zoom);
+    changed |= draw_picture(zoom);
+
+    // 2. Anything wrong: with the file as it is now, or with the last run.
+    const std::string wrong = problem();
+    if (!wrong.empty()) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 220 * zoom);
         ImGui::PushStyleColor(ImGuiCol_Text, theme().ink2);
-        ImGui::TextUnformatted(problem.c_str());
+        ImGui::TextUnformatted(wrong.c_str());
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
     }
-
-    // A mouse handler may have altered a setting since the last frame.
-    changed |= changed_by_mouse;
-    changed_by_mouse = false;
     return changed;
 }

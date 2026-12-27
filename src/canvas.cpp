@@ -11,6 +11,7 @@
 #include "canvas.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <map>
 
@@ -115,7 +116,7 @@ Patch* follow(Patch& root, const std::vector<int>& route) {
     return p;
 }
 
-int draw_canvas(Document& doc, Patch& patch, View& view) {
+int draw_canvas(Document& doc, Patch& patch, View& view, bool still) {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -135,7 +136,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     for (float x = std::fmod(view.pan.x, step); x < area.x; x += step)
         for (float y = std::fmod(view.pan.y, step); y < area.y; y += step)
             draw->AddRectFilled(origin + ImVec2(x, y), origin + ImVec2(x + 1.5f, y + 1.5f), theme().line);
-    if (patch.boxes.empty()) {
+    if (patch.boxes.empty() && !still) {
         // Something friendlier than a blank page.
         ImVec2 centre = origin + area * 0.5f;
         draw_glider(draw, centre - ImVec2(60, 80), 120, theme().line);
@@ -192,7 +193,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         // Title in bold; a library patch adds its name in quiet italics.
         float size = ImGui::GetStyle().FontSizeBase * view.zoom;
         ImGui::PushFont(fonts().bold, size);
-        ImGui::TextUnformatted(box.type_name.c_str());
+        // A notebook that's folded up goes by its own name, like any other box.
+        auto* page = dynamic_cast<NotebookBox*>(&box);
+        ImGui::TextUnformatted(page && page->folded() ? box.name.c_str() : box.type_name.c_str());
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) title_hit = &box;
         ImGui::PopFont();
         if (auto* pb = dynamic_cast<PatchBox*>(&box))
@@ -205,7 +208,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
             }
         // Notebooks show their names, as a desk covered in things all called "notebook"
         // is no use to anyone.
-        if (dynamic_cast<NotebookBox*>(&box) && !box.outputs.empty()) {
+        if (page && !page->sticky && !page->folded()) {
             ImGui::SameLine();
             ImGui::PushFont(fonts().italic, size);
             ImGui::TextDisabled("%s", box.name.c_str());
@@ -249,7 +252,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         rects[box.id] = r;
 
         draw->ChannelsSetCurrent(0);
-        bool selected = view.selected_box == box.id;
+        bool selected = view.selected_box == box.id && !still;
         const bool notebook = dynamic_cast<NotebookBox*>(&box) != nullptr;
         draw->AddRectFilled(r.min, r.max, notebook ? paper_colour(box.str("colour").c_str()) : theme().paper, 14 * z);
         // Selection is shown by a heavier outline, not by colour.
@@ -342,12 +345,23 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         return nullptr;
     };
     const Wire* wire_under_mouse = nullptr;
+    ImVec2 low(FLT_MAX, FLT_MAX), high(-FLT_MAX, -FLT_MAX);  // what it all fits in, on the screen
+    auto include = [&](ImVec2 p) {
+        low = ImVec2(std::min(low.x, p.x), std::min(low.y, p.y));
+        high = ImVec2(std::max(high.x, p.x), std::max(high.y, p.y));
+    };
+    for (auto& r : rects) {
+        include(r.second.min);
+        include(r.second.max);
+    }
     for (const Wire& w : patch.wires) {
         const PortHit* a = port_at(w.from_box, w.from_key, true);
         const PortHit* b = port_at(w.to_box, w.to_key, false);
         if (!a || !b) continue;
         ImVec2 c[4];
         curve_points(a->pos, b->pos, z, c);
+        // One that goes back up the canvas swings out beyond the boxes at both ends.
+        for (int i = 1; i < 16; ++i) include(ImBezierCubicCalc(c[0], c[1], c[2], c[3], i / 16.0f));
         bool selected = view.wire_selected && view.selected_wire == w;
         // Cables carrying events are dotted; everything else is a solid line.
         // Those carrying sound are thick, like the leads they are.
@@ -355,6 +369,12 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         draw_curve(draw, c, theme().ink, ((selected ? 3.0f : 1.4f) + (sound ? 1.8f : 0)) * z, 2 * z, event ? 4 * z : 0);
         if (near_curve(mouse, c, 6)) wire_under_mouse = &w;
     }
+
+    if (!patch.boxes.empty()) {
+        view.all_from = to_patch(low);
+        view.all_to = to_patch(high);
+    }
+    if (still) return 0;
 
     // --- 4. What is under the mouse? ---------------------------------------
     bool hovered = ImGui::IsWindowHovered() || over_box;
@@ -460,9 +480,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !on_widget && !port_hit) {
         Box* b = patch.find(box_hit);
         auto* pb = dynamic_cast<PatchBox*>(b);
-        // A notebook opens only by its title, as its text is for editing.
+        // Notebooks and library boxes open only by their titles, as the rest is for working in.
         bool title = b && mouse.y < rects[b->id].min.y + 28 * z;
-        if ((pb && pb->missing.empty()) || (title && dynamic_cast<NotebookBox*>(b))) {
+        if ((pb && pb->missing.empty()) || (title && (dynamic_cast<NotebookBox*>(b) || dynamic_cast<ScriptBox*>(b)))) {
             open_request = b->id;
         } else if (!box_hit && !wire_under_mouse) {
             view.popup_at = to_patch(mouse);
@@ -471,7 +491,8 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
         }
         view.drag = View::Drag::None;
     }
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    auto* page_hit = dynamic_cast<NotebookBox*>(patch.find(box_hit));
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !(page_hit && page_hit->over_mark)) {
         if (box_hit) {
             view.selected_box = view.menu_box = box_hit;
             view.library_name.clear();
@@ -486,7 +507,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
 
     // --- 6. Delete key ------------------------------------------------------
     // WantTextInput is true while typing, when Delete should edit the text.
-    int delete_box = 0;
+    int delete_box = 0, detach = 0;
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput &&
         (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
         if (view.wire_selected) {
@@ -502,41 +523,67 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     if (ImGui::BeginPopup("add box")) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool enter = ImGui::InputText("##filter", &view.filter, ImGuiInputTextFlags_EnterReturnsTrue);
-        auto matches = [&](const std::string& name) { return name.find(view.filter) != std::string::npos; };
         std::string chosen;
         bool from_library = false;
         // A name, with what it does in quiet text alongside.
         auto offer = [&](const std::string& name) {
             bool picked = ImGui::Selectable(name.c_str());
             ImGui::SameLine(110 * ui_scale());
-            ImGui::TextDisabled("%s", doc.about_type(name).c_str());
+            // The first sentence will do here. Hovering over the box gives the rest.
+            const std::string about = doc.about_type(name);
+            ImGui::TextDisabled("%s", about.substr(0, about.find(". ")).c_str());
             return picked;
         };
 
-        for (const std::string& name : box_types())
-            if (matches(name)) {
-                if (offer(name) || (enter && chosen.empty())) chosen = name;
+        // 1. Everything there is. Those in the library are written in Scheme, and saved
+        //    patches are made of other boxes. Both are parts you can make yourself.
+        auto groups = box_groups();
+        groups.push_back({"library", doc.script_names()});
+        const std::string saved = "saved patches";
+        groups.push_back({saved, doc.library_names()});
+        auto row = [&](const std::string& group, const std::string& name) {
+            ImGui::PushID(group.c_str());
+            if (group == saved ? ImGui::Selectable(name.c_str()) : offer(name)) {
+                chosen = name;
+                from_library = group == saved;
             }
-        // Scheme boxes and saved patches are both reusable parts you made yourself.
-        std::vector<std::string> scripts = doc.script_names();
-        if (!scripts.empty()) ImGui::SeparatorText("scheme");
-        for (const std::string& name : scripts)
-            if (matches(name)) {
-                ImGui::PushID("scheme");
-                if (offer(name) || (enter && chosen.empty())) chosen = name;
-                ImGui::PopID();
-            }
-        std::vector<std::string> library = doc.library_names();
-        if (!library.empty()) ImGui::SeparatorText("library");
-        for (const std::string& name : library)
-            if (matches(name)) {
-                ImGui::PushID("library");
-                if (ImGui::Selectable(name.c_str()) || (enter && chosen.empty())) {
-                    chosen = name;
-                    from_library = true;
+            ImGui::PopID();
+        };
+
+        // 2. With nothing typed, a menu for each group.
+        if (view.filter.empty()) {
+            for (auto& group : groups)
+                if (!group.second.empty() && ImGui::BeginMenu(group.first.c_str())) {
+                    for (const std::string& name : group.second) row(group.first, name);
+                    ImGui::EndMenu();
                 }
-                ImGui::PopID();
-            }
+        } else {
+            // 3. Otherwise, a plain list: those whose names match, then those that mention it
+            //    in their description. So typing "volume" finds the right box. Enter takes the first.
+            bool any = false;
+            for (bool by_name : {true, false})
+                for (auto& group : groups)
+                    for (const std::string& name : group.second) {
+                        const bool named = name.find(view.filter) != std::string::npos;
+                        if (by_name ? !named : named || group.first == saved ||
+                                                   doc.about_type(name).find(view.filter) == std::string::npos)
+                            continue;
+                        if (enter && !any) {
+                            chosen = name;
+                            from_library = group.first == saved;
+                        }
+                        any = true;
+                        row(group.first, name);
+                    }
+            if (!any) ImGui::TextDisabled("nothing like that");
+        }
+
+        // The list changes width as you type, so keep it from running off the edge.
+        const ImGuiViewport* screen = ImGui::GetMainViewport();
+        const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+        const ImVec2 inside(std::max(screen->WorkPos.x, std::min(at.x, screen->WorkPos.x + screen->WorkSize.x - size.x)),
+                            std::max(screen->WorkPos.y, std::min(at.y, screen->WorkPos.y + screen->WorkSize.y - size.y)));
+        if (inside.x != at.x || inside.y != at.y) ImGui::SetWindowPos(inside);
 
         if (!chosen.empty()) {
             Box* added = from_library ? doc.add_from_library(patch, chosen) : nullptr;
@@ -565,6 +612,23 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
                 else doc.error = "names can use letters, numbers, - and _, and must be different";
                 ImGui::CloseCurrentPopup();
             }
+            // Settings that there's no room for on the box.
+            for (const std::string& tucked : b->tucked) {
+                const Value* v = b->setting(tucked);
+                if (!v) continue;
+                double d = v->number() ? *v->number() : 0;
+                std::string text = v->text() ? *v->text() : "";
+                ImGui::SetNextItemWidth(150 * ui_scale());
+                const bool altered = v->number() ? ImGui::DragScalar(tucked.c_str(), ImGuiDataType_Double, &d,
+                                                                     (float)std::max(0.05, std::fabs(d) * 0.01), nullptr, nullptr, "%g")
+                                                 : ImGui::InputText(tucked.c_str(), &text);
+                underline(150 * ui_scale());
+                for (const Setting& s : b->settings)
+                    if (s.name == tucked && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", s.about.c_str());
+                if (!altered) continue;
+                *b->setting(tucked) = v->number() ? Value(std::isfinite(d) ? d : 0.0) : Value(text);
+                b->fire = edited = true;
+            }
             // Everything it has sent or been sent, ready to be looked into.
             for (const PortHit& p : ports)
                 if (p.box == b->id && p.now) {
@@ -583,6 +647,20 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
             if (auto* notebook = dynamic_cast<NotebookBox*>(b)) {
                 if (ImGui::Selectable("open")) open_request = b->id;
                 if (ImGui::Selectable("run all")) notebook->run_all();
+                if (!notebook->sticky && ImGui::MenuItem("folded", nullptr, notebook->folded())) {
+                    *notebook->setting("shows") = std::string(notebook->folded() ? "page" : "folded");
+                    edited = true;
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show only its controls, knobs and face.");
+                if (notebook->is_box()) {
+                    ImGui::SetNextItemWidth(150 * ui_scale());
+                    bool enter = ImGui::InputTextWithHint("##lib", "library name", &view.library_name, ImGuiInputTextFlags_EnterReturnsTrue);
+                    ImGui::SameLine();
+                    if ((ImGui::Button("save to library") || enter) && !view.library_name.empty()) {
+                        doc.save_to_library(*notebook, view.library_name);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
                 // A row of papers to choose from.
                 const float size = 20 * ui_scale();
                 for (const Paper& p : papers) {
@@ -621,8 +699,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
                 }
             }
             if (auto* script = dynamic_cast<ScriptBox*>(b)) {
-                ImGui::TextDisabled("%s", script->script->file.c_str());
+                ImGui::TextDisabled("from the library: %s", script->script->name.c_str());
+                if (ImGui::Selectable("open")) open_request = b->id;
                 if (ImGui::Selectable("restart")) script->restart();
+                if (!script->broken() && ImGui::Selectable("detach from library, as a notebook")) detach = b->id;
             }
             if (patch.owner && (!b->inner())) {
                 bool shown = patch.face_box == b->id;
@@ -638,6 +718,7 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
 
     // --- 8. Apply changes ---------------------------------------------------
     if (edited_inside) doc.changed(*edited_inside);
+    if (auto* script = dynamic_cast<ScriptBox*>(patch.find(detach))) doc.bring_code_in(patch, *script);
     // Deleting is left until last, so nothing above holds a dead pointer.
     if (delete_box && patch.find(delete_box)) {
         patch.remove(delete_box);

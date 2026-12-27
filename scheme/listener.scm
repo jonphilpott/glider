@@ -25,7 +25,8 @@
   #:use-module (system base compile)
   #:use-module ((system vm loader) #:select (load-thunk-from-memory))
   #:use-module (system vm program)
-  #:export (glider-setup glider-session glider-eval glider-prepare glider-definition? glider-affected glider-mentions-in?
+  #:export (glider-setup glider-session glider-eval glider-prepare glider-definition? glider-declares? glider-affected glider-mentions-in?
+            glider-keep! glider-page glider-survey glider-library-text glider-split
             glider-show glider-inspect glider-about glider-undocumented))
 
 ;;; ------------------------------------------------------------------ pages ---
@@ -39,7 +40,7 @@
 ;;; ------------------------------------------------------- the kinds of box ---
 ;;; A `card` says what a kind of box does. C++ supplies the cards for its own boxes.
 ;;; For boxes written in Scheme we read the file, without running it: the
-;;; description is right there in the (box ...) form.
+;;; description is right there, in (doc ...), (in ...) and so on.
 
 (define-record-type card
   (make-card name about inputs outputs settings file)
@@ -74,8 +75,7 @@
 
 ;; These follow the same rules as the `box` macro in glider.scm.
 (define (file->card name file)
-  (let* ((box (or (find (lambda (f) (and (pair? f) (eq? (car f) 'box))) (read-forms (file->string file))) '(box)))
-         (clauses (filter pair? (cdr box)))
+  (let* ((clauses (filter pair? (map syntax->datum (glider-read-page (file->string file) file))))
          (all-of (lambda (word) (filter (lambda (c) (and (eq? (car c) word) (list? c))) clauses)))
          ;; The description is the last string, if there's one where it's allowed.
          (about-after (lambda (n c) (let ((extra (drop c (min n (length c))))) (if (and (pair? extra) (string? (last extra))) (last extra) "")))))
@@ -373,6 +373,7 @@
     (append
       '("In a notebook, Shift+Enter runs a cell. In the panel, Enter runs the line; the up arrow brings back earlier ones."
         "(describe 'life) explains something, (apropos \"grid\") searches, (source 'life) shows the code."
+        "(in freq number), (out note number), (on freq ...) and so on make the notebook a box of your own: see (describe 'on)."
         "In a notebook, `in` is the latest input. A cell's result goes to the output, or use (emit out value)."
         "(define speed (slider 1 20)) makes a slider. Live cells that use speed run again when it moves."
         "The panel (Ctrl+L) can also see and change the patch: try (boxes)."
@@ -380,8 +381,27 @@
         "Things to call:")
       (columns (map (lambda (n) (list (symbol->string n) "" (car (documentation n)))) (documented-names))))))
 
-(document! 'in "in" "In a notebook: the latest value to arrive, or #f if nothing has.")
-(document! 'out "out" "In a notebook: its output, for (emit out value).")
+(document! 'in
+  "in, or (in name type [start] [\"about\"])"
+  "In a notebook, `in` is the latest value to arrive, or #f if nothing has. (in freq number) gives the page an input called freq instead, and then `freq` is the latest value. The types are any, bang, number, text, list, grid, drawing and signal.")
+(document! 'out
+  "out, or (out name type [\"about\"])"
+  "In a notebook, `out` is its output, for (emit out value). (out note number) gives it an output called note instead. Add event or value after the type to say which it sends.")
+
+;; The other words that say what a page does. They aren't procedures: see `declare!` below.
+(for-each (match-lambda ((name example explanation) (document! name example explanation)))
+  '((doc "(doc \"words\")" "On a page: what this box does, for the menu and (describe ...).")
+    (setting "(setting name start [\"about\"])" "On a page: a number or text that's shown as a knob and saved with the patch. Add hidden after the start to save it without showing it.")
+    (state "(state name start)" "On a page: a variable that keeps its value when the code is changed and run again, unless this line is what changed. Change it with (set! name value). It isn't saved.")
+    (on "(on name do-something ...)" "On a page: do this when that input or setting changes. (on (a b) ...) waits for either.")
+    (on-input "(on-input do-something ...)" "On a page: do this when anything arrives at one of its own inputs.")
+    (on-start "(on-start do-something ...)" "On a page: do this once, at the start.")
+    (on-wake "(on-wake do-something ...)" "On a page: do this when the time asked for with wake-in or wake-at comes.")
+    (on-press "(on-press (x y) do-something ...)" "On a page: the mouse was pressed on the face.")
+    (on-drag "(on-drag (x y) do-something ...)" "On a page: the mouse moved while pressed.")
+    (on-release "(on-release (x y) do-something ...)" "On a page: the mouse was let go.")
+    (face "(face width height draw-something ...)" "On a page: a picture to show on the box, drawn again after anything happens.")
+    (sound "(sound output what-to-play)" "On a page: the sound to send from a signal output. (sound (left right) what-to-play) is for stereo.")))
 
 ;;; --------------------------------------------------------------- controls ---
 ;;; A cell can contain controls: (define speed (slider 1 20)). The trick is that
@@ -449,20 +469,129 @@
     (describe . ,describe) (apropos . ,apropos) (source . ,source) (help . ,help)
     (slider . ,slider) (toggle . ,toggle) (choice . ,choice) (show . ,show)))
 
-(define (not-here name)
-  (lambda _ (error (format #f "~a only works inside a (box ...)" name))))
+;; A cell runs once and is gone, so it can't ask to be woken later. But (on-start ...) and the
+;; others on the same page can, and they see the same names.
+(define (only-in-box name procedure)
+  (lambda args
+    (if (glider-in-box?) (apply procedure args)
+        (error (format #f "~a only works inside (on-start ...), (on-wake ...) and so on" name)))))
+
+;; Defined directly, rather than imported, because Guile already has something called
+;; `connect` (for networking) and would print a warning.
+;; An output here is known by its name, not a number, as C++ may not have seen it yet.
+(define %page-names
+  `(,@%commands
+    (wake-in . ,(only-in-box 'wake-in wake-in))
+    (wake-at . ,(only-in-box 'wake-at wake-at))
+    (in . #f)
+    (out . ,(make-output "out" "out" 'any))))
 
 (define (glider-session)
   (let ((module (make-fresh-user-module)))
     (for-each (lambda (name) (module-use! module (resolve-interface name)))
               '((rnrs bytevectors) (srfi srfi-1) (ice-9 match) (glider)))
-    ;; Defined directly, rather than imported, because Guile already has something
-    ;; called `connect` (for networking) and would print a warning.
-    (for-each (lambda (c) (module-define! module (car c) (cdr c))) %commands)
-    (for-each (lambda (name) (module-define! module name (not-here name))) '(wake-in wake-at))
-    (module-define! module 'in #f)
-    (module-define! module 'out (make-output 0 "out" 'any))
+    (for-each (lambda (c) (module-define! module (car c) (cdr c))) %page-names)
     module))
+
+;;; ---------------------------------------------------------- declarations ---
+;;; (in ...), (setting ...) and (on ...) say what sort of box the page is. That takes two
+;;; steps:
+;;;   1. As a cell runs, each input, output, setting and state in it becomes a variable,
+;;;      just as if by `define`. So cells further down can use them. See `declare!`.
+;;;   2. After that, `glider-page` gathers the declarations from every cell, and makes a
+;;;      box of them all.
+
+(define signal-in (@@ (glider) signal-in))   ; (@@ reaches things that a module keeps to itself.)
+(define *cell* #f)           ; the number of the cell that's running, or #f in the panel
+
+;; What each page has declared: #(name cell what), where `what` is there to see if it has
+;; changed since. Kept in the page's module, under a name nobody will type.
+(define (declared module) (module-ref module '%declared '()))
+(define (declared! module entries) (module-define! module '%declared entries))
+(define (entry-name e) (vector-ref e 0))
+(define (entry-cell e) (vector-ref e 1))
+
+;; The name that a declaration makes, as a list of one, or ().
+(define (name-declared form)
+  (match form
+    (((or 'in 'out 'setting 'state) (? symbol? name) . _) (if (glider-declaration? form) (list name) '()))
+    (_ '())))
+
+;; No longer declared. Give the name back whatever meaning it had: (setting length 5) hides
+;; Scheme's own `length` only for as long as it's on the page. The variable itself has to
+;; stay, as code that's already compiled goes straight to it.
+(define (undeclare! module entry)
+  (let* ((name (entry-name entry)) (variable (module-local-variable module name))
+         (usual (or (let ((c (assq name %page-names))) (and c (make-variable (cdr c))))
+                    (any (lambda (used) (module-variable used name)) (module-uses module)))))
+    (when variable
+      (if (and usual (variable-bound? usual))
+          (variable-set! variable (variable-ref usual))
+          (variable-unset! variable)))
+    (declared! module (delq entry (declared module)))))
+
+;; This cell is about to run, and now declares only `names`.
+(define (tidy-cell! module names)
+  (for-each (lambda (e) (when (and (eqv? (entry-cell e) *cell*) (not (memq (entry-name e) names))) (undeclare! module e)))
+            (declared module)))
+
+;; Only these cells are still on the page.
+(define (glider-keep! module cells)
+  (for-each (lambda (e) (unless (memv (entry-cell e) cells) (undeclare! module e))) (declared module)))
+
+(define (declare! module form)
+  (define (evaluate form) (compile form #:env module #:warning-level 0))
+  (unless *cell* (error (format #f "(~a ...) belongs in a notebook, or a file in the library" (car (syntax->datum form)))))
+  (syntax-case form ()
+    ((_ name-given . more)
+     (pair? (name-declared (syntax->datum form)))
+     (let* ((plain (syntax->datum form)) (kind (car plain)) (name (cadr plain)) (rest (cddr plain))
+            (type (and (memq kind '(in out)) (car rest)))
+            ;; Where's the start value? A lone string after an input's type is its
+            ;; description, unless it's a text input. The `box` macro has the same rule.
+            (start (case kind
+                     ((setting state) (syntax-case #'more () ((start . _) #'start) (_ #f)))
+                     ((in) (syntax-case #'more ()
+                             ((_ start) (not (and (string? (syntax->datum #'start)) (not (eq? type 'text)))) #'start)
+                             ((_ start _ . _) #'start)
+                             (_ #f)))
+                     (else #f)))
+            (what (list kind type (and start (syntax->datum start))))
+            (old (find (lambda (e) (eq? (entry-name e) name)) (declared module))))
+       (when (and old (not (eqv? (entry-cell old) *cell*)))
+         (error (format #f "another cell on this page already has an input, output, setting or state called ~a" name)))
+       ;; The same as last time? Then leave it be, with whatever is in it.
+       (unless (and old (equal? (vector-ref old 2) what))
+         (let ((value (cond ((eq? kind 'out) (make-output (symbol->string name) (symbol->string name) type))
+                            ((eq? type 'signal) (signal-in (symbol->string name)))
+                            (start (evaluate start))
+                            (else #f))))
+           (module-define! module name value)
+           (declared! module (cons (vector name *cell* what) (if old (delq old (declared module)) (declared module))))))))
+    ;; The others have nothing to do yet.
+    (_ #f)))
+;; For live cells, which are compiled into a procedure.
+(define (declare-here! form) (declare! (current-module) form))
+
+;; (define freq 3) when there's an (in freq ...) would only cause confusion.
+(define (check-definition module form)
+  (for-each (lambda (name)
+              (when (find (lambda (e) (eq? (entry-name e) name)) (declared module))
+                (error (format #f "~a is already an input, output, setting or state of this page. To change it, use (set! ~a ...)" name name))))
+            (names-defined form)))
+
+;; Make a box of everything the page declares. `cells` are their numbers and `texts` what's
+;; in them. Returns (error . #f), or (#f . #(parts what-happens-at-the-start)).
+(define (glider-page module cells texts)
+  (attempt "cell:"
+    (lambda ()
+      (let ((declarations
+             (append-map (lambda (cell text)
+                           (filter (lambda (form) (glider-declaration? (syntax->datum form)))
+                                   (glider-read-page text (format #f "cell:~a" cell))))
+                         cells texts)))
+        (vector (glider-page-parts module declarations)
+                (object->string (filter (lambda (f) (eq? (car f) 'on-start)) (map syntax->datum declarations))))))))
 
 ;; Read and run everything in the text, returning the last result.
 ;;
@@ -471,7 +600,7 @@
 ;; Moving a slider runs the very same text again, dozens of times a second, so the last
 ;; few that were compiled are remembered. All are forgotten when anything defines a macro,
 ;; as the others might have been compiled with an older version of it.
-(define *compiled* '())     ; each one #(module text ((label . thunk) ...)), newest first
+(define *compiled* '())     ; each one #(module text ((label . thunk) ...) names-declared), newest first
 (define (run-text module text file)
   (define (run label thunk)
     (set! *label* label)
@@ -482,24 +611,31 @@
   (define (macro? form)
     (match form (((or 'define-syntax 'define-syntax-rule 'define-inlinable 'use-modules 'define-record-type 'begin) . _) #t) (_ #f)))
   (match (find same? *compiled*)
-    (#(_ _ steps) (fold (lambda (step _) (run (car step) (cdr step))) (if #f #f) steps))
+    (#(_ _ steps names)
+     (tidy-cell! module names)
+     (fold (lambda (step _) (run (car step) (cdr step))) (if #f #f) steps))
     (#f
-     (let ((port (open-input-string text)))
-       (set-port-filename! port file)
-       (let loop ((result (if #f #f)) (steps '()) (keep? #t))
-         (let ((form (read-syntax port)))
-           (if (eof-object? form)
-               (begin
-                 (when keep?
-                   (set! *compiled* (cons (vector module text (reverse steps))
-                                          (if (> (length *compiled*) 20) (take *compiled* 20) *compiled*))))
-                 result)
-               (let* ((plain (syntax->datum form))
-                      (label (label-for plain))
-                      (macro (macro? plain))
-                      (thunk (load-thunk-from-memory (compile form #:to 'bytecode #:env module #:warning-level 0))))
-                 (when macro (set! *compiled* '()))
-                 (loop (run label thunk) (cons (cons label thunk) steps) (and keep? (not macro)))))))))))
+     (let* ((forms (glider-read-page text file))
+            (names (append-map (lambda (f) (name-declared (syntax->datum f))) forms)))
+       (tidy-cell! module names)
+       (let loop ((forms forms) (result (if #f #f)) (steps '()) (keep? #t))
+         (if (null? forms)
+             (begin
+               (when keep?
+                 (set! *compiled* (cons (vector module text (reverse steps) names)
+                                        (if (> (length *compiled*) 20) (take *compiled* 20) *compiled*))))
+               result)
+             (let* ((form (car forms))
+                    (plain (syntax->datum form))
+                    (label (label-for plain))
+                    (macro (macro? plain))
+                    (thunk (if (glider-declaration? plain)
+                               (lambda () (declare! module form) (if #f #f))
+                               (load-thunk-from-memory (compile form #:to 'bytecode #:env module #:warning-level 0))))
+                    (thunk (if (null? (names-defined plain)) thunk
+                               (lambda () (check-definition module plain) (thunk)))))
+               (when macro (set! *compiled* '()))
+               (loop (cdr forms) (run label thunk) (cons (cons label thunk) steps) (and keep? (not macro))))))))))
 
 ;; `file` is only a label, for saying which line of a long entry went wrong. There's
 ;; no point saying "line 1" when there is only one.
@@ -511,6 +647,7 @@
 ;; other cells. So for live cells, turn it into a call that does the same job.
 (define (live-form form)
   (match form
+    ((? glider-declaration?) `((@@ (glider listener) declare-here!) ',form))
     (('define ((? symbol? name) . arguments) . body)
      `((@ (guile) module-define!) ((@ (guile) current-module)) ',name (lambda ,arguments ,@body)))
     (('define (? symbol? name) value)
@@ -521,23 +658,31 @@
 
 ;; Turn a live cell into a procedure, so it's only compiled once.
 ;; Returns (error . procedure).
-(define (glider-prepare module text)
+(define (glider-prepare module text cell)
+  (set! *cell* cell)
   (let ((result
          (attempt "-"
            (lambda ()
-             (let ((forms (map live-form (read-forms text))))
+             (let* ((plain (map syntax->datum (glider-read-page text "-")))
+                    (forms (map live-form plain)))
+               (tidy-cell! module (append-map name-declared plain))
+               (for-each (lambda (form) (check-definition module form)) plain)
                (compile `(lambda () ,@(if (null? forms) '(#f) forms)) #:env module #:warning-level 0))))))
     (cons (and (car result) (tidy (car result))) (cdr result))))
 
-;; Is this text nothing but definitions? They are what gets run again when a patch is
-;; opened, so that live lines have the helpers they need.
+(define (definition? form)
+  (match form
+    (((or 'define 'define* 'define-syntax 'define-syntax-rule 'define-values 'define-inlinable 'define-record-type 'use-modules) . _) #t)
+    (_ #f)))
+(define (safe-forms text) (or (false-if-exception (map syntax->datum (glider-read-page text "-"))) '()))
+
+;; Does this text only define and declare things? That's what gets run again when a patch is
+;; opened, so that the page works. So does anything else that shares a cell with a
+;; declaration.
 (define (glider-definition? text)
-  (let ((forms (or (false-if-exception (read-forms text)) '())))
-    (and (pair? forms)
-         (every (lambda (f) (and (pair? f) (memq (car f) '(define define* define-syntax define-syntax-rule define-values
-                                                           define-inlinable define-record-type use-modules))))
-                forms)
-         #t)))
+  (let ((forms (safe-forms text)))
+    (or (any glider-declaration? forms) (and (pair? forms) (every definition? forms)))))
+(define (glider-declares? text) (any glider-declaration? (safe-forms text)))
 
 ;;; Which cells depend on which? When a slider redefines `speed`, the live cells that
 ;;; use it should run again. We go by the words in the text: a cell depends on another
@@ -557,13 +702,11 @@
      (let loop ((target target)) (if (pair? target) (loop (car target)) (list target))))
     (_ '())))
 
-(define (safe-forms text) (or (false-if-exception (read-forms text)) '()))
-
 ;; Given the text of every cell, and the position of one that has just run, returns
 ;; the positions of the others that depend on it.
 (define (glider-affected texts changed)
   (let* ((cells (map (lambda (text n)
-                       (let ((forms (safe-forms text))) (list n (append-map names-defined forms) (words-in forms))))
+                       (let ((forms (safe-forms text))) (list n (append (append-map names-defined forms) (append-map name-declared forms)) (words-in forms))))
                      texts (iota (length texts))))
          (uses? (lambda (cell names) (any (lambda (name) (memq name (caddr cell))) names))))
     ;; Keep adding names until there are no more to add.
@@ -572,16 +715,123 @@
              (more (lset-difference eq? (delete-duplicates (append-map cadr touched)) names)))
         (if (null? more) (map car touched) (loop (append more names)))))))
 
-(define (glider-mentions-in? text) (and (memq 'in (words-in (safe-forms text))) #t))
+(define (glider-mentions-in? text) (and (memq 'in (words-in (remove glider-declaration? (safe-forms text)))) #t))
+
+;; What part does each cell play in the box that the page makes? Returns, for each,
+;;   #(declares? feeds? listens names face? sound?)
+;; feeds?: does it define something that the declarations use? Then the sound and the face
+;;   need another look after it runs.
+;; listens: the inputs and settings that it uses, even if only through other cells. If it's
+;;   live, it runs when they change.
+;; names: the inputs and settings declared here, whose knobs appear under this cell.
+(define (glider-survey texts)
+  (let* ((cells (map safe-forms texts))
+         (declarations (map (lambda (forms) (filter glider-declaration? forms)) cells))
+         (ordinary (map (lambda (forms) (remove glider-declaration? forms)) cells))
+         (defines (map (lambda (forms) (append-map names-defined forms)) ordinary))
+         (uses (map words-in ordinary))
+         (common? (lambda (a b) (any (lambda (x) (memq x b)) a)))
+         ;; Everything that `words` lead to, by way of definitions.
+         (reach (lambda (words)
+                  (let loop ((words (delete-duplicates words)))
+                    (let ((more (lset-difference eq?
+                                  (delete-duplicates (append-map (lambda (d u) (if (common? d words) u '())) defines uses)) words)))
+                      (if (null? more) words (loop (append more words)))))))
+         (needed (reach (words-in declarations)))
+         (knobs (map (lambda (forms) (append-map (lambda (f) (if (memq (car f) '(in setting)) (name-declared f) '())) forms))
+                     declarations))
+         (all-knobs (concatenate knobs))
+         (text (lambda (names) (map symbol->string names)))
+         (has? (lambda (word forms) (any (lambda (f) (eq? (car f) word)) forms))))
+    (map (lambda (declared defined used names)
+           (vector (pair? declared)
+                   (common? defined needed)
+                   (if (null? all-knobs) '() (let ((words (reach used))) (text (filter (lambda (n) (memq n words)) all-knobs))))
+                   (text names)
+                   (has? 'face declared)
+                   (has? 'sound declared)))
+         declarations defines uses knobs)))
+
+;;; ------------------------------------------------- to the library and back ---
+
+;; Every form in the text, as (form . its-source), where the source includes any comments
+;; just before it.
+(define (forms-with-source text)
+  (let ((port (open-input-string text)) (bytes (string->utf8 text)))
+    (let loop ((from 0) (found '()))
+      (let ((form (read port)))
+        (if (eof-object? form)
+            (reverse found)
+            (let ((to (ftell port)) (part (make-bytevector (- (ftell port) from))))
+              (bytevector-copy! bytes from part 0 (- to from))
+              (loop to (cons (cons form (string-trim-both (utf8->string part))) found))))))))
+
+;; A page as a file for the library: what it declares and defines, with its text as comments.
+;; Each cell is (text? source . positions-of-controls). There are no sliders in the library,
+;; but a setting does the same job. Returns (error . text).
+(define (glider-library-text cells)
+  (define (comment text) (string-join (map (lambda (line) (string-trim-right (string-append ";; " line))) (string-split text #\newline)) "\n"))
+  (define (number n) (let ((e (inexact->exact n))) (object->string (if (integer? e) e n))))
+  (define (code source positions)
+    (define (take!) (if (null? positions) 0 (let ((p (car positions))) (set! positions (cdr positions)) p)))
+    (define (keep piece)
+      (match (car piece)
+        (('define (? symbol? name) ('slider . _)) (format #f "(setting ~a ~a)" name (number (take!))))
+        (('define (? symbol? name) ('toggle . _)) (format #f "(define ~a ~a)" name (if (zero? (take!)) "#f" "#t")))
+        (('define (? symbol? name) ('choice options . _)) (format #f "(define ~a (list-ref ~s ~a))" name options (number (take!))))
+        ((or ('box . _) (? glider-declaration?) (? definition?)) (cdr piece))
+        (_ #f)))
+    (let* ((pieces (forms-with-source source)) (kept (filter-map keep pieces)))
+      (when (and (pair? positions) (pair? kept))
+        (error "the library has no sliders or menus, and can only make a setting of one on its own, such as (define speed (slider 1 20))"))
+      ;; As it was written, if possible, with its blank lines and so on.
+      (if (equal? kept (map cdr pieces)) (string-trim-both source) (string-join kept "\n"))))
+  (attempt "-"
+    (lambda ()
+      (string-append
+        (string-join
+          (filter (lambda (s) (not (string-null? s)))
+                  (map (match-lambda ((text? source . positions)
+                                      (if text? (if (string-null? (string-trim-both source)) "" (comment source)) (code source positions))))
+                       cells))
+          "\n\n")
+        "\n"))))
+
+;; The other way: divide a file into cells, at the blank lines that aren't inside anything.
+;; Returns ((text? . source) ...).
+(define (glider-split text)
+  (define lines (list->vector (string-split text #\newline)))
+  (define inside (make-vector (+ 1 (vector-length lines)) #f))   ; is the START of this line within a form?
+  (define (blank? s) (string-null? (string-trim-both s)))
+  (define (finish chunk cells)
+    (cond ((null? chunk) cells)
+          ;; Nothing but ;; comments is text.
+          ((every (lambda (l) (string-prefix? ";;" l)) chunk)
+           (cons (cons #t (string-join (map (lambda (l) (string-trim (string-trim l #\;) #\space)) (reverse chunk)) "\n")) cells))
+          (else (cons (cons #f (string-join (reverse chunk) "\n")) cells))))
+  (let ((port (open-input-string text)))
+    (let loop ()
+      (let ((form (read-syntax port)))
+        (unless (eof-object? form)
+          (let ((from (assq-ref (or (syntax-source form) '()) 'line)))
+            (when from
+              (do ((i (+ from 1) (+ i 1))) ((> i (port-line port))) (vector-set! inside i #t))))
+          (loop)))))
+  (let loop ((i 0) (chunk '()) (cells '()))
+    (cond ((= i (vector-length lines)) (reverse (finish chunk cells)))
+          ((and (blank? (vector-ref lines i)) (not (vector-ref inside i))) (loop (+ i 1) '() (finish chunk cells)))
+          (else (loop (+ i 1) (cons (vector-ref lines i) chunk) cells)))))
 
 (define %most-output 4000)   ; letters of printed output to keep
 
 ;; Run some text, or a procedure from glider-prepare. `arriving` is the value of `in`
 ;; as a list of one, or () to leave it alone. `world` describes the patch, or is #f.
 ;; `positions` are those of the cell's controls, or #f where they can't be used.
+;; `cell` is the number of the cell, or #f for a line in the panel.
 ;; Returns #(error stopped? printed emits result-text result changes controls), where the
 ;; result is a list of one, or () if there's nothing worth showing.
-(define (glider-eval module code arriving time world positions)
+(define* (glider-eval module code arriving time world positions #:optional cell)
+  (set! *cell* cell)
   (start-run! time)
   (set! *world* world)
   (set! *changes* '())

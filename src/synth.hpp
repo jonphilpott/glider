@@ -45,4 +45,6 @@ public:
     bool plugged_in = false;
 };
 
-const std::vector<std::pair<const char*, std::unique_ptr<Box> (*)()>>& sound_boxes();
+const std::vector<BoxKind>& sound_boxes();
+// One of them by name, for use inside a description (player.hpp), or nullptr.
+std::unique_ptr<SoundBox> make_part(const std::string& kind);

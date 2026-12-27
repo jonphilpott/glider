@@ -41,7 +41,8 @@
             ;; sounds: named as in Pure Data, which also keeps them from hiding Scheme's
             ;; own filter and delay
             sound? osc~ noise~ pluck~ kick~ snare~ hihat~ envelope~ filter~ clip~ limit~
-            delay~ reverb~ chaos~ +~ -~ *~ stereo~ pan~ left~ right~ pitch~ gate~
+            delay~ reverb~ chaos~ +~ -~ *~ stereo~ pan~ left~ right~ pitch~ gate~ in~
+            scale~ smooth~ crossfade~
             clamp lerp remap dist pi tau deg mtof ftom
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
@@ -50,7 +51,7 @@
             attempt value->plain plain->value start-run! emitted output?
             thing-value
             ;; for C++
-            glider-read glider-write glider-load glider-new glider-carry
+            glider-read glider-write glider-load glider-page-parts glider-read-page glider-declaration? glider-in-box? glider-new glider-carry
             glider-run glider-draw glider-save-svg glider-sound-plan))
 
 ;;; ---------------------------------------------------------- documentation ---
@@ -239,7 +240,8 @@
   (unless (output? out)
     (error "emit: the first thing must be an output of this box, not" out))
   (let ((type (output-type out)))
-    (unless (or (memq type '(any bang)) (eq? type (type-of-value value)))
+    (when (eq? type 'signal) (set! value (sound-to-send value (output-name out))))
+    (unless (or (memq type '(any bang signal)) (eq? type (type-of-value value)))
       (error (format #f "output \"~a\" sends a ~a, but was given" (output-name out) type) value))
     (set! *emits* (cons (cons (output-index out)
                               (if (eq? type 'bang) bang (value->plain value)))
@@ -850,7 +852,8 @@
 
 ;;; ---------------------------------------------------------------- sounds ---
 ;;; A sound is only a DESCRIPTION: (filter~ (osc~ 110) 800) makes no noise by itself. It's
-;;; a small tree of parts, which you send to a `synth` box to be played (src/synth.cpp).
+;;; a small tree of parts, which you send to a `play` box, or out of a signal
+;;; output of a box of your own (src/player.cpp).
 ;;; As with drawings, that makes it a value like any other, to be kept in a list, passed
 ;;; to a procedure or sent down a wire. And no Scheme runs while it's playing.
 ;;;
@@ -862,10 +865,12 @@
 ;; A sound is one of a part's outputs. Most have only one. If the same sound is used in
 ;; two places it is still only one part, so it's only made once.
 (define-record-type sound (make-sound part out) sound? (part sound-part) (out sound-out))
-(set-record-type-printer! sound (lambda (s port) (format port "#<sound: ~a~~>" (part-kind (sound-part s)))))
+(define (called kind) (if (string-suffix? "~" kind) kind (string-append kind "~")))
+(define (sound-name s) (called (part-kind (sound-part s))))
+(set-record-type-printer! sound (lambda (s port) (format port "#<sound: ~a>" (sound-name s))))
 (define-record-type stereo (make-stereo left right) stereo? (left stereo-left) (right stereo-right))
-(set-record-type-printer! stereo (lambda (s port) (format port "#<stereo sound: ~a~~, ~a~~>"
-                                                          (part-kind (sound-part (stereo-left s))) (part-kind (sound-part (stereo-right s))))))
+(set-record-type-printer! stereo (lambda (s port) (format port "#<stereo sound: ~a, ~a>"
+                                                          (sound-name (stereo-left s)) (sound-name (stereo-right s)))))
 (document! 'sound? "(sound? value)" "Is it a sound?")
 
 (define (left-of v) (if (stereo? v) (stereo-left v) v))
@@ -879,12 +884,29 @@
       (lambda (input)
         (let ((v (cdr input)))
           (unless (or (sound? v) (stereo? v) (symbol? v) (string? v) (and (real? v) (finite? v)))
-            (error (format #f "~a~~: ~a should be a number or a sound, not" kind (car input)) v))))
+            (error (format #f "~a: ~a should be a number or a sound, not" (called kind) (car input)) v))))
       given)
     (define (side pick) (make-sound (make-part kind (map (lambda (i) (cons (car i) (pick (cdr i)))) given)) 0))
     (if (any (lambda (i) (stereo? (cdr i))) given)
         (make-stereo (side left-of) (side right-of))
         (side identity))))
+
+;; A signal input of whichever box this ends up in, by name. In a box of your own, that's
+;; what the variable for each (in name signal) holds.
+(define (signal-in name) (make-sound (make-part "input" (list (cons "name" name))) 0))
+(document! 'pitch~ "pitch~" "The input called freq: the pitch, in Hz, that last arrived at the play box. (osc~ pitch~)")
+(document! 'gate~ "gate~" "The input called gate: 1 while a note is held, and otherwise 0. Envelopes and drums listen to it unless you give them something else.")
+(document! 'in~ "in~" "The sound arriving at the play box, in stereo: (reverb~ in~).")
+(define pitch~ (signal-in "freq"))
+(define gate~ (signal-in "gate"))
+(define in~ (make-stereo (signal-in "left") (signal-in "right")))
+
+;; What (emit output value) does for a signal output.
+(define (sound-to-send v name)
+  (cond ((sound? v) v)
+        ((real? v) (part-of "+~" (cons "in" v)))
+        ((stereo? v) (error (format #f "output \"~a\" is only one side, but this is in stereo. Use (sound (left right) ...), or left~~ and right~~:" name) v))
+        (else (error (format #f "output \"~a\" sends a signal, but was given" name) v))))
 
 (document! 'osc~
   "(osc~ freq [#:shape 'saw] [#:pulse 0.5])"
@@ -894,10 +916,10 @@
 (document! 'noise~ "(noise~ ['pink])" "A hiss. Pink is softer, more like the sea.")
 (define* (noise~ #:optional (shape 'noise)) (part-of "osc" (cons "shape" shape)))
 (document! 'pluck~
-  "(pluck~ [#:decay 0.7] [#:bright 0.5])"
-  "Plucked strings, played by the pitches arriving at the synth box. Up to eight ring at once.")
-(define* (pluck~ #:key decay bright)
-  (part-of "pluck" (cons "freq" 'notes) (cons "decay" decay) (cons "bright" bright)))
+  "(pluck~ [pitch~] [#:decay 0.7] [#:bright 0.5])"
+  "Plucked strings, played by each number that arrives at an input. Up to eight ring at once.")
+(define* (pluck~ #:optional (notes pitch~) #:key decay bright)
+  (part-of "pluck" (cons "freq" notes) (cons "decay" decay) (cons "bright" bright)))
 (document! 'kick~
   "(kick~ [hit] [#:freq 50] [#:tone 0.5] [#:decay 0.5] [#:punch 0.5])"
   "A bass drum, hit by gate~, or by any signal that jumps above 0.5: (kick~ (osc~ 2 #:shape 'square)).")
@@ -956,14 +978,14 @@
           ((and (null? numbers) (null? (cdr sounds))) (car sounds))
           ;; The number stays even if it's 0, so that a slider passing through 0 doesn't
           ;; change what the description is made of.
-          (else (apply part-of "sum" (cons "in" (apply + numbers)) (map (lambda (s) (cons "in" s)) (no-repeats sounds)))))))
+          (else (apply part-of "+~" (cons "in" (apply + numbers)) (map (lambda (s) (cons "in" s)) (no-repeats sounds)))))))
 ;; There can only be one wire between the same two places. So if a sound is added to itself,
 ;; send the second by another route.
 (define (no-repeats sounds)
   (let loop ((sounds sounds) (seen '()))
     (if (null? sounds) '()
         (let ((s (car sounds)))
-          (cons (if (memq s seen) (part-of "gain" (cons "in" s) (cons "gain" 1)) s)
+          (cons (if (memq s seen) (part-of "*~" (cons "in" s) (cons "gain" 1)) s)
                 (loop (cdr sounds) (cons s seen)))))))
 (document! '*~ "(*~ a b ...)" "Multiplies sounds, or numbers. (*~ 0.5 sound) makes it half as loud.")
 (define (*~ . all)
@@ -971,8 +993,8 @@
     (cond ((null? sounds) (apply * numbers))
           ((and (null? numbers) (null? (cdr sounds))) (car sounds))
           (else
-           (fold (lambda (s so-far) (part-of "gain" (cons "in" so-far) (cons "gain" s)))
-                 (if (null? numbers) (car sounds) (part-of "gain" (cons "in" (car sounds)) (cons "gain" (apply * numbers))))
+           (fold (lambda (s so-far) (part-of "*~" (cons "in" so-far) (cons "gain" s)))
+                 (if (null? numbers) (car sounds) (part-of "*~" (cons "in" (car sounds)) (cons "gain" (apply * numbers))))
                  (cdr sounds))))))
 (document! '-~ "(-~ a b ...)" "Subtracts sounds, or numbers. With only one, turns it upside down.")
 (define (-~ a . others)
@@ -980,43 +1002,53 @@
 
 (document! 'stereo~ "(stereo~ left right)" "Two sounds side by side. Filters and so on then work on each.")
 (define (stereo~ left right)
-  (define (check s) (if (real? s) (part-of "sum" (cons "in" s)) (left-of s)))
+  (define (check s) (if (real? s) (part-of "+~" (cons "in" s)) (left-of s)))
   (make-stereo (check left) (check right)))
-(document! 'pan~ "(pan~ sound position)" "Puts a sound somewhere from -1, the left, to 1, the right. The position is a number.")
+(document! 'pan~ "(pan~ sound position)" "Puts a sound somewhere from -1, the left, to 1, the right. The position can be a slow sound, to make it wander.")
 (define (pan~ in position)
-  ;; Loudness goes by the square of the size, so these keep it the same wherever it is.
-  (let ((p (clamp position -1 1)))
-    (make-stereo (*~ (left-of in) (sqrt (- 1 p))) (*~ (right-of in) (sqrt (+ 1 p))))))
+  (if (real? position)
+      ;; Loudness goes by the square of the size, so these keep it the same wherever it is.
+      (let ((p (clamp position -1 1)))
+        (make-stereo (*~ (left-of in) (sqrt (- 1 p))) (*~ (right-of in) (sqrt (+ 1 p)))))
+      (let* ((side (lambda (in) (part-of "pan" (cons "in" in) (cons "position" (left-of position)))))
+             (left (side (left-of in)))
+             (right (if (stereo? in) (side (right-of in)) left)))
+        (make-stereo left (make-sound (sound-part right) 1)))))
+(document! 'scale~ "(scale~ signal low high)" "Stretches a signal that goes from -1 to 1 so that it goes from low to high: (filter~ x (scale~ (osc~ 0.2) 200 2000)).")
+(define (scale~ in low high) (part-of "scale" (cons "in" in) (cons "low" low) (cons "high" high)))
+(document! 'smooth~ "(smooth~ signal seconds)" "Turns jumps into slides: (osc~ (smooth~ pitch~ 0.1)) glides from note to note.")
+(define* (smooth~ in #:optional seconds) (part-of "smooth" (cons "in" in) (cons "seconds" seconds)))
+(document! 'crossfade~ "(crossfade~ a b position)" "From all of a, when the position is 0, to all of b, when it's 1.")
+(define* (crossfade~ a b #:optional position) (part-of "crossfade" (cons "a" a) (cons "b" b) (cons "position" position)))
 (document! 'left~ "(left~ sound)" "The left side of a stereo sound.")
 (document! 'right~ "(right~ sound)" "The right side of a stereo sound.")
 (define left~ left-of)
 (define right~ right-of)
-(document! 'pitch~ "pitch~" "The pitch, in Hz, that last arrived at the synth box: (osc~ pitch~).")
-(document! 'gate~ "gate~" "1 while a note is held at the synth box, and otherwise 0. Envelopes and drums listen to it unless you give them something else.")
-(define pitch~ (make-sound (make-part "pitch" '()) 0))
-(define gate~ (make-sound (make-part "gate" '()) 0))
-
-;; For C++: turn a sound into a list of parts. Returns (error . #(left right parts)), or
-;; (#f . #f) if it isn't a sound. SynthBox::build in synth.cpp says what's in the list.
+;; For C++: turn sounds into a list of parts, given the names of the outputs they're for and
+;; a value for each. (Or only one, if it's a stereo sound for two outputs.) Returns
+;; (error . #(outputs parts)), or (#f . #f) if there are no sounds there. Player::play in
+;; player.cpp says what's in the lists.
 ;;
-;; Each part is named after its place in the tree, such as "/filter:in0/osc". So when a
+;; Each part is named after its place in the tree, such as "left/filter:in0/osc". So when a
 ;; new description arrives, C++ can tell which parts it already has.
-(define (glider-sound-plan plain)
+(define (glider-sound-plan names plains)
   (define seen (make-hash-table))
   (define parts '())
   (define count 0)
+  (define (source s place)
+    (let ((part (sound-part s)))
+      (if (equal? (part-kind part) "input")
+          (cons (cdar (part-inputs part)) 0)
+          (cons (visit! part place) (sound-out s)))))
   (define (visit! part place)
     (or (hashq-ref seen part)
         (let* ((kind (part-kind part))
-               (place (if (member kind '("pitch" "gate")) kind (string-append place "/" kind)))
+               (place (string-append place "/" kind))
                (inputs
                 (map (lambda (input n)
                        (let ((name (car input)) (v (cdr input)))
                          (cons name
-                               (cond ((and (eq? v gate~) (member name '("gate" "hit"))) 'gate)
-                                     ((sound? v)
-                                      (cons (visit! (sound-part v) (format #f "~a:~a~a" place name n)) (sound-out v)))
-                                     ((eq? v 'notes) 'notes)
+                               (cond ((sound? v) (source v (format #f "~a:~a~a" place name n)))
                                      ((symbol? v) (symbol->string v))
                                      ((real? v) (exact->inexact v))
                                      (else v)))))
@@ -1028,12 +1060,11 @@
           (- count 1))))
   (attempt "sound"
     (lambda ()
-      (let ((v (plain->value plain)))
-        (and (or (sound? v) (stereo? v))
-             (let* ((l (left-of v)) (r (right-of v))
-                    (left (cons (visit! (sound-part l) "L") (sound-out l)))
-                    (right (cons (visit! (sound-part r) "R") (sound-out r))))
-               (vector left right (reverse parts))))))))
+      (let* ((sounds (map plain->value plains))
+             (sounds (if (< (length sounds) (length names)) (list (left-of (car sounds)) (right-of (car sounds))) sounds)))
+        (and (any sound? sounds)
+             (let ((outputs (map (lambda (name s) (and (sound? s) (source s name))) names sounds)))
+               (vector outputs (reverse parts))))))))
 
 ;;; --------------------------------------------------------- the `box` macro ---
 ;;;
@@ -1045,23 +1076,30 @@
 ;;; Every (in ...), (setting ...) and (state ...) becomes a local variable inside
 ;;; that procedure, so each box on the canvas has its own private set. (A procedure
 ;;; carrying variables around with it like this is called a "closure".)
+;;;
+;;; Nobody has to write (box ...) themselves. In a notebook or a library file, (in ...),
+;;; (on ...) and the rest are written on their own, and we gather them up and put the
+;;; `box` round them. For a notebook it starts with #:page, which means that the names are
+;;; already variables of the page, where every cell can see them, so don't make private
+;;; ones. listener.scm makes them, as each cell runs.
 
 (define-record-type definition
   (make-definition about inputs outputs settings face? mouse? maker)
   definition?
   (about definition-about)         ; what the box is for, or ""
-  (inputs definition-inputs)       ; ((name type triggers? about) ...)
+  (inputs definition-inputs)       ; ((name type triggers? about knob) ...), where knob is
+                                   ; the start value of a signal, or #f
   (outputs definition-outputs)     ; ((name type flow about) ...)
   (settings definition-settings)   ; ((name default shown? about) ...)
   (face? definition-face?)
   (mouse? definition-mouse?)
   (maker definition-maker))
 
-(define %types '(any bang number text list grid drawing))
+(define %types '(any bang number text list grid drawing signal))
 
 (document! 'box
   "(box clause ...)"
-  "Defines a kind of box, in a file of its own in library/. The clauses are doc, in, out, setting, state, define, on, on-input, on-start, on-wake, on-press, on-drag, on-release and face; the README explains each. Try (source 'life) for an example.")
+  "An older way to write a file in library/, still understood. There's no need for it: write (in ...), (out ...), (on ...) and so on by themselves, as in a notebook. Try (source 'life) for an example.")
 (define-syntax box
   (lambda (whole)
     (define (complain message where) (syntax-violation 'box message where))
@@ -1074,7 +1112,7 @@
     (define (has-word? syntaxes word) (any (lambda (s) (eq? (syntax->datum s) word)) syntaxes))
     (define (check-type type clause)
       (unless (memq (syntax->datum type) %types)
-        (complain "the type must be any, bang, number, text, list or grid" clause)))
+        (complain "the type must be any, bang, number, text, list, grid, drawing or signal" clause)))
     ;; Give each item its position: (a b) -> ((0 . a) (1 . b))
     (define (number-from start syntaxes) (map cons (iota (length syntaxes) start) syntaxes))
     (define (name-string id) (symbol->string (syntax->datum id)))
@@ -1082,7 +1120,9 @@
 
     (syntax-case whole ()
       ((_ clause ...)
-       (let* ((clauses #'(clause ...))
+       (let* ((given #'(clause ...))
+              (page? (and (pair? given) (eq? (syntax->datum (car given)) #:page)))
+              (clauses (if page? (cdr given) given))
               (all-of (lambda (word) (filter (lambda (c) (eq? (head c) word)) clauses)))
               ;; Every body given for e.g. on-wake, joined end to end.
               (bodies (lambda (word) (append-map (lambda (c) (cdr (items c))) (all-of word))))
@@ -1091,17 +1131,21 @@
               (checked (for-each
                   (lambda (c)
                     (unless (memq (head c) '(doc in out setting state on on-input on-start on-wake
-                                             on-press on-drag on-release face
+                                             on-press on-drag on-release face sound
                                              define define* define-syntax define-syntax-rule
                                              define-values define-inlinable define-record-type))
-                      (complain "expected (doc ...), (in ...), (out ...), (setting ...), (state ...), (on ...), (on-input ...), (on-start ...), (on-wake ...), (on-press ...), (on-drag ...), (on-release ...), (face ...) or (define ...)" c)))
+                      (complain "expected (doc ...), (in ...), (out ...), (setting ...), (state ...), (on ...), (on-input ...), (on-start ...), (on-wake ...), (on-press ...), (on-drag ...), (on-release ...), (face ...), (sound ...) or (define ...)" c)))
                   clauses))
 
               ;; 2. Ports and settings, each taken apart into (name type extra about).
               ;;    A lone string after an input's type is its description, except
               ;;    for a text input, where it must be the start value.
               (ins (map (lambda (c)
-                          (define (input name type start about) (check-type type c) (list name type start about))
+                          (define (input name type start about)
+                            (check-type type c)
+                            (when (and (eq? (syntax->datum type) 'signal) (syntax->datum start) (not (real? (syntax->datum start))))
+                              (complain "the start value of a signal must be a number" c))
+                            (list name type start about))
                           (syntax-case c ()
                             ((_ name type) (identifier? #'name) (input #'name #'type #'#f #'""))
                             ((_ name type about) (and (identifier? #'name) (words? #'about) (not (eq? (syntax->datum #'type) 'text)))
@@ -1156,10 +1200,31 @@
                             (_ (complain "should look like (on name do-something ...)" c))))
                         (all-of 'on)))
               (input-count (length ins))
+              (signal? (lambda (port) (eq? (syntax->datum (cadr port)) 'signal)))
+
+              ;; Sounds: (sound output what-to-play) or (sound (left right) what-to-play).
+              ;; Each is turned into an emit, which happens again after anything changes.
+              (sounds (map (lambda (c)
+                             (define (check id)
+                               (unless (any (lambda (o) (and (signal? o) (eq? (syntax->datum (car o)) (syntax->datum id)))) outs)
+                                 (complain "sound: not a signal output of this box" id)))
+                             (syntax-case c ()
+                               ((_ (left right) body0 body ...)
+                                (begin
+                                  (check #'left)
+                                  (check #'right)
+                                  #'(let ((both (let () body0 body ...)))
+                                      (emit left (left-of both))
+                                      (emit right (right-of both)))))
+                               ((_ out body0 body ...) (identifier? #'out)
+                                (begin (check #'out) #'(emit out (let () body0 body ...))))
+                               (_ (complain "should look like (sound output what-to-play) or (sound (left right) what-to-play)" c))))
+                           (all-of 'sound)))
               (on-input (bodies 'on-input))
               ;; An input runs the box if something is listening for it.
               (triggers? (lambda (index)
-                           (or (pair? on-input) (any (lambda (o) (memv index (car o))) ons))))
+                           (or (pair? on-input) (pair? sounds) (signal? (list-ref ins index))
+                               (any (lambda (o) (memv index (car o))) ons))))
 
               ;; 4. Mouse handlers: (on-press (x y) ...).
               (mouse-body
@@ -1179,14 +1244,24 @@
                (complain "this name is used twice; every input, output, setting and state needs its own" (car ids)))
              (loop (cdr names) (cdr ids))))
 
+         (for-each
+           (lambda (i n)
+             (when (and (signal? i) (any (lambda (o) (memv n (car o))) ons))
+               (complain "a signal flows all the time, so (on ...) can't wait for it" (car i))))
+           ins (iota input-count))
+         (when (or (> (length (filter signal? ins)) 8) (> (length (filter signal? outs)) 8))
+           (complain "a box can have up to 8 signal inputs and 8 signal outputs" whole))
          (when (> (length (all-of 'face)) 1) (complain "only one (face ...) is allowed" whole))
 
          ;; 6. Put it all together. #` starts a template, #, drops a value into it,
          ;;    and #,@ drops in a whole list of them.
          (with-syntax
-             ((((in-name in-type in-start in-about) ...) ins)
+             ((((in-name in-type in-start in-about) ...)
+               (map (lambda (i)
+                      (if (signal? i) (list (car i) (cadr i) #`(signal-in #,(name-string (car i))) (cadddr i)) i))
+                    ins))
               (about about)
-              ((in-info ...) (map (lambda (n i) #`(#,(name-string (car i)) #,(cadr i) #,(if (triggers? n) #'#t #'#f) #,(cadddr i)))
+              ((in-info ...) (map (lambda (n i) #`(#,(name-string (car i)) #,(cadr i) #,(if (triggers? n) #'#t #'#f) #,(cadddr i) #,(if (signal? i) (caddr i) #'#f)))
                                   (iota input-count) ins))
               ((out-info ...) (map (lambda (o) #`(#,(name-string (car o)) #,(cadr o) #,(caddr o) #,(cadddr o))) outs))
               (((set-name set-start set-shown set-about) ...) settings)
@@ -1211,6 +1286,7 @@
                                   ons))
               (on-input-code (if (null? on-input) #'#f
                                  #`(when (any (lambda (i) (< i #,input-count)) arrived) (let () #,@on-input))))
+              ((sound-code ...) sounds)
               ((start ...) (bodies 'on-start))
               ((wake ...) (bodies 'on-wake))
               ((press ...) (mouse-body 'on-press))
@@ -1222,6 +1298,16 @@
                               (syntax-case (car (all-of 'face)) ()
                                 ((_ width height body ...) #'((set-face-size! width height) body ...))
                                 (_ (complain "should look like (face width height draw-something ...)" (car (all-of 'face))))))))
+          (with-syntax
+              (((setup ...)
+                (if page?
+                    #'((set! set-name (list-ref saved-settings set-position)) ...)
+                    #'((define in-name in-start) ...
+                       (define set-name (list-ref saved-settings set-position)) ...
+                       out-define ...
+                       inner ...)))
+               ;; The page looks after its own states.
+               ((carried ...) (if page? #'() #'(state-name ...))))
            #'(make-definition
               about
               '(in-info ...)
@@ -1229,10 +1315,7 @@
               (list (list set-string set-start set-shown set-about) ...)
               has-face has-mouse
               (lambda (saved-settings)
-                (define in-name in-start) ...
-                (define set-name (list-ref saved-settings set-position)) ...
-                out-define ...
-                inner ...
+                setup ...
                 (vector
                  ;; 0: store a value in an input or setting
                  (lambda (index value)
@@ -1240,7 +1323,7 @@
                  ;; 1: what are the settings now?
                  (lambda () (list set-name ...))
                  ;; 2: how to read and replace each state, by name
-                 (list (list 'state-name (lambda () state-name) (lambda (v) (set! state-name v))) ...)
+                 (list (list 'carried (lambda () carried) (lambda (v) (set! carried v))) ...)
                  ;; 3 to 6: the handlers
                  (lambda (arrived) on-code ... on-input-code #t)
                  (lambda () (let () start ... #t))
@@ -1251,7 +1334,9 @@
                      ((1) drag ... #t)
                      ((2) release ... #t)))
                  ;; 7: draw the face
-                 (lambda () (let () face ... #t)))))))))))
+                 (lambda () (let () face ... #t))
+                 ;; 8: describe the sound
+                 (lambda () sound-code ... #t)))))))))))
 
 ;;; ---------------------------------------------------------- called from C++ ---
 ;;; None of these may ever let an error escape, so each reports it as a value.
@@ -1260,15 +1345,18 @@
 
 ;; Which line of the box's own file went wrong? Look back through the calls in
 ;; progress for the first one that came from it. Only the nearest 60 are searched,
-;; as runaway recursion can leave a million.
+;; as runaway recursion can leave a million. For a notebook, *file* is "cell:", and the code
+;; came from places called "cell:7" and so on. Then we say which, as "cell:7:LINE:0: ".
 (define (line-in-progress)
   (let* ((stack (make-stack #t)) (depth (min 60 (stack-length stack))))
     (let loop ((i 0))
       (and (< i depth)
            (let ((source (frame-source (stack-ref stack i))))
-             (if (and source (equal? (source:file source) *file*))
-                 (+ 1 (source:line source))
-                 (loop (+ i 1))))))))
+             (cond ((not (and source (string? (source:file source)))) (loop (+ i 1)))
+                   ((equal? (source:file source) *file*) (format #f "line ~a: " (+ 1 (source:line source))))
+                   ((and (string=? *file* "cell:") (string-prefix? *file* (source:file source)))
+                    (format #f "~a:~a:0: " (source:file source) (+ 1 (source:line source))))
+                   (else (loop (+ i 1)))))))))
 
 (define (explain key args line)
   (let ((message
@@ -1279,7 +1367,7 @@
            (else (string-trim-both
                   (call-with-output-string (lambda (port) (print-exception port #f key args))))))))
     ;; Errors found while reading or compiling already say where they are.
-    (if line (format #f "line ~a: ~a" line message) message)))
+    (if line (string-append line message) message)))
 
 ;; Run (thunk). Returns (#f . result), or (message . #f) if it went wrong, or
 ;; (message . stopped) if it had to be stopped.
@@ -1303,25 +1391,62 @@
   (catch #t (lambda () (call-with-input-string string read)) (lambda _ #f)))
 (define (glider-write data) (object->string data))
 
-;; Compile a box file. Each file gets a module (a private set of names) of its own,
-;; so two files can both have a helper called "step".
+;; What C++ needs to know about a definition. read_definition in script.cpp reads this.
+(define (box-parts d)
+  (vector d (definition-inputs d) (definition-outputs d)
+          (map (lambda (s) (list (car s) (value->plain (cadr s)) (caddr s) (cadddr s)))
+               (definition-settings d))
+          (definition-face? d) (definition-mouse? d) (definition-about d)))
+;;; A page, whether it's a notebook or a file in library/, is a mixture of ordinary Scheme
+;;; and DECLARATIONS, which say what sort of box it is.
+
+(define %declarations '(doc in out setting state on on-input on-start on-wake on-press on-drag on-release face sound))
+(define (glider-declaration? form)
+  (match form
+    ;; `in` is also the latest value to arrive, and it could be a procedure. So (in 5) is
+    ;; a call, and (in freq number) a declaration.
+    (((or 'in 'out) (? symbol?) _ . _) #t)
+    (((or 'in 'out) . _) #f)
+    (((? symbol? word) _ . _) (and (memq word %declarations) #t))
+    (_ #f)))
+(define (declaration? form) (glider-declaration? (syntax->datum form)))
+
+;; Read every form in some text, noting which line of `file` each came from. If there's a
+;; (box ...) round some of them, take it off.
+(define (glider-read-page text file)
+  (let ((port (open-input-string text)))
+    (set-port-filename! port file)
+    (let loop ((forms '()))
+      (let ((form (read-syntax port)))
+        (if (eof-object? form)
+            (reverse forms)
+            (loop (syntax-case form ()
+                    ((word clause ...) (eq? (syntax->datum #'word) 'box) (append (reverse #'(clause ...)) forms))
+                    (_ (cons form forms)))))))))
+
+;; Make a notebook's declarations into a box. The other names on the page are in `module`.
+;; (#' makes sure that `box` is ours, even if the page has a `box` of its own.)
+(define (glider-page-parts module declarations)
+  (box-parts (compile (cons* #'box #:page declarations) #:env module #:warning-level 0)))
+
+;; Compile a library file. Each file gets a module (a private set of names) of its own, so
+;; two files can both have a helper called "step".
+;;
+;; Many boxes can be made from one file, and a helper may use that box's own settings and
+;; states. So everything goes inside the box, and each box has its own of everything.
 (define (glider-load file source)
   (attempt file
     (lambda ()
-      (let ((module (make-fresh-user-module)) (port (open-input-string source)))
-        (for-each (lambda (name) (module-use! module (resolve-interface name)))
-                  '((rnrs bytevectors) (srfi srfi-1) (ice-9 match) (glider)))
-        (set-port-filename! port file)
-        (let loop ((found #f))
-          (let ((form (read-syntax port)))
-            (if (eof-object? form)
-                (let ((d (or found (error "there is no (box ...) in this file"))))
-                  (vector d (definition-inputs d) (definition-outputs d)
-                          (map (lambda (s) (list (car s) (value->plain (cadr s)) (caddr s) (cadddr s)))
-                               (definition-settings d))
-                          (definition-face? d) (definition-mouse? d) (definition-about d)))
-                (let ((value (compile form #:env module #:warning-level 0)))
-                  (loop (if (definition? value) value found))))))))))
+      (let* ((module (make-fresh-user-module))
+             (run (lambda (form) (compile form #:env module #:warning-level 0)))
+             (forms (begin
+                      (for-each (lambda (name) (module-use! module (resolve-interface name)))
+                                '((rnrs bytevectors) (srfi srfi-1) (ice-9 match) (glider)))
+                      (glider-read-page source file)))
+             (import? (lambda (form) (match (syntax->datum form) (('use-modules . _) #t) (_ #f)))))
+        (when (null? forms) (error "there's nothing in this file yet"))
+        (for-each run (filter import? forms))
+        (box-parts (run (cons #'box (remove import? forms))))))))
 
 (define (glider-new file definition settings)
   (attempt file (lambda () ((definition-maker definition) (map plain->value settings)))))
@@ -1337,7 +1462,11 @@
                 (vector-ref new 2)))))
 
 ;; Get ready to run something, and afterwards, ask what it sent (oldest first).
+;; `wake-in` works in a box, but not in an ordinary notebook cell. This says which is running.
+(define *in-box* #f)
+(define (glider-in-box?) *in-box*)
 (define (start-run! time)
+  (set! *in-box* #f)
   (set! *now* time)
   (set! *emits* '())
   (set! *pen* #f)
@@ -1349,6 +1478,7 @@
 ;; Returns #(error stopped? emits wake-time settings).
 (define (glider-run file instance operation news arrived time x y)
   (start-run! time)
+  (set! *in-box* #t)
   (let ((result
          (attempt file
            (lambda ()
@@ -1358,6 +1488,7 @@
                ((1) ((vector-ref instance 4)))
                ((2) ((vector-ref instance 5)))
                ((3 4 5) ((vector-ref instance 6) (- operation 3) x y)))
+             ((vector-ref instance 8))   ; the sound may depend on anything that just changed
              ;; Settings can only be numbers or text; anything else is a mistake.
              (map (lambda (s)
                     (if (memq (type-of-value s) '(number text)) (value->plain s)

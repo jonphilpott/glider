@@ -22,7 +22,8 @@ struct Fonts {
     ImFont* sans = nullptr;
     ImFont* bold = nullptr;
     ImFont* serif = nullptr;
-    ImFont* italic = nullptr;
+    ImFont* italic = nullptr;          // matched to sans, to go in the middle of a sentence
+    ImFont* heading_italic = nullptr;  // the same letters, matched to serif
     ImFont* mono = nullptr;   // for Scheme, where lining things up matters
     ImFont* mono_bold = nullptr;
 };
