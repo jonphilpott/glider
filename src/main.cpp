@@ -106,9 +106,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "window: %s\n", SDL_GetError());
         return 1;
     }
-    // Wait for the screen's refresh before showing a frame ("vsync"), so we
-    // don't spin the CPU drawing frames nobody can see.
-    SDL_SetRenderVSync(renderer, 1);
+    // Don't wait for the screen's refresh ("vsync") before showing a frame. It's the usual way
+    // to set the pace of a program like this, but it hands our timing over to the desktop, and
+    // the clocks in a patch run in the same loop as the drawing. Put the window on another
+    // desktop, or minimise it, and the desktop stops asking for frames: each wait then takes
+    // 50 ms or more, and every note is late. (Audio::delay allows for about 20.) So we wait
+    // by ourselves instead, at the end of the loop. The desktop puts whole frames together
+    // before showing them, so this doesn't tear.
+    SDL_SetRenderVSync(renderer, 0);
 
     // No speakers is no reason not to start; it will just be quiet.
     if (start_sound()) play_note = [](const Note& note) { audio().beep(note); };
@@ -145,6 +150,7 @@ int main(int argc, char** argv) {
 
         // 3. The frame loop: gather events, build the interface, draw it.
         int frames = 0;
+        Uint64 next = SDL_GetTicksNS();  // when the next frame should begin
         while (!app.quit) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
@@ -193,10 +199,20 @@ int main(int argc, char** argv) {
                 app.quit = true;
             }
             SDL_RenderPresent(renderer);
+
+            // 4. Sleep until the next frame, as often as this screen shows them. Counting from
+            //    when this one SHOULD have begun, and not from now, stops small delays from
+            //    adding up. But after a long one, start afresh and don't rush to catch up.
+            const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+            const double rate = mode && mode->refresh_rate > 0 ? std::clamp((double)mode->refresh_rate, 30.0, 240.0) : 60;
+            next += (Uint64)(1e9 / rate);
+            const Uint64 now = SDL_GetTicksNS();
+            if (next > now) SDL_DelayNS(next - now);
+            else next = now;
         }
     }
 
-    // 4. Tidy up, in reverse order.
+    // 5. Tidy up, in reverse order.
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
