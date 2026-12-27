@@ -106,7 +106,7 @@ void wrapped(const std::string& text, ImU32 colour) {
 
 }  // namespace
 
-void draw_answer(const Entry& e, float zoom, bool faded) {
+void draw_answer(const Entry& e, float width, float zoom, bool faded) {
     const ImU32 ink = faded ? theme().ink3 : theme().ink2;
     if (!e.printed.empty()) wrapped(e.printed, ink);
     if (!e.error.empty()) {
@@ -114,7 +114,7 @@ void draw_answer(const Entry& e, float zoom, bool faded) {
     } else if (e.value) {
         ImGui::BeginGroup();
         // Pictures as pictures. Everything else reads better the way Scheme writes it.
-        if (e.value->grid()) draw_value(*e.value, zoom);
+        if (e.value->is_picture()) draw_value(*e.value, zoom, width);
         else wrapped(e.result, ink);
         ImGui::EndGroup();
         // Click to look inside. (Not if the mouse moved: that was a drag.)
@@ -163,7 +163,7 @@ std::string draw_transcript(Transcript& t, float width, float height, float zoom
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent - ImGui::GetItemRectSize().x);
         ImGui::BeginGroup();
         draw_scheme(e.source, text_width - indent);
-        draw_answer(e, zoom, false);
+        draw_answer(e, text_width - indent, zoom, false);
         ImGui::EndGroup();
         ImGui::PopID();
     }

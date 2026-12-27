@@ -134,14 +134,7 @@ private:
     double mouse_x = 0, mouse_y = 0;
     bool changed_by_mouse = false;    // a mouse handler altered a setting
 
-    struct Shape {
-        int kind;
-        float a, b, c, d;
-        int fill, stroke;
-        Value extra;
-    };
-    std::vector<Shape> shapes;        // the recorded drawing of our face
-    float face_width = 0, face_height = 0;
+    DrawingPtr face;                  // the recorded drawing of our face
     bool redraw = true;
 
     void create(SCM old_instance);

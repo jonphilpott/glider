@@ -17,6 +17,7 @@
 (define-module (glider)
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-4)            ; f64vectors: plain numbers, tightly packed
   #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-9 gnu)       ; set-record-type-printer!
   #:use-module (ice-9 match)
@@ -28,9 +29,15 @@
             emit now wake-in wake-at bang
             make-grid grid? grid-width grid-height grid-cells
             grid-ref grid-set! grid-build neighbours
-            line rect circle text draw-grid
-            fill no-fill stroke no-stroke ink grey paper
-            clamp
+            draw drawing? drawing-width drawing-height
+            push pop translate rotate scale reset-matrix
+            fill no-fill stroke no-stroke stroke-weight background
+            ink grey paper rgb hsv
+            point line rect rounded-rect circle ellipse arc
+            polyline polygon regular-polygon bezier quad-bezier curve
+            begin-shape vertex end-shape
+            text text-size text-align draw-grid stamp
+            clamp lerp remap dist pi tau deg
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
             ;; for listener.scm
@@ -143,6 +150,40 @@
   "(clamp value low high)"
   "value, kept between low and high.")
 (define (clamp value low high) (max low (min high value)))
+(document! 'lerp
+  "(lerp a b t)"
+  "Part of the way from a to b: a when t is 0, b when t is 1.")
+(define (lerp a b t) (+ a (* t (- b a))))
+(document! 'remap
+  "(remap value low1 high1 low2 high2)"
+  "Move a value from one range to the matching place in another. This is `map` in Processing, but Scheme already uses that name.")
+(define (remap value low1 high1 low2 high2)
+  (+ low2 (* (- high2 low2) (/ (- value low1) (- high1 low1)))))
+(document! 'dist
+  "(dist x1 y1 x2 y2)"
+  "How far apart two points are.")
+(define (dist x1 y1 x2 y2) (sqrt (+ (expt (- x2 x1) 2) (expt (- y2 y1) 2))))
+(document! 'pi "pi" "Half a turn, in radians.")
+(define pi 3.141592653589793)
+(document! 'tau "tau" "A whole turn, in radians.")
+(define tau (* 2 pi))
+(document! 'deg
+  "(deg degrees)"
+  "Degrees turned into radians, which is what angles are measured in here, as they are for sin and cos: (rotate (deg 45)).")
+(define (deg degrees) (* degrees (/ pi 180)))
+
+;; A finished drawing. See "drawing", further down.
+(define-record-type drawing
+  (make-drawing width height shapes count)
+  drawing?
+  (width drawing-width)
+  (height drawing-height)
+  (shapes drawing-shapes)      ; oldest first. See record!
+  (count drawing-count))
+(set-record-type-printer! drawing
+  (lambda (d port)
+    (format port "#<drawing ~ax~a, ~a shape~a>" (drawing-width d) (drawing-height d)
+            (drawing-count d) (if (= 1 (drawing-count d)) "" "s"))))
 
 ;;; ----------------------------------------------- what a running box can do ---
 
@@ -195,12 +236,14 @@
   (cond ((real? v) 'number)
         ((string? v) 'text)
         ((grid? v) 'grid)
+        ((drawing? v) 'drawing)
         ((or (list? v) (vector? v)) 'list)
         ((eq? v bang) 'bang)
         (else 'any)))     ; a procedure, a symbol, #t...
 
 ;; C++ only understands a few plain shapes, so translate on the way in and out.
-;; A grid travels as #(width height bytes).
+;; A grid travels as #(width height bytes), and a drawing as #(width height shapes
+;; itself). C++ hands back that last part when the drawing returns to Scheme.
 ;;
 ;; Anything else, such as a procedure, is wrapped up as a `thing`. C++ can't look
 ;; inside one, but it can carry it down a wire and hand it back to Scheme unharmed.
@@ -210,12 +253,14 @@
   (cond ((real? v) (exact->inexact v))
         ((or (string? v) (eq? v bang)) v)
         ((grid? v) (vector (grid-width v) (grid-height v) (grid-cells v)))
+        ((drawing? v) (vector (drawing-width v) (drawing-height v) (drawing-shapes v) v))
         ((list? v) (map value->plain v))
         ((vector? v) (map value->plain (vector->list v)))
         (else (make-thing v))))
 
 (define (plain->value p)
-  (cond ((vector? p) (%make-grid (vector-ref p 0) (vector-ref p 1) (vector-ref p 2)))
+  (cond ((and (vector? p) (= (vector-length p) 4)) (vector-ref p 3))
+        ((vector? p) (%make-grid (vector-ref p 0) (vector-ref p 1) (vector-ref p 2)))
         ((thing? p) (thing-value p))
         ((pair? p) (map plain->value p))
         ;; Whole numbers become exact ones, so they can be used to count and to
@@ -224,9 +269,123 @@
         (else p)))
 
 ;;; ---------------------------------------------------------------- drawing ---
-;;; Drawing commands are recorded, not painted. C++ paints the recording every
-;;; frame, and only asks for a new one when the box has done something.
-;;; This is the seed of the bigger drawing API planned in the README.
+;;; In the style of Processing, and of phosphor and luaplot: set a colour, move the
+;;; paper about with translate, rotate and scale, and draw shapes.
+;;;
+;;; Nothing here is painted straight away. Each command adds a shape to a recording,
+;;; and the finished recording is a value: a `drawing`. It can be a notebook's answer,
+;;; go down a wire, be stamped into another drawing, or be the face of a box. C++
+;;; paints it (src/drawing.cpp), at whatever size is wanted, so it's always sharp.
+;;;
+;;; TRANSFORMS. A `matrix` is six numbers, #f64(a b c d e f), that say where a point
+;;; really goes:   x' = a*x + c*y + e    y' = b*x + d*y + f
+;;; Moving, turning and stretching can all be written that way. Better still, doing one
+;;; and then another can be boiled down to a single matrix (that's `compose`), so
+;;; however many are piled up, each shape needs only one.
+
+;; (The `drawing` record itself is further up, as type-of-value needs it.)
+(document! 'drawing? "(drawing? value)" "Is it a drawing?")
+(document! 'drawing-width "(drawing-width drawing)" "How wide a drawing is.")
+(document! 'drawing-height "(drawing-height drawing)" "How tall a drawing is.")
+
+;; Everything about a drawing in progress. There's only one at a time, in *pen*, and #f
+;; when nobody is drawing.
+(define-record-type pen
+  (make-pen width height shapes count matrix fill stroke weight text-size align saved outline)
+  pen?
+  (width pen-width set-pen-width!)
+  (height pen-height set-pen-height!)
+  (shapes pen-shapes set-pen-shapes!)     ; newest first
+  (count pen-count set-pen-count!)
+  (matrix pen-matrix set-pen-matrix!)
+  (fill pen-fill set-pen-fill!)           ; a colour, or 0 for none
+  (stroke pen-stroke set-pen-stroke!)     ; the same
+  (weight pen-weight set-pen-weight!)
+  (text-size pen-text-size set-pen-text-size!)   ; 0 means "the usual"
+  (align pen-align set-pen-align!)        ; 0 left, 0.5 centre, 1 right
+  (saved pen-saved set-pen-saved!)        ; what each `push` put aside
+  (outline pen-outline set-pen-outline!)) ; the points since begin-shape, or #f
+
+(define *pen* #f)
+(define identity-matrix (f64vector 1 0 0 1 0 0))
+(define (fresh-pen width height)
+  (make-pen width height '() 0 identity-matrix 0 ink 1 0 0 '() #f))
+
+;; The pen, for the command called `who`. Without one, a shape would vanish without
+;; trace, which is baffling, so say what to do about it.
+(define (the-pen who)
+  (or *pen*
+      (error (format #f "~a needs something to draw on. Try (draw (lambda (w h) (~a ...))), or use it in a box's face" who who))))
+
+(define (check-size n)
+  (unless (and (real? n) (<= 1 n 4000)) (error "draw: a width or height should be from 1 to 4000, not" n))
+  n)
+
+(document! 'draw
+  "(draw [width height] (lambda (w h) ...))"
+  "Make a drawing. The procedure is given the width and height, 200 by 200 unless you say otherwise, and calls commands such as line and circle. 0, 0 is the top left, and y goes down. It starts with black outlines and no fill.")
+(define draw
+  (case-lambda
+    ((commands) (draw 200 200 commands))
+    ((width height commands)
+     (unless (procedure? commands)
+       (error "draw: wrap the commands in a lambda, like this: (draw (lambda (w h) (circle 100 100 50)))"))
+     (let ((mine (fresh-pen (check-size width) (check-size height))) (before *pen*))
+       ;; dynamic-wind runs its first and last parts whenever the middle is entered or
+       ;; left, even if it's left by an error. So one drawing can be made while in the
+       ;; middle of another, and the outer one always gets its pen back.
+       (dynamic-wind
+         (lambda () (set! *pen* mine))
+         (lambda () (commands width height))
+         (lambda () (set! *pen* before)))
+       (finish mine)))
+    (_ (error "draw: should look like (draw (lambda (w h) ...)) or (draw width height (lambda (w h) ...))"))))
+
+(define (finish p)
+  (when (pen-outline p) (error "begin-shape: there was no end-shape after it"))
+  (make-drawing (pen-width p) (pen-height p) (reverse (pen-shapes p)) (pen-count p)))
+
+(define (set-face-size! width height)
+  (set-pen-width! *pen* width)
+  (set-pen-height! *pen* height))
+
+;; Add a shape to the recording. It's #(kind matrix numbers fill stroke weight extra),
+;; where the kinds are listed in src/drawing.hpp.
+(define shape-limit 200000)
+(define (add-shape! p shape)
+  (when (>= (pen-count p) shape-limit) (error "that's more than 200000 shapes in one drawing"))
+  (set-pen-count! p (+ 1 (pen-count p)))
+  (set-pen-shapes! p (cons shape (pen-shapes p))))
+(define* (record! p kind numbers #:optional (extra ""))
+  (add-shape! p (vector kind (pen-matrix p) (list->f64vector numbers)
+                        (pen-fill p) (pen-stroke p) (pen-weight p) extra)))
+
+;; Anywhere that wants x and y, a point will do instead: (10 20), (10 . 20) or #(10 20).
+;; So (line p q) works as well as (line 0 0 10 10). This flattens them into numbers, and
+;; checks there are between `least` and `most`.
+(define (numbers who args least most)
+  (define (complain)
+    (error (format #f "~a needs ~a numbers. ~a, not" who
+                   (if (= least most) least (format #f "~a to ~a" least most))
+                   (car (documentation who)))
+           args))
+  (let ((flat (if (every real? args) args
+                  (append-map (lambda (a)
+                                (cond ((real? a) (list a))
+                                      ((list? a) a)
+                                      ((pair? a) (list (car a) (cdr a)))
+                                      ((vector? a) (vector->list a))
+                                      (else (complain))))
+                              args))))
+    (unless (and (<= least (length flat) most) (every real? flat)) (complain))
+    flat))
+;; The same for a whole list of points.
+(define (points who list-of-points)
+  (unless (list? list-of-points) (error (format #f "~a needs a list of points, not" who) list-of-points))
+  (append-map (lambda (p) (numbers who (list p) 2 2)) list-of-points))
+
+;;; Colours. The first three aren't fixed colours but parts to play, as black and white
+;;; change places in dark mode. The others are a single number: 2^32 + 0xRRGGBBAA.
 
 (document! 'ink
   "ink"
@@ -241,60 +400,273 @@
 (define grey 2)
 (define paper 3)
 
-(define *shapes* '())
-(define *fill* 0)          ; 0 means "none"
-(define *stroke* ink)
-(define *face-width* 0)
-(define *face-height* 0)
+(document! 'rgb
+  "(rgb red green blue [alpha])"
+  "A colour. Each part goes from 0 to 1. alpha is how solid it is: 1 unless you say otherwise.")
+(define* (rgb red green blue #:optional (alpha 1))
+  (define (byte part) (inexact->exact (round (* 255 (clamp part 0 1)))))
+  (+ 4294967296 (* 16777216 (byte red)) (* 65536 (byte green)) (* 256 (byte blue)) (byte alpha)))
+
+(document! 'hsv
+  "(hsv hue saturation value [alpha])"
+  "A colour by its hue, how strong it is, and how bright. Each goes from 0 to 1, and the hue goes round and round, so it can just keep increasing.")
+(define* (hsv hue saturation value #:optional (alpha 1))
+  ;; Going round the wheel, red, green and blue each rise and fall in turn. Each is the
+  ;; same up-and-down shape, just started at a different place.
+  (define (part offset)
+    (let* ((k (+ offset (* 6 hue))) (k (- k (* 6 (floor (/ k 6))))))
+      (- value (* value saturation (clamp (min k (- 4 k)) 0 1)))))
+  (rgb (part 5) (part 3) (part 1) alpha))
+
+(define (colour who args)
+  (match args
+    (((and (? integer?) (? exact?) c)) (=> next) (if (or (<= 1 c 3) (>= c 4294967296)) c (next)))
+    (((? real? r) (? real? g) (? real? b)) (rgb r g b))
+    (((? real? r) (? real? g) (? real? b) (? real? a)) (rgb r g b a))
+    (_ (error (format #f "~a needs a colour: ink, grey, paper, (rgb r g b) or (hsv h s v), not" who) args))))
 
 (document! 'fill
   "(fill colour)"
-  "Fill in the shapes that follow with ink, grey or paper.")
+  "Fill in the shapes that follow. The colour is ink, grey, paper, (rgb r g b) or (hsv h s v). (fill r g b) works too.")
 (document! 'no-fill
   "(no-fill)"
   "Leave the shapes that follow empty.")
 (document! 'stroke
   "(stroke colour)"
-  "Outline the shapes that follow in ink, grey or paper.")
+  "Outline the shapes that follow in this colour. See `fill`.")
 (document! 'no-stroke
   "(no-stroke)"
   "Draw the shapes that follow without an outline.")
-(define (fill colour) (set! *fill* colour))
-(define (no-fill) (set! *fill* 0))
-(define (stroke colour) (set! *stroke* colour))
-(define (no-stroke) (set! *stroke* 0))
+(document! 'stroke-weight
+  "(stroke-weight width)"
+  "How thick lines are. They get thicker as you scale up.")
+(document! 'background
+  "(background colour)"
+  "Cover the whole drawing with a colour.")
+(define (fill . args) (set-pen-fill! (the-pen 'fill) (colour 'fill args)))
+(define (no-fill) (set-pen-fill! (the-pen 'no-fill) 0))
+(define (stroke . args) (set-pen-stroke! (the-pen 'stroke) (colour 'stroke args)))
+(define (no-stroke) (set-pen-stroke! (the-pen 'no-stroke) 0))
+(define (stroke-weight width) (set-pen-weight! (the-pen 'stroke-weight) (car (numbers 'stroke-weight (list width) 1 1))))
+(define (background . args)
+  (let ((p (the-pen 'background)))
+    (add-shape! p (vector 2 identity-matrix (f64vector 0 0 (pen-width p) (pen-height p))
+                          (colour 'background args) 0 1 ""))))
 
-(define (set-face-size! width height)
-  (set! *face-width* (exact->inexact width))
-  (set! *face-height* (exact->inexact height)))
+;;; Moving the paper.
 
-(define (record! kind a b c d extra)
-  (set! *shapes* (cons (vector kind (exact->inexact a) (exact->inexact b)
-                               (exact->inexact c) (exact->inexact d)
-                               *fill* *stroke* extra)
-                       *shapes*)))
+;; The matrix that does `second` and then `first`. (That way round because each command
+;; works within the ones before it: translate then rotate means "go there, then turn on
+;; the spot".)
+(define (compose first second)
+  (define-syntax-rule (one i) (f64vector-ref first i))
+  (define-syntax-rule (two i) (f64vector-ref second i))
+  (f64vector (+ (* (one 0) (two 0)) (* (one 2) (two 1)))
+             (+ (* (one 1) (two 0)) (* (one 3) (two 1)))
+             (+ (* (one 0) (two 2)) (* (one 2) (two 3)))
+             (+ (* (one 1) (two 2)) (* (one 3) (two 3)))
+             (+ (* (one 0) (two 4)) (* (one 2) (two 5)) (one 4))
+             (+ (* (one 1) (two 4)) (* (one 3) (two 5)) (one 5))))
+(define (transform! p a b c d e f)
+  (set-pen-matrix! p (compose (pen-matrix p) (f64vector a b c d e f))))
 
+(document! 'push
+  "(push)"
+  "Remember the position, rotation, scale, colours and line thickness, until the matching (pop).")
+(document! 'pop
+  "(pop)"
+  "Go back to how things were at the last (push).")
+(document! 'translate
+  "(translate x y)"
+  "Move 0, 0 to this point, for what follows.")
+(document! 'rotate
+  "(rotate angle)"
+  "Turn everything that follows around 0, 0, clockwise. The angle is in radians: use (deg 45) for degrees.")
+(document! 'scale
+  "(scale by) or (scale x y)"
+  "Make everything that follows bigger or smaller. A negative number flips it over.")
+(document! 'reset-matrix
+  "(reset-matrix)"
+  "Forget any translate, rotate and scale.")
+(define (push)
+  (let ((p (the-pen 'push)))
+    (set-pen-saved! p (cons (list (pen-matrix p) (pen-fill p) (pen-stroke p) (pen-weight p)
+                                  (pen-text-size p) (pen-align p))
+                            (pen-saved p)))))
+(define (pop)
+  (let ((p (the-pen 'pop)))
+    (when (null? (pen-saved p)) (error "pop: there was no push to go back to"))
+    (for-each (lambda (put! old) (put! p old))
+              (list set-pen-matrix! set-pen-fill! set-pen-stroke! set-pen-weight! set-pen-text-size! set-pen-align!)
+              (car (pen-saved p)))
+    (set-pen-saved! p (cdr (pen-saved p)))))
+(define (translate . args)
+  (let ((p (the-pen 'translate)) (by (numbers 'translate args 2 2)))
+    (transform! p 1 0 0 1 (car by) (cadr by))))
+(define (rotate angle)
+  (let ((p (the-pen 'rotate)) (a (car (numbers 'rotate (list angle) 1 1))))
+    (transform! p (cos a) (sin a) (- (sin a)) (cos a) 0 0)))
+(define (scale . args)
+  (let* ((p (the-pen 'scale)) (by (numbers 'scale args 1 2)))
+    (transform! p (car by) 0 0 (last by) 0 0)))
+(define (reset-matrix) (set-pen-matrix! (the-pen 'reset-matrix) identity-matrix))
+
+;;; Shapes.
+
+(document! 'point
+  "(point x y)"
+  "Draw a dot as wide as the stroke-weight.")
 (document! 'line
   "(line x1 y1 x2 y2)"
-  "Draw a line. x goes right and y goes down.")
+  "Draw a line. x goes right and y goes down. Like every other shape, it takes points as well: (line '(0 0) '(9 9)).")
 (document! 'rect
   "(rect x y width height)"
   "Draw a rectangle from its top left corner.")
+(document! 'rounded-rect
+  "(rounded-rect x y width height radius)"
+  "Draw a rectangle with rounded corners.")
 (document! 'circle
   "(circle x y radius)"
   "Draw a circle around the point x, y.")
+(document! 'ellipse
+  "(ellipse x y radius-x radius-y)"
+  "Draw an ellipse around the point x, y.")
+(document! 'arc
+  "(arc x y radius start end)"
+  "Draw part of a circle. The angles are in radians, clockwise from three o'clock.")
+(document! 'polyline
+  "(polyline points)"
+  "Draw a line through a list of points, such as ((0 0) (10 5) (20 0)).")
+(document! 'polygon
+  "(polygon points)"
+  "Draw a closed shape with these corners.")
+(document! 'regular-polygon
+  "(regular-polygon x y radius sides [rotation])"
+  "Draw a triangle, square, pentagon and so on, around the point x, y. The first corner is at the top.")
+(document! 'bezier
+  "(bezier x1 y1 cx1 cy1 cx2 cy2 x2 y2)"
+  "Draw a curve from x1, y1 to x2, y2, pulled towards two control points on the way.")
+(document! 'quad-bezier
+  "(quad-bezier x1 y1 cx cy x2 y2)"
+  "Draw a curve pulled towards one control point.")
+(document! 'curve
+  "(curve points [closed? [tension]])"
+  "Draw a smooth curve THROUGH a list of points. A tension of 0 gives straight lines, 0.5 is usual, and more bulges.")
+(define (point . args) (record! (the-pen 'point) 7 (numbers 'point args 2 2)))
+(define (line . args) (record! (the-pen 'line) 0 (numbers 'line args 4 4)))
+(define (rect . args) (record! (the-pen 'rect) 2 (numbers 'rect args 4 4)))
+(define (rounded-rect . args) (record! (the-pen 'rounded-rect) 3 (numbers 'rounded-rect args 5 5)))
+(define (circle . args)
+  (let ((n (numbers 'circle args 3 3)))
+    (record! (the-pen 'circle) 4 (list (car n) (cadr n) (caddr n) (caddr n)))))
+(define (ellipse . args) (record! (the-pen 'ellipse) 4 (numbers 'ellipse args 4 4)))
+(define (arc . args) (record! (the-pen 'arc) 5 (numbers 'arc args 5 5)))
+(define (polyline list-of-points) (record! (the-pen 'polyline) 0 (points 'polyline list-of-points)))
+(define (polygon list-of-points) (record! (the-pen 'polygon) 1 (points 'polygon list-of-points)))
+(define (regular-polygon . args)
+  (match (numbers 'regular-polygon args 4 5)
+    ((x y radius sides . rest)
+     (unless (and (integer? sides) (<= 3 sides 1000)) (error "regular-polygon: the number of sides should be a whole number, 3 or more, not" sides))
+     (record! (the-pen 'regular-polygon) 1
+              (append-map (lambda (i)
+                            (let ((a (+ (if (null? rest) 0 (car rest)) (/ pi -2) (* tau (/ i sides)))))
+                              (list (+ x (* radius (cos a))) (+ y (* radius (sin a))))))
+                          (iota (inexact->exact sides)))))))
+(define (bezier . args) (record! (the-pen 'bezier) 6 (numbers 'bezier args 8 8)))
+(define (quad-bezier . args)
+  (match (numbers 'quad-bezier args 6 6)
+    ;; The same curve can always be made with two control points, each two thirds of the
+    ;; way towards the single one.
+    ((x1 y1 cx cy x2 y2)
+     (record! (the-pen 'quad-bezier) 6
+              (list x1 y1 (lerp x1 cx 2/3) (lerp y1 cy 2/3) (lerp x2 cx 2/3) (lerp y2 cy 2/3) x2 y2)))))
+
+;; A "Catmull-Rom spline": between each pair of points goes a bezier. At every point the
+;; curve heads the way the points either side of it lie, so neighbouring pieces agree
+;; about the direction and the join can't be seen.
+(define* (curve list-of-points #:optional (closed? #f) (tension 0.5))
+  (let* ((p (the-pen 'curve))
+         (all (list->vector (map (lambda (one) (numbers 'curve (list one) 2 2))
+                                 (if (list? list-of-points) list-of-points (points 'curve list-of-points)))))
+         (count (vector-length all)))
+    (define (at i)
+      (vector-ref all (if closed? (modulo i count) (clamp i 0 (- count 1)))))
+    ;; The control point next to point i, on the side given by `way` (1 or -1).
+    (define (control i way)
+      (map (lambda (here before after) (+ here (* way tension 1/3 (- after before))))
+           (at i) (at (- i 1)) (at (+ i 1))))
+    (when (>= count 2)
+      (record! p (if closed? 8 6)
+               (append (at 0)
+                       (append-map (lambda (i) (append (control i 1) (control (+ i 1) -1) (at (+ i 1))))
+                                   (iota (if closed? count (- count 1)))))))))
+
+(document! 'begin-shape
+  "(begin-shape)"
+  "Start a shape made of points. Call (vertex x y) for each one, then (end-shape). Handy in a loop.")
+(document! 'vertex
+  "(vertex x y)"
+  "Add a point to the shape started by (begin-shape).")
+(document! 'end-shape
+  "(end-shape [closed?])"
+  "Draw the shape made since (begin-shape). (end-shape #t) joins its end to its start.")
+(define (begin-shape) (set-pen-outline! (the-pen 'begin-shape) '()))
+(define (vertex . args)
+  (let ((p (the-pen 'vertex)))
+    (unless (pen-outline p) (error "vertex: call (begin-shape) first"))
+    (set-pen-outline! p (append-reverse (numbers 'vertex args 2 2) (pen-outline p)))))
+(define* (end-shape #:optional (closed? #f))
+  (let ((p (the-pen 'end-shape)))
+    (unless (pen-outline p) (error "end-shape: call (begin-shape) first"))
+    (record! p (if closed? 1 0) (reverse (pen-outline p)))
+    (set-pen-outline! p #f)))
+
 (document! 'text
-  "(text string x y)"
-  "Write some text with its top left corner at x, y.")
+  "(text string x y [size])"
+  "Write some text with its top left corner at x, y. It's in the fill colour, or ink if there's none.")
+(document! 'text-size
+  "(text-size size)"
+  "How tall the text that follows is.")
+(document! 'text-align
+  "(text-align 'centre)"
+  "Which part of the text goes at the x you give: 'left, 'centre or 'right.")
+(define (text string . args)
+  (let* ((p (the-pen 'text)) (n (numbers 'text args 2 3)))
+    (record! p 9 (list (car n) (cadr n) (if (= 3 (length n)) (caddr n) (pen-text-size p)) (pen-align p))
+             (if (string? string) string (object->string string display)))))
+(define (text-size size) (set-pen-text-size! (the-pen 'text-size) (car (numbers 'text-size (list size) 1 1))))
+(define (text-align where)
+  (set-pen-align! (the-pen 'text-align)
+                  (case where ((left) 0) ((centre center) 0.5) ((right) 1)
+                    (else (error "text-align: should be 'left, 'centre or 'right, not" where)))))
+
 (document! 'draw-grid
   "(draw-grid grid x y width height)"
   "Draw a grid, stretched to this size. Any cell above 0 is filled in.")
-(define (line x1 y1 x2 y2) (record! 0 x1 y1 x2 y2 #f))
-(define (rect x y width height) (record! 1 x y width height #f))
-(define (circle x y radius) (record! 2 x y radius 0 #f))
-(define (text string x y)
-  (record! 3 x y 0 0 (if (string? string) string (object->string string display))))
-(define (draw-grid g x y width height) (record! 4 x y width height (value->plain g)))
+(define (draw-grid g . args)
+  (unless (grid? g) (error "draw-grid: the first thing must be a grid, not" g))
+  ;; A copy, in case the grid is altered later on.
+  (record! (the-pen 'draw-grid) 10 (numbers 'draw-grid args 4 4)
+           (vector (grid-width g) (grid-height g) (bytevector-copy (grid-cells g)))))
+
+(document! 'stamp
+  "(stamp drawing [x y])"
+  "Put a whole drawing inside this one, with its top left corner at x, y. It follows translate, rotate and scale, but keeps its own colours.")
+(define (stamp d . args)
+  (unless (drawing? d) (error "stamp: the first thing must be a drawing, not" d))
+  (let* ((p (the-pen 'stamp))
+         (at (if (null? args) '(0 0) (numbers 'stamp args 2 2)))
+         (matrix (compose (pen-matrix p) (f64vector 1 0 0 1 (car at) (cadr at)))))
+    ;; Its shapes were recorded with matrices of their own, which now work within ours.
+    ;; Neighbouring shapes usually share one, so don't work it out again each time.
+    (let loop ((shapes (drawing-shapes d)) (old #f) (new #f))
+      (unless (null? shapes)
+        (let* ((s (car shapes)) (its (vector-ref s 1))
+               (new (if (eq? its old) new (compose matrix its)))
+               (copy (vector-copy s)))
+          (vector-set! copy 1 new)
+          (add-shape! p copy)
+          (loop (cdr shapes) its new))))))
 
 ;;; --------------------------------------------------------- the `box` macro ---
 ;;;
@@ -318,7 +690,7 @@
   (mouse? definition-mouse?)
   (maker definition-maker))
 
-(define %types '(any bang number text list grid))
+(define %types '(any bang number text list grid drawing))
 
 (document! 'box
   "(box clause ...)"
@@ -601,6 +973,7 @@
 (define (start-run! time)
   (set! *now* time)
   (set! *emits* '())
+  (set! *pen* #f)
   (set! *wake* #f))
 (define (emitted) (reverse *emits*))
 
@@ -627,14 +1000,15 @@
             (emitted) *wake*
             (if (pair? (cdr result)) (cdr result) '()))))
 
-;; Draw the face. Returns #(error stopped? width height shapes).
+;; Draw the face. Returns #(error stopped? drawing), with whatever was drawn before any
+;; error.
 (define (glider-draw file instance)
-  (set! *shapes* '())
-  (no-fill)
-  (stroke ink)
-  (set-face-size! 0 0)
-  (let ((result (attempt file (lambda () ((vector-ref instance 7)) #f))))
-    (vector (car result) (eq? (cdr result) 'stopped) *face-width* *face-height* (reverse *shapes*))))
+  (set! *pen* (fresh-pen 0 0))
+  (let* ((mine *pen*)
+         (result (attempt file (lambda () ((vector-ref instance 7)) #f))))
+    (set! *pen* #f)
+    (set-pen-outline! mine #f)
+    (vector (car result) (eq? (cdr result) 'stopped) (value->plain (finish mine)))))
 
 ;; Without this, (random 2) would give the same "random" numbers every time.
 (set! *random-state* (random-state-from-platform))

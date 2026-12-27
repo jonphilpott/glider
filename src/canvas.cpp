@@ -95,7 +95,7 @@ void explain(const std::string& heading, const std::string& quiet, const std::st
     if (!about.empty()) ImGui::TextUnformatted(about.c_str());
     if (now) {
         ImGui::Separator();
-        if (now->grid()) draw_value(*now, 0.6f * ui_scale());
+        if (now->is_picture()) draw_value(*now, 0.6f * ui_scale());
         else ImGui::TextUnformatted(brief(*now).c_str());
     }
     ImGui::PopTextWrapPos();

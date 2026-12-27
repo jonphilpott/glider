@@ -8,6 +8,7 @@
 
 #include "app.hpp"
 #include "inspector.hpp"
+#include "drawing.hpp"
 #include "notebook.hpp"
 #include "syntax.hpp"
 #include "theme.hpp"
@@ -1143,6 +1144,146 @@ static void test_letters_line_up() {
     ImGui::DestroyContext();
 }
 
+// Drawings, as values.
+static void test_drawing() {
+    Document d("library");
+    Patch& p = *d.root;
+    auto run = [&](const std::string& code) { return d.evaluate(p, code); };
+    // The shapes that some commands record.
+    auto shapes = [&](const std::string& commands) {
+        Entry e = run("(draw (lambda (w h) " + commands + "))");
+        if (!e.error.empty()) std::printf("  %s\n", e.error.c_str());
+        return e.value && e.value->drawing() ? (*e.value->drawing())->shapes : std::vector<Shape>();
+    };
+    // Where a shape's first point goes, after its transform.
+    auto lands = [](const Shape& s, float x, float y) {
+        const float* m = s.matrix;
+        return std::hypot(m[0] * s.n[0] + m[2] * s.n[1] + m[4] - x, m[1] * s.n[0] + m[3] * s.n[1] + m[5] - y) < 1e-3f;
+    };
+
+    // 1. The result is a drawing, and says so.
+    Entry e = run("(draw 120 80 (lambda (w h) (line 0 0 w h) (circle 10 10 10)))");
+    CHECK(e.error.empty() && e.value && e.value->drawing());
+    CHECK(e.result == "#<drawing 120x80, 2 shapes>");
+    CHECK((*e.value->drawing())->width == 120 && (*e.value->drawing())->shapes[0].n[3] == 80);
+
+    // 2. Transforms work inside one another, and push and pop put everything back.
+    auto s = shapes("(translate 10 20) (push) (rotate (deg 90)) (scale 2) (fill ink) (point 5 0) (pop) (point 5 0)"
+                    "(scale 2 -1) (point 5 3) (reset-matrix) (point 5 0)");
+    CHECK(s.size() == 4 && lands(s[0], 10, 30) && lands(s[1], 15, 20) && lands(s[2], 20, 17) && lands(s[3], 5, 0));
+    CHECK(s.size() == 4 && s[0].fill == 1 && s[1].fill == 0);
+
+    // 3. Points can be numbers, lists, pairs or vectors.
+    s = shapes("(line 1 2 3 4) (line '(1 2) '(3 4)) (line '(1 . 2) #(3 4)) (polyline '((1 2) (3 . 4)))"
+               "(begin-shape) (vertex 1 2) (vertex '(3 4)) (end-shape)");
+    CHECK(s.size() == 5);
+    for (const Shape& one : s) CHECK((one.kind == Shape::Line && one.n == std::vector<float>{1, 2, 3, 4}));
+
+    // 4. Colours.
+    s = shapes("(fill 1 0 0) (stroke (hsv 1/3 1 1)) (point 0 0) (fill (rgb 0 0 1 0.5)) (point 0 0) (fill (hsv 7.5 1 1)) (no-stroke) (point 0 0)");
+    CHECK(s.size() == 3 && s[0].fill == 0x1FF0000FFLL && s[0].stroke == 0x100FF00FFLL);
+    CHECK(s.size() == 3 && s[1].fill == 0x10000FF80LL && s[2].fill == 0x100FFFFFFLL && s[2].stroke == 0);
+
+    // 5. A curve passes through its points: every sixth number starts one.
+    s = shapes("(curve '((0 0) (10 20) (30 5))) (curve '((0 0) (10 20) (30 5)) #t)");
+    CHECK(s.size() == 2 && s[0].n.size() == 14 && s[0].n[6] == 10 && s[0].n[7] == 20 && s[0].n[12] == 30);
+    CHECK(s.size() == 2 && s[1].kind == Shape::ClosedCurve && s[1].n.size() == 20 && s[1].n[18] == 0);
+
+    // 6. One drawing inside another moves with it, and leaves the outer pen alone.
+    s = shapes("(define little (draw 10 10 (lambda (w h) (translate 1 1) (fill grey) (point 0 0))))"
+               "(translate 100 0) (scale 2) (stamp little 5 5) (point 0 0)");
+    CHECK(s.size() == 2 && lands(s[0], 112, 12) && s[0].fill == 2 && lands(s[1], 100, 0) && s[1].fill == 0);
+
+    // 7. Mistakes say what to do about them.
+    CHECK(has(run("(circle 10 10 10)").error, "(draw (lambda (w h) (circle"));
+    CHECK(has(run("(rotate 1)").error, "to draw on"));
+    CHECK(has(run("(draw (lambda (w h) (circle 1 2)))").error, "(circle x y radius)"));
+    CHECK(has(run("(draw (lambda (w h) (pop)))").error, "no push"));
+    CHECK(has(run("(draw (lambda (w h) (fill 7)))").error, "needs a colour"));
+    CHECK(has(run("(draw (lambda (w h) (begin-shape)))").error, "end-shape"));
+    CHECK(has(run("(draw 5)").error, "lambda"));
+    CHECK(has(run("(draw (lambda (w h) (let loop () (point 0 0) (loop))))").error, "200000"));
+    CHECK(has(run("(circle 1 1 1)").error, "to draw on"));  // none of those left a pen behind
+
+    // 8. Down a wire, through a Scheme box, and into a view.
+    NotebookBox* n = put_notebook(d);
+    Box* k = p.add(d.make_box("kaleidoscope"));
+    Box* v = put(p, "view");
+    CHECK(p.connect({n->id, 0, k->id, port_key("picture")}));
+    CHECK(p.connect({k->id, port_key("pattern"), v->id, 0}));
+    d.changed(p);
+    d.step(0);
+    n->type("(draw (lambda (w h) (point 10 0) (line 0 0 5 5)))");
+    for (int i = 1; i < 4; ++i) d.step(i * 0.1);
+    const Value* shown = v->input(0);
+    CHECK(shown && shown->drawing() && (*shown->drawing())->shapes.size() == 12);  // six copies of two
+    if (shown && shown->drawing()) CHECK(lands((*shown->drawing())->shapes[0], 160, 150));
+    // Or sent explicitly.
+    n->type("(emit out (draw 50 60 (lambda (w h) (stamp (draw (lambda (w h) (point 1 1)))))))");
+    for (int i = 4; i < 7; ++i) d.step(i * 0.1);
+    CHECK(v->input(0)->drawing() && (*v->input(0)->drawing())->shapes.size() == 6);
+
+    // 9. Painting. Nothing may upset ImGui, however silly.
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(900, 900);
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+    // Paint it, and return the area it covered, not counting edges softened by a pixel.
+    auto paint = [&](const std::string& commands, float zoom = 1) {
+        ImVec4 box(1e9f, 1e9f, -1e9f, -1e9f);
+        Entry e = run("(draw (lambda (w h) " + commands + "))");
+        CHECK(e.error.empty());
+        for (int i = 0; i < 2 && e.value; ++i) {
+            io.DeltaTime = 1 / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(900, 900));
+            ImGui::Begin("drawing", nullptr, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoTitleBar);
+            ImDrawList* list = ImGui::GetWindowDrawList();
+            int first = list->VtxBuffer.Size;
+            paint_drawing(**e.value->drawing(), ImVec2(100, 100), zoom);
+            box = ImVec4(1e9f, 1e9f, -1e9f, -1e9f);
+            for (int k = first; k < list->VtxBuffer.Size; ++k) {
+                ImVec2 c = list->VtxBuffer[k].pos;
+                CHECK(std::isfinite(c.x) && std::isfinite(c.y));
+                box = ImVec4(std::min(box.x, c.x), std::min(box.y, c.y), std::max(box.z, c.x), std::max(box.w, c.y));
+            }
+            ImGui::End();
+            ImGui::Render();
+        }
+        return box;
+    };
+    auto covers = [](ImVec4 b, float x, float y, float x2, float y2) {
+        bool good = std::fabs(b.x - x) < 2.1f && std::fabs(b.y - y) < 2.1f && std::fabs(b.z - x2) < 2.1f && std::fabs(b.w - y2) < 2.1f;
+        if (!good) std::printf("  covered %g %g to %g %g\n", b.x, b.y, b.z, b.w);
+        return good;
+    };
+    CHECK(covers(paint("(fill ink) (circle 50 60 20)"), 130, 140, 170, 180));
+    CHECK(covers(paint("(fill ink) (circle 50 60 20)", 2), 160, 180, 240, 260));
+    CHECK(covers(paint("(fill ink) (ellipse 50 50 30 10)"), 120, 140, 180, 160));
+    CHECK(covers(paint("(translate 50 50) (rotate (deg 90)) (rect 0 0 40 10)"), 140, 150, 150, 190));
+    CHECK(covers(paint("(scale -1 1) (fill ink) (rect -40 10 20 30)"), 120, 110, 140, 140));
+    CHECK(covers(paint("(rounded-rect 10 10 80 40 15)"), 110, 110, 190, 150));
+    CHECK(covers(paint("(regular-polygon 50 50 20 4)"), 130, 130, 170, 170));
+    CHECK(covers(paint("(arc 50 50 20 0 (deg 90))"), 150, 150, 170, 170));
+    CHECK(covers(paint("(curve '((10 10) (20 20) (30 30)))"), 110, 110, 130, 130));
+    CHECK(covers(paint("(draw-grid (make-grid 4 4 1) 20 30 40 40)"), 120, 130, 160, 170));
+    CHECK(covers(paint("(background paper)"), 100, 100, 300, 300));
+    // Text turned on its side runs downwards, and `right` ends where it's told to.
+    ImVec4 across = paint("(text \"glider\" 100 100)"), down = paint("(translate 100 100) (rotate (deg 90)) (text \"glider\" 0 0)");
+    CHECK(across.z - across.x > across.w - across.y && down.w - down.y > down.z - down.x);
+    CHECK(paint("(text-align 'right) (text \"glider\" 100 100)").z <= 201);
+    // Silly things.
+    paint("(circle 0 0 0) (circle 5 5 -5) (rect 9 9 -5 -5) (polygon '()) (polyline '((1 1))) (polygon '((1 1) (1 1) (1 1))) (curve '())"
+          "(scale 0) (circle 1 1 1) (text \"x\" 1 1)");
+    paint("(fill ink) (circle (/ 1. 0.) 0 5) (circle 0 0 1e30) (line 0 0 (sqrt 1e300) 5) (translate (- (/ 0. 0.)) 0) (circle 5 5 5)");
+    paint("(fill ink) (stroke-weight 9) (polygon '((0 0) (50 50) (0 50) (50 0))) (stroke-weight -3) (line 0 0 9 9) (text \"\" 0 0) (text \"a\\nb\" 0 0 1000)");
+    paint("(fill ink) (let ((many (map (lambda (i) (list (* 90 (cos (* i 0.01))) (* 90 (sin (* i 0.013))))) (iota 30000)))) (polyline many) (polygon many))");
+    paint("(do ((i 0 (+ i 1))) ((= i 20000)) (line 0 i i 0))");
+    ImGui::DestroyContext();
+}
+
 static void test_interface() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1724,6 +1865,7 @@ int main() {
     test_notebook_cells();
     test_any_value();
     test_panel();
+    test_drawing();
     test_letters_line_up();
     test_interface();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);

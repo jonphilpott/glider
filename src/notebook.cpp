@@ -597,7 +597,7 @@ bool NotebookBox::draw_cells(float width, float zoom) {
             }
             if (draw_controls(c, inner, zoom)) c.wanted = fire = true;
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
-            draw_answer(c.entry, zoom, c.ran != c.entry.source);
+            draw_answer(c.entry, inner, zoom, c.ran != c.entry.source);
             ImGui::PopTextWrapPos();
             ImGui::PopFont();
         }

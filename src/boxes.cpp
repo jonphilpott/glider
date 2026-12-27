@@ -5,6 +5,7 @@
 #include <random>
 
 #include "box.hpp"
+#include "drawing.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
@@ -236,21 +237,24 @@ struct ViewBox : Box {
         resizable = true;
     }
     bool draw_face(float zoom) override {
-        return draw_sized(*this, zoom, 200, tall, [&](float width) {
-            const Value* v = input(0);
+        const Value* v = input(0);
+        // Words scroll once there are a few lines, but half a drawing is no use to anyone.
+        return draw_sized(*this, zoom, v && v->drawing() ? 600 : 200, tall, [&](float width) {
             if (!v) {
                 ImGui::TextDisabled("nothing yet");
                 return false;
             }
             float picture = zoom;
-            if (auto* g = v->grid(); g && num("height") > 0 && (*g)->width > 0 && (*g)->height > 0) {
-                // Make a picture as large as will fit. draw_value makes the longer side
-                // 160 pixels at a zoom of 1, so work out the zoom that we need. Half a
-                // pixel less keeps rounding from making it "too tall", and scrolling.
-                const float w = (float)(*g)->width, h = (float)(*g)->height;
+            if (num("height") > 0) {
+                // Make a picture as large as will fit. Half a pixel less than the room there
+                // is keeps rounding from making it "too tall", and scrolling.
                 const float room = (float)std::clamp(num("height"), min_box_height, max_box_height) * zoom -
                                    ImGui::GetStyle().ItemSpacing.y - 0.5f;
-                picture = std::max(1.0f, std::min(width / w, room / h) * std::max(w, h)) / 160;
+                auto fit = [&](float w, float h) { return w > 0 && h > 0 ? std::max(0.01f, std::min(width / w, room / h)) : zoom; };
+                // draw_value makes the longer side of a grid 160 pixels at a zoom of 1.
+                if (auto* g = v->grid())
+                    picture = fit((float)(*g)->width, (float)(*g)->height) * std::max((*g)->width, (*g)->height) / 160;
+                if (auto* d = v->drawing()) picture = fit((*d)->width, (*d)->height);
             }
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
             draw_value(*v, picture, width);
@@ -402,6 +406,7 @@ std::string brief(const Value& v) {
     if (auto* s = v.text()) return "\"" + (s->size() > 60 ? s->substr(0, 60) + "..." : *s) + "\"";
     if (auto* l = v.list()) return "list of " + std::to_string((*l)->size());
     if (auto* g = v.grid()) return std::to_string((*g)->width) + "x" + std::to_string((*g)->height) + " grid";
+    if (auto* d = v.drawing()) return std::to_string((int)(*d)->width) + "x" + std::to_string((int)(*d)->height) + " drawing";
     return thing_text(**v.thing());
 }
 
@@ -426,6 +431,15 @@ void draw_value(const Value& v, float zoom, float width) {
         draw->AddRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), theme().line);
         draw_grid(grid, origin, size.x, size.y);
         ImGui::Dummy(size);  // tell ImGui how much room the picture took
+    } else if (auto* d = v.drawing()) {
+        const Drawing& drawing = **d;
+        if (drawing.width <= 0 || drawing.height <= 0) return;
+        // Its natural size, unless there isn't room.
+        const float scale = std::min(zoom, width / drawing.width);
+        const ImVec2 at = ImGui::GetCursorScreenPos(), size(drawing.width * scale, drawing.height * scale);
+        ImGui::GetWindowDrawList()->AddRect(at, ImVec2(at.x + size.x, at.y + size.y), theme().line);
+        ImGui::Dummy(size);
+        if (ImGui::IsItemVisible()) paint_drawing(drawing, at, scale);
     } else if (auto* t = v.thing()) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::TextUnformatted(thing_text(**t).c_str());

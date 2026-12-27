@@ -9,6 +9,7 @@ boxes you write yourself in a few lines of Scheme.
     make
     ./glider patches/life.glider     # Life and a sequencer, playing notes
     ./glider patches/notebook.glider # tune an automaton from a notebook
+    ./glider patches/drawing.glider  # shapes, and a kaleidoscope
     ./glider patches/demo.glider
     make test
 
@@ -133,8 +134,8 @@ the last working version carries on.
   holding the latest value (`#f` if nothing has arrived and there's no start value).
 - `(out name type)`: an output. Add `event` or `value` on the end to declare which it
   sends (see below); otherwise it follows whatever ran the box.
-- Types: `any`, `bang`, `number`, `text`, `list`, `grid`. Use `any` for everything else,
-  such as procedures.
+- Types: `any`, `bang`, `number`, `text`, `list`, `grid`, `drawing`. Use `any` for
+  everything else, such as procedures.
 - `(setting name start-value)`: a number or text, editable on the box and saved with
   the patch. Add `hidden` to save it without showing it.
 - `(state name start-value)`: a private variable. It survives edits to the file, but
@@ -159,11 +160,42 @@ Every name must be different: an input and an output can't both be `cells`.
 - Grids: `(make-grid w h)`, `(grid-build w h (lambda (x y) ...))`, `(grid-ref g x y)`,
   `(grid-set! g x y v)`, `(neighbours g x y)` (sum of the eight around it),
   `grid-width`, `grid-height`, `grid-cells`. Cells are 0 to 255 and edges wrap round.
-- Drawing: `line`, `rect`, `circle` (centre and radius), `(text "hi" x y)`,
-  `(draw-grid g x y w h)`, `fill`, `no-fill`, `stroke`, `no-stroke`, with the colours
-  `ink`, `grey` and `paper`.
+- Drawing: see below.
 - `(clamp value low high)`, and everything in Guile, including its list library
   (SRFI-1) and pattern matching. `(display x)` prints to the terminal.
+
+**Drawing**
+
+In the style of Processing, phosphor and luaplot. Try `patches/drawing.glider`.
+
+```scheme
+(draw 300 300
+  (lambda (w h)
+    (translate (/ w 2) (/ h 2))
+    (rotate (deg 45))
+    (fill (hsv 0.6 0.5 1))
+    (rect -50 -50 100 100)))
+```
+
+A drawing is a value like any other. In a notebook it appears under the cell, and it can
+go down a wire: a `view` shows it, or another box can `stamp` it into a drawing of its own
+(see `library/kaleidoscope.scm`). The size is 200 by 200 if you leave it out. `(face ...)`
+in a Scheme box uses the same commands, without the `draw`.
+
+- Moving about: `push`, `pop`, `translate`, `rotate`, `scale`, `reset-matrix`. `push`
+  remembers the colours and line thickness as well.
+- Shapes: `point`, `line`, `rect`, `rounded-rect`, `circle`, `ellipse`, `arc`,
+  `polyline`, `polygon`, `regular-polygon`, `bezier`, `quad-bezier`, `curve`, and
+  `begin-shape`, `vertex`, `end-shape`. Anywhere that takes x and y also takes a point,
+  such as `'(10 20)`.
+- Also: `(text "hi" x y [size])`, `text-size`, `text-align`, `(draw-grid g x y w h)`,
+  `(stamp drawing [x y])`.
+- Colours: `fill`, `no-fill`, `stroke`, `no-stroke`, `stroke-weight`, `background`. A
+  colour is `ink`, `grey` or `paper`, which follow dark mode, or `(rgb r g b [a])` or
+  `(hsv h s v [a])`, with every part from 0 to 1.
+- Helpers: `lerp`, `remap`, `dist`, `clamp`, `pi`, `tau`.
+- **Angles are in radians**, as in Processing, phosphor and Scheme's own `sin`. luaplot's
+  are in degrees: use `(rotate (deg 45))`.
 
 **Good to know**
 
@@ -223,7 +255,7 @@ Every name must be different: an input and an output can't both be `cells`.
 4. Notebooks, sticky notes, the listener panel, self-documentation (done)
 5. Proper sound, built from the DSP parts in the partials library. A `signal` wire type
    carries audio, separately from `any`, and Scheme never runs on the audio thread.
-6. Drawing (below)
+6. Drawing (the commands are done; the rest is below)
 7. Whatever takes our fancy (camera, MIDI)
 
 We began with s7 and changed to Guile 3.0: it was four times faster at Life written in
@@ -231,32 +263,12 @@ plain Scheme, and s7 couldn't interrupt some endless loops.
 
 ### Drawing
 
-A Processing-style API, in the spirit of phosphor and luaplot. `(face ...)` already has
-the first few commands. The central idea:
-**a drawing is a value that travels down a wire.** A Scheme box records shapes
-instead of painting straight to the screen:
+The commands are done (see "Drawing" above). Still to come:
 
-```scheme
-(draw
-  (lambda (w h)
-    (push)
-    (translate (/ w 2) (/ h 2))
-    (rotate angle)
-    (no-fill)
-    (circle 0 0 40)
-    (pop)))
-```
-
-- The same recording can be a box's own face, feed a box that rotates or repeats
-  it, or be saved as SVG (and later go to the plotter). So custom faces and
-  drawing are one API, not two.
-- Short names, close to luaplot's: `line`, `polyline`, `rect`, `circle`,
-  `ellipse`, `bezier`, `text`, `fill`, `stroke`, `push`, `pop`, `translate`,
-  `rotate`, `scale`.
-- Ink on paper by default, so it follows dark mode, but any colour is allowed.
-- It is a value, not an event: only the latest drawing matters.
-- Trails and feedback need remembered pixels, which a list of shapes can't give.
-  That will be a separate canvas box. Shaders are a further step.
+- Saving a drawing as SVG, and later sending it to the plotter.
+- Trails and feedback need remembered pixels, which a list of shapes can't give. That
+  will be a separate canvas box. Shaders are a further step.
+- Noise and flow fields, as in luaplot.
 
 ## Outside code
 

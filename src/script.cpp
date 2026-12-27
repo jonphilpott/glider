@@ -6,6 +6,8 @@
 // itself and returns them as data, and Scheme never calls back into C++.
 #include "script.hpp"
 
+#include "drawing.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -172,6 +174,7 @@ SCM to_scheme(const Value& v) {
         if (!grid.cells.empty()) std::copy(grid.cells.begin(), grid.cells.end(), (uint8_t*)SCM_BYTEVECTOR_CONTENTS(cells));
         return scm_vector(scm_list_3(scm_from_int(grid.width), scm_from_int(grid.height), cells));
     }
+    if (auto* d = v.drawing()) return (*d)->original.get();
     if (auto* t = v.thing()) return (*t)->it.get();
     return bang_symbol();
 }
@@ -184,6 +187,7 @@ Value from_scheme(SCM s) {
         for (; scm_is_pair(s); s = scm_cdr(s)) list->push_back(from_scheme(scm_car(s)));
         return ListPtr(std::move(list));
     }
+    if (scm_is_vector(s) && scm_c_vector_length(s) == 4) return read_drawing(s);
     if (scm_is_vector(s)) {
         auto grid = std::make_shared<Grid>();
         grid->width = scm_to_int(scm_c_vector_ref(s, 0));
@@ -209,6 +213,7 @@ std::string thing_text(const Thing& t) {
 bool same_value(const Value& a, const Value& b) {
     if (a.list() && b.list()) return *a.list() == *b.list();
     if (a.grid() && b.grid()) return *a.grid() == *b.grid();
+    if (a.drawing() && b.drawing()) return *a.drawing() == *b.drawing();
     if (a.thing() && b.thing()) return *a.thing() == *b.thing();
     return same_setting(a, b) || (a.is_bang() && b.is_bang());
 }
@@ -228,6 +233,7 @@ static Type type_called(const std::string& name) {
     if (name == "text") return Type::Text;
     if (name == "list") return Type::List;
     if (name == "grid") return Type::Grid;
+    if (name == "drawing") return Type::Drawing;
     return Type::Any;
 }
 
@@ -525,45 +531,15 @@ void ScriptBox::record_face() {
     }
     if (scm_is_true(item(result, 0))) error = from_scheme_text(item(result, 0));
     if (scm_is_true(item(result, 1))) halted = true;
-    // A daft size would upset the canvas.
-    face_width = (float)std::clamp(scm_to_double(item(result, 2)), 0.0, 4000.0);
-    face_height = (float)std::clamp(scm_to_double(item(result, 3)), 0.0, 4000.0);
-    shapes.clear();
-    for (SCM l = item(result, 4); scm_is_pair(l); l = scm_cdr(l)) {
-        SCM s = scm_car(l);
-        auto f = [&](int n) { return (float)scm_to_double(item(s, n)); };
-        shapes.push_back({scm_to_int(item(s, 0)), f(1), f(2), f(3), f(4), scm_to_int(item(s, 5)),
-                          scm_to_int(item(s, 6)), from_scheme(item(s, 7))});
-    }
+    face = read_drawing(item(result, 2));
 }
 
-static ImU32 colour(int n) { return n == 1 ? theme().ink : n == 2 ? theme().ink3 : theme().paper; }
-
 void ScriptBox::paint_face(float zoom) {
-    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (!face) return;
     ImVec2 at = ImGui::GetCursorScreenPos();
-    ImVec2 size(std::max(1.0f, face_width * zoom), std::max(1.0f, face_height * zoom));
-    auto place = [&](float x, float y) { return ImVec2(at.x + x * zoom, at.y + y * zoom); };
-
-    // 1. Play back the recording, not letting it spill over the edges. (One extra
-    //    pixel, so that an outline drawn right at the edge survives.)
-    draw->PushClipRect(ImVec2(at.x - 1, at.y - 1), ImVec2(at.x + size.x + 1, at.y + size.y + 1), true);
-    for (const Shape& s : shapes) {
-        ImVec2 p = place(s.a, s.b);
-        if (s.kind == 0 && s.stroke) draw->AddLine(p, place(s.c, s.d), colour(s.stroke));
-        if (s.kind == 1) {
-            ImVec2 q = place(s.a + s.c, s.b + s.d);
-            if (s.fill) draw->AddRectFilled(p, q, colour(s.fill));
-            if (s.stroke) draw->AddRect(p, q, colour(s.stroke));
-        }
-        if (s.kind == 2) {
-            if (s.fill) draw->AddCircleFilled(p, s.c * zoom, colour(s.fill));
-            if (s.stroke) draw->AddCircle(p, s.c * zoom, colour(s.stroke));
-        }
-        if (s.kind == 3 && s.extra.text()) draw->AddText(p, colour(s.fill ? s.fill : 1), s.extra.text()->c_str());
-        if (s.kind == 4 && s.extra.grid()) draw_grid(**s.extra.grid(), p, s.c * zoom, s.d * zoom);
-    }
-    draw->PopClipRect();
+    ImVec2 size(std::max(1.0f, face->width * zoom), std::max(1.0f, face->height * zoom));
+    // 1. Play back the recording.
+    paint_drawing(*face, at, zoom);
 
     // 2. Without mouse handlers, leave the face as somewhere to drag the box by.
     if (!script->has_mouse) {

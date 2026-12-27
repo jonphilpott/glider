@@ -40,7 +40,7 @@ std::string draw_transcript(Transcript& t, float width, float height, float zoom
 
 // An entry's answer: what it printed, then its result or what went wrong. Click it to
 // look inside. `faded` is for answers that are out of date.
-void draw_answer(const Entry& e, float zoom, bool faded);
+void draw_answer(const Entry& e, float width, float zoom, bool faded);
 
 // Are all the brackets closed? If not, Enter should start a new line instead.
 bool brackets_closed(const std::string& text);
