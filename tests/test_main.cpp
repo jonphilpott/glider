@@ -8,6 +8,7 @@
 
 #include "app.hpp"
 #include "inspector.hpp"
+#include "notebook.hpp"
 #include "theme.hpp"
 #include "imgui_internal.h"  // lets the test ask what the mouse is over
 
@@ -697,23 +698,23 @@ static void test_brackets() {
     CHECK(brackets_closed("(list #\\( \"(\" \"\\\"(\") ; ("));
 }
 
-static ListenerBox* put_listener(Document& d) { return static_cast<ListenerBox*>(d.root->add(d.make_box("listener"))); }
+static NotebookBox* put_notebook(Document& d) { return static_cast<NotebookBox*>(d.root->add(d.make_box("notebook"))); }
 
-static void test_listener_box() {
+static void test_notebook() {
     Document d("library");
     Patch& p = *d.root;
     Box* n = put(p, "number");
-    ListenerBox* a = put_listener(d);
-    ListenerBox* b = put_listener(d);
+    NotebookBox* a = put_notebook(d);
+    NotebookBox* b = put_notebook(d);
     auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
     p.connect({n->id, 0, a->id, 0});
     p.connect({a->id, 0, r->id, 0});
     d.changed(p);
     double now = 0;
-    auto type = [&](ListenerBox* l, const char* line) -> Entry {
+    auto type = [&](NotebookBox* l, const char* line) -> Entry {
         l->type(line);
         d.step(now += 0.1);
-        return l->page.entries.back();
+        return l->cells.back().entry;
     };
     *n->setting("value") = 7.0;
     n->fire = true;
@@ -751,8 +752,6 @@ static void test_listener_box() {
     CHECK((r->got == Numbers{60, 64, 67}));
 
     // A live line runs on every arrival; (when ...) lets some through.
-    a->type("(when (even? in) (double in))");
-    d.step(now += 0.1);
     a->settings[0].value = "((\"(define (double x) (* 2 x))\" \"\") (\"(when (even? in) (double in))\" live))";
     a->fire = true;
     d.step(now += 0.1);
@@ -776,7 +775,8 @@ static void test_listener_box() {
     Document e("library");
     CHECK(e.open("build/listener.glider"));
     CHECK(!e.dirty && e.code_waiting());
-    auto* again = static_cast<ListenerBox*>(e.root->find(a->id));
+    CHECK(slurp("build/listener.glider").find("(box " + std::to_string(a->id) + " \"notebook\"") != std::string::npos);
+    auto* again = static_cast<NotebookBox*>(e.root->find(a->id));
     for (int i = 0; i < 5; ++i) e.step(i * 0.1);
     CHECK(again->last_out.empty() && again->asleep());
     e.allow_code();
@@ -804,11 +804,150 @@ static void test_listener_box() {
     CHECK(e.open("patches/life.glider") && !e.code_waiting());
 }
 
+static void test_notebook_cells() {
+    Document d("library");
+    Patch& p = *d.root;
+    Box* n = put(p, "number");
+    NotebookBox* b = put_notebook(d);
+    auto* r = static_cast<Recorder*>(p.add(std::make_unique<Recorder>()));
+    p.connect({n->id, 0, b->id, 0});
+    p.connect({b->id, 0, r->id, 0});
+    double now = 0;
+    auto step = [&] { d.step(now += 0.1); };
+    auto type = [&](const char* code) -> Cell& {
+        b->type(code);
+        step();
+        return b->cells.back();
+    };
+    auto live = [&](size_t i) {
+        b->cells[i].entry.live = true;
+        b->cells[i].wanted = b->fire = true;
+        step();
+    };
+    auto number = [&](size_t i) { auto& v = b->cells[i].entry.value; return v && v->number() ? *v->number() : -999; };
+    auto move = [&](size_t i, double to) {  // as the mouse does
+        b->cells[i].positions = {to};
+        b->cells[i].wanted = b->fire = true;
+        step();
+    };
+    d.changed(p);
+    step();
+
+    // 0: a slider. 1: something defined with it. 2: uses that. 3: unrelated. 4: not live.
+    CHECK(type("(define speed (slider 1 20 5))").controls.size() == 1);
+    type("(define (twice) (* 2 speed))");
+    type("(twice)");
+    type("(+ 100 1)");
+    type("(* 3 speed)");
+    CHECK(number(2) == 10 && number(4) == 15);
+    live(2);
+    live(3);
+    r->got.clear();
+    move(0, 7.4);  // whole numbers, as 1 and 20 are
+    CHECK(b->cells[0].controls[0].position == 7);
+    CHECK(number(2) == 14);           // through the definition in between
+    CHECK(number(4) == 15);           // not live, so it waits to be asked
+    CHECK((r->got == Numbers{14}));   // and the unrelated live cell stayed quiet
+    // Changing any cell by hand has the same effect.
+    b->cells[1].entry.source = "(define (twice) (* 20 speed))";
+    b->cells[1].wanted = b->fire = true;
+    step();
+    CHECK(number(2) == 140);
+
+    // The other controls, and a cell that redraws itself.
+    CHECK(type("(choice '(a \"b\" 5) 1)").entry.result == "\"b\"");
+    move(5, 2);
+    CHECK(number(5) == 5 && b->cells[5].controls[0].labels.size() == 3);
+    CHECK(type("(toggle)").entry.result == "#f");
+    move(6, 1);
+    CHECK(b->cells[6].entry.result == "#t");
+    CHECK(type("(let ((x (slider 0 1)) (y (slider 0 100 50 25))) (list x y))").controls.size() == 2);
+    b->cells[7].positions = {0.25, 60};
+    b->cells[7].wanted = b->fire = true;
+    step();
+    CHECK(b->cells[7].entry.result == "(0.25 50)");
+    // If moving a slider breaks the cell, the slider is still there to move back.
+    CHECK(type("(let ((n (slider 0 20 5)) (m (slider 1 2))) (vector-ref (make-vector 10 0) n))").controls.size() == 2);
+    b->cells[8].positions = {15, 1};
+    b->cells[8].wanted = b->fire = true;
+    step();
+    CHECK(!b->cells[8].entry.error.empty() && b->cells[8].controls.size() == 2);
+    CHECK(!type("(do ((i 0 (+ i 1))) ((= i 99)) (slider 0 1))").entry.error.empty());
+    b->cells.pop_back();
+    b->cells.pop_back();
+
+    // A live definition, driven by the input.
+    type("(define doubled (* 2 in))");
+    type("(+ 1 doubled)");
+    live(8);
+    live(9);
+    *n->setting("value") = 21.0;
+    n->fire = true;
+    step();
+    step();
+    CHECK(number(9) == 43);
+    b->cells[8].entry.live = b->cells[9].entry.live = false;
+
+    // Undo puts a slider back, and what depends on it.
+    d.changed(p);
+    d.checkpoint();
+    move(0, 3);
+    CHECK(number(2) == 60);
+    d.changed(p);
+    d.checkpoint();
+    CHECK(d.undo());
+    step();
+    step();
+    b = static_cast<NotebookBox*>(d.root->find(b->id));
+    CHECK(b->cells[0].controls[0].position == 7 && number(2) == 140);
+
+    // Save and open: sliders keep their positions and everything works once allowed.
+    CHECK(d.save("build/notebook.glider"));
+    Document e("library");
+    CHECK(e.open("build/notebook.glider") && e.code_waiting());
+    auto* again = static_cast<NotebookBox*>(e.root->find(b->id));
+    e.step(0);
+    CHECK(again->cells.size() == b->cells.size() && again->cells[0].controls.empty());
+    CHECK(again->cells[4].entry.result == "15" && !again->cells[4].entry.value);  // the old answer, as text
+    e.allow_code();
+    e.step(0.1);
+    CHECK(again->cells[0].controls.size() == 1 && again->cells[0].controls[0].position == 7);
+    CHECK(again->cells[2].entry.value && *again->cells[2].entry.value->number() == 140);
+    CHECK(!again->cells[4].entry.value);  // an ordinary cell isn't run by opening
+
+    // "Run all" forgets what is no longer on the page, and stops at the first problem.
+    type("(define ghost 1)");
+    type("ghost");
+    type("(+ 1 1)");
+    CHECK(b->cells.back().entry.result == "2");
+    b->cells.erase(b->cells.end() - 3);  // delete the definition, but its value lingers
+    b->cells[b->cells.size() - 2].wanted = b->fire = true;
+    step();
+    CHECK(b->cells[b->cells.size() - 2].entry.result == "1");
+    b->run_all();
+    step();
+    CHECK(has(b->cells[b->cells.size() - 2].entry.error, "ghost"));
+
+    // Endless live cells are switched off.
+    type("(let loop () (loop))");
+    live(b->cells.size() - 1);
+    CHECK(!b->cells.back().entry.live && has(b->cells.back().entry.error, "too long"));
+
+    // The panel can't have controls. Notes never ask for permission.
+    CHECK(has(d.evaluate(*d.root, "(slider 1 2)").error, "notebook"));
+    Document f("library");
+    Box* note = f.root->add(f.make_box("note"));
+    CHECK(note->inputs.empty());
+    *note->setting("cells") = "((text \"# Remember the *milk*\"))";
+    f.changed(*f.root);
+    CHECK(f.save("build/note.glider") && f.open("build/note.glider") && !f.code_waiting());
+}
+
 // Send a rule down a wire: anything Scheme has can travel.
 static void test_any_value() {
     Document d("library");
     Patch& p = *d.root;
-    ListenerBox* l = put_listener(d);
+    NotebookBox* l = put_notebook(d);
     Box* life = put(d, "life");
     Box* button = put(p, "button");
     Box* view = put(p, "view");
@@ -819,6 +958,7 @@ static void test_any_value() {
     d.step(0);
     l->type("(lambda (alive n) 1)");
     d.step(0.1);
+    CHECK(l->cells.back().entry.result == "#<procedure (alive n)>");
     CHECK(view->input(0) && view->input(0)->thing() && has(brief(*view->input(0)), "procedure"));
     button->fire = true;
     d.step(0.2);
@@ -1090,24 +1230,43 @@ static void test_interface() {
         chord(ImGuiKey_0);
         CHECK(ui_scale() == 1);
 
-        // A long answer in a listener box scrolls instead of stretching the box. Only
-        // Ctrl and the wheel zoom.
+        // A long answer in a notebook scrolls instead of stretching the box. Only Ctrl
+        // and the wheel zoom.
+        auto window = [&](const char* name) -> ImGuiWindow* {
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && std::string(w->Name).find(name) != std::string::npos) return w;
+            return nullptr;
+        };
+        auto enter = [&] {
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            frame();
+            frame();
+        };
+        auto type = [&](const char* text) { io.AddInputCharactersUTF8(text); frame(); };
+        auto shift_enter = [&] {
+            io.AddKeyEvent(ImGuiMod_Shift, true);
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            frame();
+            frame();
+        };
         {
             app.select_tab(0);
-            auto* l = static_cast<ListenerBox*>(app.doc.root->add(app.doc.make_box("listener")));
+            auto* l = static_cast<NotebookBox*>(app.doc.root->add(app.doc.make_box("notebook")));
             l->x = 20;
             l->y = 330;
             app.doc.changed(*app.doc.root);
             l->type("(help)");
             for (int i = 0; i < 6; ++i) frame();
-            CHECK(l->page.height > 1000);
-            ImGuiWindow* page = nullptr;
-            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
-                if (w->Active && std::string(w->Name).find("/entries") != std::string::npos) page = w;
-            CHECK(page && page->Size.y == 200);
+            ImGuiWindow* page = window("/cells");
+            CHECK(page && page->Size.y == 320);
             if (page) {
-                CHECK(page->Scroll.y < 30);  // we read it from the start
                 float size = page->Size.y;
+                page->Scroll.y = 0;
                 move(ImVec2(page->Pos.x + 100, page->Pos.y + 100));
                 io.AddMouseWheelEvent(0, -3);
                 for (int i = 0; i < 10; ++i) frame();
@@ -1118,15 +1277,60 @@ static void test_interface() {
                 for (int i = 0; i < 4; ++i) frame();
                 io.AddKeyEvent(ImGuiMod_Ctrl, false);
                 frame();
-                CHECK(std::fabs(page->Size.y - 220) < 1.5f);  // zoomed in by a tenth
+                CHECK(std::fabs(page->Size.y - 352) < 1.5f);  // zoomed in by a tenth
                 CHECK(std::fabs(page->Scroll.y - at_rest) < 1);
             }
-            app.doc.root->remove(l->id);
-            app.doc.changed(*app.doc.root);  // before the next frame, or the engine would run a dead box
             io.AddKeyEvent(ImGuiMod_Ctrl, true);
             io.AddMouseWheelEvent(0, -1);  // zoom back out
             for (int i = 0; i < 4; ++i) frame();
             io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            frame();
+
+            // Open it as a page, and write in it with the keyboard.
+            l->cells.clear();
+            *l->setting("cells") = "((text \"# Title\\n\\nSome **bold** words, *slanted* ones, `code`,\\n- a list\\n1. a number\\n> quote\\n```\\n(code)\\n```\\n---\\n2 * 3 ** 4\"))";
+            app.doc.changed(*app.doc.root);
+            wait();
+            ImVec2 title(origin.x + 40 + 20 + 15, origin.y + 40 + 330 + 12);
+            move(title);
+            for (int i = 0; i < 2; ++i) { press(0, true); press(0, false); }
+            wait();
+            page = window("/page");
+            CHECK(page != nullptr);
+            CHECK(l->cells.size() == 2 && l->cells[0].text);  // an empty cell is waiting
+            if (page) {
+                // Click in the empty cell: look for it down the page.
+                float x = page->Pos.x + page->Size.x / 2;
+                for (float y = page->Pos.y + 100; y < page->Pos.y + 640 && !io.WantTextInput; y += 8) {
+                    if (l->cells[0].editing) break;
+                    ImGui::GetCurrentContext()->HoveredWindow = nullptr;
+                    move(ImVec2(x, y));
+                    ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow;
+                    if (!w || std::string(w->Name).find("##source") == std::string::npos) continue;
+                    press(0, true);
+                    press(0, false);
+                }
+                CHECK(io.WantTextInput);
+                type("(define (f x)");
+                enter();                  // stays in the cell, and indents
+                type("(* x x))");
+                shift_enter();            // runs it and goes to the next cell
+                CHECK(l->cells[1].entry.source == "(define (f x)\n  (* x x))");
+                type("(f 9)");
+                shift_enter();
+                frame();
+                CHECK(l->cells.size() == 4 && l->cells[2].entry.result == "81");
+                type("(list (slider 1 20) (toggle) (choice '(a b)) (show 'clock-1))");
+                shift_enter();
+                frame();
+                CHECK(l->cells[3].controls.size() == 4 && l->cells[3].entry.error.empty());
+                CHECK(app.doc.dirty);
+            }
+            app.doc.root->remove(l->id);
+            app.doc.changed(*app.doc.root);  // before the next frame, or the engine would run a dead box
+            app.select_tab(0);
+            for (int i = 0; i < 4; ++i) frame();
+            CHECK(!window("/page"));  // its tab has gone too
 
             // A view scrolls too. Elsewhere, the wheel moves the canvas: up and down,
             // or sideways with Shift.
@@ -1170,14 +1374,6 @@ static void test_interface() {
         }
 
         // Open the panel, type a line, and press Enter. An unfinished line doesn't run.
-        auto enter = [&] {
-            io.AddKeyEvent(ImGuiKey_Enter, true);
-            frame();
-            io.AddKeyEvent(ImGuiKey_Enter, false);
-            frame();
-            frame();
-        };
-        auto type = [&](const char* text) { io.AddInputCharactersUTF8(text); frame(); };
         size_t count = app.doc.root->boxes.size();
         chord(ImGuiKey_L);
         frame();
@@ -1228,7 +1424,8 @@ int main() {
     test_names();
     test_everything_is_documented();
     test_brackets();
-    test_listener_box();
+    test_notebook();
+    test_notebook_cells();
     test_any_value();
     test_panel();
     test_interface();

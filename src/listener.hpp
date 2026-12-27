@@ -1,10 +1,10 @@
 // listener.hpp - typing Scheme while a patch runs.
 //
-// The Scheme half is scheme/listener.scm. A listener box and the listener panel share
-// everything here except where they run their lines (see also commands.cpp).
+// The Scheme half is scheme/listener.scm. This file has the listener panel's page, and
+// what it shares with notebooks (notebook.cpp). commands.cpp runs the panel's lines.
 #pragma once
 
-#include <deque>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,7 +14,7 @@
 // One thing that was typed, and what came of it.
 struct Entry {
     std::string source;
-    bool live = false;     // run again whenever an input arrives (boxes only)
+    bool live = false;     // run again whenever an input arrives (notebooks only)
     std::string printed;   // from (display ...)
     std::string result;    // the answer as text
     std::string error;
@@ -34,55 +34,29 @@ struct Transcript {
     int jump = 0;          // for this many more frames, scroll to the newest
 };
 
-// What the user asked for this frame.
-struct Asked {
-    std::string line;      // something to run, or ""
-    int toggle_live = -1;  // which entry's live mark was clicked, or -1
-};
 // Draw it all. Entries taller than `most` scroll, and the line being typed stays put
-// underneath. `in_box` adds the live marks.
-Asked draw_transcript(Transcript& t, float width, float most, float zoom, bool in_box);
+// underneath. Returns a line to run, or "".
+std::string draw_transcript(Transcript& t, float width, float most, float zoom);
 
+// An entry's answer: what it printed, then its result or what went wrong. Click it to
+// look inside. `faded` is for answers that are out of date.
+void draw_answer(const Entry& e, float zoom, bool faded);
+
+// How many brackets are still open at the end of this text? (Counting unfinished text in
+// quotes as one.) It's below 0 if there are too many closing ones.
+int open_brackets(const std::string& text);
 // Are all the brackets closed? If not, Enter should start a new line instead.
 bool brackets_closed(const std::string& text);
 
 // Run Scheme text, or a prepared procedure, and fill in `entry`. Whatever it sent
-// with (emit out ...) is added to `sent`, and patch changes to `changes`.
+// with (emit out ...) is added to `sent`, and patch changes to `changes`. `positions` are
+// for its controls, or SCM_BOOL_F if it can't have any.
 struct Outcome {
     bool stopped = false;      // it took too long
     std::vector<Value> sent;
     SCM changes = SCM_EOL;     // only valid while this is a local variable, as that is
                                // where the garbage collector looks
+    SCM controls = SCM_EOL;    // sliders and so on; the same goes for this
 };
-Outcome run_scheme(const Kept& session, SCM code, const Value* arriving, double time, SCM world, int limit, Entry& entry);
-
-class ListenerBox : public Box {
-public:
-    ListenerBox();
-    void process(Context& ctx) override;
-    void wake(Context& ctx) override;
-    bool draw_face(float zoom) override;
-
-    // A saved patch can contain code. It must not run just because the file was
-    // opened, so a listener stays asleep until the document lets it start.
-    bool asleep() const;
-    void rouse();
-    void clear_history();
-    void type(const std::string& line);  // as if the user had typed it
-
-    Transcript page;
-
-private:
-    Kept session;           // our private Scheme names
-    Kept live_code;         // the live entry, compiled
-    std::deque<std::string> waiting;
-    std::string written;    // the "history" setting as we last read or wrote it
-    bool awake = false, rousing = false, relive = false;
-    bool changed = false;   // we altered our setting, so the patch needs saving
-
-    void read_history();
-    void write_history();
-    void run(Context& ctx, SCM code, Entry& entry, bool quietly);
-    void prepare_live();
-    void run_live(Context& ctx);
-};
+Outcome run_scheme(const Kept& session, SCM code, const Value* arriving, double time, SCM world, SCM positions,
+                   int limit, Entry& entry);

@@ -4,6 +4,7 @@
 
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
+#include "notebook.hpp"
 #include "theme.hpp"
 
 // Anything that would throw work away goes through here first.
@@ -43,14 +44,21 @@ void App::save_as() {
     ask_path = true;
 }
 
-void App::open_tab(std::vector<int> route) {
+// The notebook a tab is showing, or nullptr if it's an ordinary canvas.
+static NotebookBox* notebook_of(Patch& root, const View& view) {
+    Patch* p = view.page ? follow(root, view.route) : nullptr;
+    return p ? dynamic_cast<NotebookBox*>(p->find(view.page)) : nullptr;
+}
+
+void App::open_tab(std::vector<int> route, int page) {
     for (size_t i = 0; i < views.size(); ++i)
-        if (views[i].route == route) {
+        if (views[i].route == route && views[i].page == page) {
             select = (int)i;
             return;
         }
     View v;
     v.route = std::move(route);
+    v.page = page;
     views.push_back(v);
     select = (int)views.size() - 1;
 }
@@ -94,11 +102,11 @@ void App::draw_panel() {
     ImVec2 room = ImGui::GetContentRegionAvail();
     int lines = 1 + (int)std::count(panel.typed.begin(), panel.typed.end(), '\n');
     float typing = ImGui::GetTextLineHeight() * std::min(lines, 20) + 16 * ui_scale();
-    Asked asked = draw_transcript(panel, room.x - 8 * ui_scale(), std::max(20.0f, room.y - typing), ui_scale(), false);
+    std::string line = draw_transcript(panel, room.x - 8 * ui_scale(), std::max(20.0f, room.y - typing), ui_scale());
     ImGui::EndChild();
 
-    if (asked.line.empty()) return;
-    if (Patch* p = follow(*doc.root, views[current].route)) panel.entries.push_back(doc.evaluate(*p, asked.line));
+    if (line.empty()) return;
+    if (Patch* p = follow(*doc.root, views[current].route)) panel.entries.push_back(doc.evaluate(*p, line));
 }
 
 // The top bar: mark, serif title, pill buttons, the file name, and an ink rule.
@@ -198,7 +206,7 @@ void App::frame(double now) {
     // --- tabs ---
     // Close tabs whose patch box has gone (deleted, or a different file opened).
     for (size_t i = views.size(); i-- > 1;)
-        if (!follow(*doc.root, views[i].route)) views.erase(views.begin() + i);
+        if (!follow(*doc.root, views[i].route) || (views[i].page && !notebook_of(*doc.root, views[i]))) views.erase(views.begin() + i);
 
     int opened = 0;
     std::vector<int> opened_from;
@@ -210,15 +218,28 @@ void App::frame(double now) {
             for (size_t n = 0; n < view.route.size(); ++n) label += " / " + std::to_string(view.route[n]);
             if (Patch* p = follow(*doc.root, view.route))
                 if (p->owner && !p->owner->library.empty()) label += " " + p->owner->library;
+            NotebookBox* notebook = notebook_of(*doc.root, view);
+            if (notebook) label = notebook->name;
             // The part after ### is the tab's identity, so renaming is harmless.
             label += "###tab";
             for (int id : view.route) label += "." + std::to_string(id);
+            if (view.page) label += "/" + std::to_string(view.page);
 
             bool keep = true;
             ImGuiTabItemFlags flags = select == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(label.c_str(), i == 0 ? nullptr : &keep, flags)) {
                 current = (int)i;
-                if (Patch* p = follow(*doc.root, view.route)) {
+                Patch* p = follow(*doc.root, view.route);
+                if (p && notebook) {
+                    ImGui::PushID(view.page);  // so each page remembers its own scrolling
+                    ImGui::BeginChild("page", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0));
+                    if (notebook->draw_page()) {
+                        notebook->fire = true;
+                        doc.changed(*p);
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopID();
+                } else if (p) {
                     ImGui::BeginChild("canvas", ImVec2(0, show_panel ? -panel_height * ui_scale() : 0), ImGuiChildFlags_None,
                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
                     opened = draw_canvas(doc, *p, view);
@@ -235,8 +256,14 @@ void App::frame(double now) {
     }
     if (show_panel) draw_panel();
     if (opened) {
-        opened_from.push_back(opened);
-        open_tab(opened_from);
+        // A notebook opens as a page; a patch box as another canvas.
+        Patch* p = follow(*doc.root, opened_from);
+        if (p && dynamic_cast<NotebookBox*>(p->find(opened))) {
+            open_tab(opened_from, opened);
+        } else {
+            opened_from.push_back(opened);
+            open_tab(opened_from);
+        }
     }
 
     // --- dialogs ---

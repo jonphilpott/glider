@@ -36,7 +36,7 @@ private:
     void draw_header();
     void save();
     void save_as();
-    void open_tab(std::vector<int> route);
+    void open_tab(std::vector<int> route, int page = 0);
 
     // The listener panel along the bottom.
     bool show_panel = false;

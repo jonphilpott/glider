@@ -47,7 +47,7 @@ void Document::step(double now) {
     if (scripts.refresh()) reload_scripts();
     if (stale) {
         engine.rebuild(*root);
-        if (code_allowed) rouse_listeners();  // any that are new
+        if (code_allowed) rouse_notebooks();  // any that are new
         stale = false;
     }
     last_time = now;
@@ -226,6 +226,9 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
         } else if (kind == "box") {
             int id = (int)as_number(item(entry, 1));
             std::string type = as_text(item(entry, 2));
+            // Notebooks began as "listener" boxes, which called their setting "history".
+            const bool old_listener = type == "listener";
+            if (old_listener) type = "notebook";
             std::unique_ptr<Box> box = make_box(type);
             MissingBox* mystery = nullptr;
             if (!box) {
@@ -251,6 +254,7 @@ std::unique_ptr<Patch> Document::read_patch(SCM form, const std::set<std::string
                     mystery->extras += " " + as_source(detail);  // keep it word for word
                 } else if (what == "set") {
                     std::string name = as_text(item(detail, 1));
+                    if (old_listener && name == "history") name = "cells";
                     SCM v = item(detail, 2);
                     Value value = scm_is_string(v) ? Value(as_text(v)) : Value(as_number(v));
                     if (Value* existing = box->setting(name)) *existing = value;
@@ -488,6 +492,7 @@ static void keep_state(Patch& old, Patch& fresh) {
                 previous->x = slot->x;
                 previous->y = slot->y;
                 previous->name = slot->name;
+                previous->home = slot->home;
                 // If a setting is now different, the box must act on it, just as
                 // if the user had typed it here. Otherwise it would SHOW the new
                 // value while still sending the old one.

@@ -7,7 +7,7 @@
 #include "box.hpp"
 #include "imgui.h"
 #include "imgui_stdlib.h"
-#include "listener.hpp"
+#include "notebook.hpp"
 #include "patch.hpp"
 #include "theme.hpp"
 
@@ -195,7 +195,7 @@ struct NoiseBox : Box {
 };
 
 struct ViewBox : Box {
-    float height = 0;  // how tall the contents were when last drawn
+    float height = 0;  // how tall the contents were when last drawn, before zooming
     ViewBox() {
         about = "Shows whatever arrives.";
         add_input("show", Type::Any, "anything at all");
@@ -208,7 +208,7 @@ struct ViewBox : Box {
         }
         // Anything tall scrolls, rather than stretching the box down the canvas. While
         // it fits, it's drawn directly, so the box can still be dragged by it.
-        const bool scrolls = height > 200 * zoom;
+        const bool scrolls = height > 200;
         if (scrolls) {
             ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * zoom);
             ImGui::BeginChild("shown", ImVec2(274 * zoom, 200 * zoom));
@@ -217,7 +217,7 @@ struct ViewBox : Box {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 260 * zoom);
         draw_value(*v, zoom);
         ImGui::PopTextWrapPos();
-        height = ImGui::GetCursorPosY() - top;
+        height = (ImGui::GetCursorPosY() - top) / zoom;
         if (scrolls) {
             ImGui::EndChild();
             ImGui::PopStyleVar();
@@ -311,7 +311,7 @@ static const std::pair<const char*, std::unique_ptr<Box> (*)()> registry[] = {
     {"counter", create<CounterBox>}, {"add", create<AddBox>},     {"noise", create<NoiseBox>},
     {"view", create<ViewBox>},     {"patch", create<PatchBox>},   {"in", create<InBox>},
     {"out", create<OutBox>},       {"param", create<ParamBox>},   {"beep", create<BeepBox>},
-    {"listener", create<ListenerBox>},
+    {"notebook", create<NotebookBox>}, {"note", create<NoteBox>},
 };
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {

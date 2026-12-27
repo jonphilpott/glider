@@ -13,6 +13,7 @@
 // (pointing at memory that has been freed).
 struct View {
     std::vector<int> route;
+    int page = 0;  // a notebook box in that patch, if this tab shows its page
     ImVec2 pan{40, 40};
     float zoom = 1.0f;
 
@@ -37,5 +38,5 @@ struct View {
 Patch* follow(Patch& root, const std::vector<int>& route);
 
 // Draw the canvas into the current ImGui window. If the user asks to open a
-// patch box, its id is returned; otherwise 0.
+// patch box or a notebook, its id is returned; otherwise 0.
 int draw_canvas(Document& doc, Patch& patch, View& view);

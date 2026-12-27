@@ -49,6 +49,7 @@ Box* Patch::add(std::unique_ptr<Box> box) {
     if (!valid_box_name(box->name) || find_named(box->name)) box->name = free_name(*this, *box);
     next_id = std::max(next_id, box->id + 1);
     if (auto* pb = dynamic_cast<PatchBox*>(box.get())) pb->parent = this;
+    box->home = this;
     boxes.push_back(std::move(box));
     return boxes.back().get();
 }

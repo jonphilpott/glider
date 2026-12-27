@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "document.hpp"
+#include "notebook.hpp"
 
 // ------------------------------------------------- 1. describing the patch ---
 // The shapes are explained in listener.scm, under "the patch, as we see it".
@@ -165,7 +166,8 @@ Entry Document::evaluate(Patch& where, const std::string& source) {
     if (!panel_session) panel_session = Kept(scm_call_0(listener_procedure("glider-session")));
 
     const int limit = 5000;  // more patient than with boxes, as this happens only once
-    Outcome out = run_scheme(panel_session, to_scheme_text(source), nullptr, last_time, describe_patch(where), limit, entry);
+    Outcome out = run_scheme(panel_session, to_scheme_text(source), nullptr, last_time, describe_patch(where), SCM_BOOL_F, limit,
+                             entry);
     if (!entry.error.empty() || !scm_is_pair(out.changes)) return entry;
 
     Snapshot before = snapshot();
@@ -186,31 +188,31 @@ Entry Document::evaluate(Patch& where, const std::string& source) {
     return entry;
 }
 
-// ----------------------------------------------- permission to run listeners ---
+// ----------------------------------------------- permission to run notebooks ---
 
-static void find_listeners(Patch& p, std::vector<ListenerBox*>& out) {
+static void find_notebooks(Patch& p, std::vector<NotebookBox*>& out) {
     for (auto& b : p.boxes) {
-        if (auto* l = dynamic_cast<ListenerBox*>(b.get())) out.push_back(l);
-        if (Patch* inside = b->inner()) find_listeners(*inside, out);
+        if (auto* l = dynamic_cast<NotebookBox*>(b.get())) out.push_back(l);
+        if (Patch* inside = b->inner()) find_notebooks(*inside, out);
     }
 }
 
 bool Document::code_waiting() {
     if (code_allowed) return false;
-    std::vector<ListenerBox*> all;
-    find_listeners(*root, all);
-    return std::any_of(all.begin(), all.end(), [](ListenerBox* l) { return l->asleep(); });
+    std::vector<NotebookBox*> all;
+    find_notebooks(*root, all);
+    return std::any_of(all.begin(), all.end(), [](NotebookBox* l) { return l->asleep(); });
 }
 
 void Document::allow_code() {
     code_allowed = true;
-    rouse_listeners();
+    rouse_notebooks();
 }
 
-void Document::rouse_listeners() {
-    std::vector<ListenerBox*> all;
-    find_listeners(*root, all);
-    for (ListenerBox* l : all) l->rouse();
+void Document::rouse_notebooks() {
+    std::vector<NotebookBox*> all;
+    find_notebooks(*root, all);
+    for (NotebookBox* l : all) l->rouse();
 }
 
 // ----------------------------------------------------- what boxes are there? ---

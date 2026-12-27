@@ -16,6 +16,7 @@
 
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
+#include "notebook.hpp"
 #include "theme.hpp"
 
 namespace {
@@ -181,6 +182,14 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
             }
+        // Notebooks show their names, as a desk covered in things all called "notebook"
+        // is no use to anyone.
+        if (dynamic_cast<NotebookBox*>(&box) && !box.outputs.empty()) {
+            ImGui::SameLine();
+            ImGui::PushFont(fonts().italic, size);
+            ImGui::TextDisabled("%s", box.name.c_str());
+            ImGui::PopFont();
+        }
         bool face_changed = box.draw_face(z);
         if (auto* pb = dynamic_cast<PatchBox*>(&box)) {
             // Settings that came from "param" boxes inside.
@@ -377,7 +386,9 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !on_widget && !port_hit) {
         Box* b = patch.find(box_hit);
         auto* pb = dynamic_cast<PatchBox*>(b);
-        if (pb && pb->missing.empty()) {
+        // A notebook opens only by its title, as its text is for editing.
+        bool title = b && mouse.y < rects[b->id].min.y + 28 * z;
+        if ((pb && pb->missing.empty()) || (title && dynamic_cast<NotebookBox*>(b))) {
             open_request = b->id;
         } else if (!box_hit && !wire_under_mouse) {
             view.popup_at = to_patch(mouse);
@@ -489,8 +500,10 @@ int draw_canvas(Document& doc, Patch& patch, View& view) {
                     ImGui::PopID();
                 }
             ImGui::Separator();
-            if (auto* listener = dynamic_cast<ListenerBox*>(b))
-                if (ImGui::Selectable("clear")) listener->clear_history();
+            if (auto* notebook = dynamic_cast<NotebookBox*>(b)) {
+                if (ImGui::Selectable("open")) open_request = b->id;
+                if (ImGui::Selectable("run all")) notebook->run_all();
+            }
             if (auto* pb = dynamic_cast<PatchBox*>(b)) {
                 if (pb->missing.empty() && ImGui::Selectable("open")) open_request = pb->id;
                 if (pb->library.empty()) {

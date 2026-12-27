@@ -73,6 +73,7 @@ public:
     std::string name;        // e.g. "clock-1", unique within its patch. Wires use the
                              // id, so a box can be renamed freely.
     float x = 0, y = 0;      // position on the canvas
+    Patch* home = nullptr;   // the patch we're in
 
     std::string about;       // what this kind of box does. Not saved: it describes the
                              // type, so it comes from the code.

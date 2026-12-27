@@ -54,7 +54,7 @@ public:
     Entry evaluate(Patch& where, const std::string& source);
 
     // ---- code inside patches (commands.cpp) ----
-    // A patch file can hold Scheme, inside its listener boxes. Just opening a file
+    // A patch file can hold Scheme, inside its notebooks. Just opening a file
     // must never run it, so those boxes wait until the user says so.
     bool code_waiting();
     void allow_code();
@@ -87,14 +87,14 @@ private:
     double last_time = 0;
 
     Kept panel_session;        // the names defined in the listener panel
-    bool code_allowed = true;  // may listener boxes run?
+    bool code_allowed = true;  // may notebooks run?
     struct Sending {
         Patch* patch;
         int box, key;
         Value value;
     };
     void apply(Patch& where, SCM change, std::vector<Sending>& sendings);
-    void rouse_listeners();
+    void rouse_notebooks();
     void introduce_boxes();
 
     // Library patches in use, by name: our version, and what is on the disk.

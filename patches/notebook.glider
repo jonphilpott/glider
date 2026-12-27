@@ -1,0 +1,10 @@
+(patch
+  (box 1 "clock" (at 0 0) (name "clock-1") (set "seconds" 0.1) (set "running" 1))
+  (box 2 "notebook" (at 240 0) (name "tuning") (set "cells" "((text \"# Tuning an automaton\\n\\nLife is **born** on 3 neighbours and **survives** on 2 or 3. What about other numbers? Move the sliders: the rule goes down the wire to `life-1` straight away.\") (code \"(define born (slider 1 8 3 1))\" \"\" 3) (code \"(define fewest (slider 0 8 2 1))\" \"\" 2) (code \"(define most (slider 0 8 3 1))\" \"\" 3) (live \"(lambda (alive n)\\n  (if (= alive 1)\\n    (if (<= fewest n most) 1 0)\\n    (if (= n born) 1 0)))\" \"\") (code \"(show 'view-1)\" \"\" #t) (text \"Things to try:\\n\\n- born 3, survives on 1 to 5 makes a *maze*\\n- born 2, with fewest above most, is all sparks\\n\\nIf everything dies, change `size` on the life box to stir it up.\"))") (set "width" 340))
+  (box 3 "life" (at 0 420) (name "life-1") (set "size" 64))
+  (box 4 "view" (at 0 540) (name "view-1"))
+  (box 5 "notebook" (at 640 0) (name "rings") (set "cells" "((text \"## Rings\\n\\nA grid drawn by the page itself.\") (code \"(define wide (slider 2 40 9))\" \"\" 9) (live \"(grid-build 80 80\\n  (lambda (x y)\\n    (let ((far (sqrt (+ (expt (- x 40) 2)\\n                        (expt (- y 40) 2)))))\\n      (if (< (floor-remainder far wide)\\n             (/ wide 2))\\n        1 0))))\" \"\"))") (set "width" 340))
+  (box 6 "note" (at 640 420) (name "note-1") (set "cells" "((text \"### Sticky note\\n\\nDouble-click the title of **tuning** to open it as a page.\\n\\nShift+Enter runs a cell. Ctrl+L opens the panel.\"))") (set "width" 240))
+  (wire 1 0 3 "go")
+  (wire 2 0 3 "rule")
+  (wire 3 "cells" 4 0))
