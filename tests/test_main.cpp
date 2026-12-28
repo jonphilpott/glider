@@ -13,6 +13,7 @@
 #include "audio.hpp"
 #include "inspector.hpp"
 #include "drawing.hpp"
+#include "emacs.hpp"
 #include "help.hpp"
 #include "images.hpp"
 #include "markdown.hpp"
@@ -1215,6 +1216,34 @@ static void test_syntax() {
     Syntax u = read_syntax(t);
     CHECK(bracket_beside(u, t, 0) == 0 && bracket_beside(u, t, 1) == 0 && bracket_beside(u, t, 2) == 2);
     CHECK(bracket_beside(u, t, 3) == 2 && bracket_beside(u, t, 6) == 5 && bracket_beside(u, "", 0) == -1);
+}
+
+static void test_emacs() {
+    const std::string words = "make-grid (\xc3\xa9t\xc3\xa9)";
+    CHECK(word_after(words, 0) == 4 && word_after(words, 4) == 9 && word_after(words, 9) == 16 && word_after(words, 16) == 17);
+    CHECK(word_before(words, 17) == 11 && word_before(words, 11) == 5 && word_before(words, 5) == 0 && word_before(words, 0) == 0);
+
+    const std::string s = "(f '(a b) \"x) \\\" y\") ; (c\n  #(1 2) #\\( z";
+    const int quote = (int)s.find('\''), text = (int)s.find('"'), comment = (int)s.find(';'), hash = (int)s.find("#("),
+              letter = (int)s.find("#\\");
+    CHECK(expression_after(s, 0) == comment - 1);             // the whole of the first line
+    CHECK(expression_after(s, 1) == 2);                        // f
+    CHECK(expression_after(s, 2) == text - 1);                 // '(a b)
+    CHECK(expression_after(s, text) == comment - 2);           // text, with a bracket and a quote in it
+    CHECK(expression_after(s, comment - 2) == comment - 2);    // nothing more inside these
+    CHECK(expression_after(s, comment - 1) == hash + 6);       // over the comment, to #(1 2)
+    CHECK(expression_after(s, hash + 6) == letter + 3);        // #\( isn't a bracket
+    CHECK(expression_after(s, letter + 3) == (int)s.size() && expression_after(s, (int)s.size()) == (int)s.size());
+    CHECK(expression_before(s, (int)s.size()) == letter + 4 && expression_before(s, letter + 4) == letter);
+    CHECK(expression_before(s, letter) == hash && expression_before(s, hash) == 0);
+    CHECK(expression_before(s, comment - 2) == text && expression_before(s, text) == quote);
+    CHECK(expression_before(s, 1) == 1);                       // nothing earlier inside these
+    // Half-typed things mustn't upset it.
+    for (const char* odd : {"", "(", ")", "'", "#", "#\\", "\"", "\"\\", "(]", "' )", ",@", "#|", "#;"})
+        for (int i = 0; i <= (int)std::strlen(odd); ++i) {
+            const int after = expression_after(odd, i), before = expression_before(odd, i);
+            CHECK(after >= i && after <= (int)std::strlen(odd) && before >= 0 && before <= i);
+        }
 }
 
 static NotebookBox* put_notebook(Document& d) { return static_cast<NotebookBox*>(d.root->add(d.make_box("notebook"))); }
@@ -3627,6 +3656,137 @@ static void test_interface() {
             CHECK(l->cells[3].editing);
             key(ImGuiKey_Escape);
 
+            // Emacs's keys. A * shows where the cursor is.
+            {
+                ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+                auto old_get = platform.Platform_GetClipboardTextFn;
+                auto old_set = platform.Platform_SetClipboardTextFn;
+                static std::string copied;
+                copied.clear();
+                platform.Platform_GetClipboardTextFn = [](ImGuiContext*) -> const char* { return copied.c_str(); };
+                platform.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* words) { copied = words; };
+                const std::string keep = l->str("cells");
+                auto start_with = [&](const std::string& cells) {
+                    if (io.WantTextInput) key(ImGuiKey_Escape);
+                    *l->setting("cells") = cells;
+                    l->restored();
+                    app.doc.changed(*app.doc.root);
+                    wait();
+                    io.AddMousePosEvent(5, 5);
+                    io.AddMouseButtonEvent(0, true); frame(); io.AddMouseButtonEvent(0, false); frame();
+                    key(ImGuiKey_DownArrow);
+                    CHECK(io.WantTextInput);
+                };
+                enum { ctrl = 1, alt = 2, shift = 4 };
+                auto hit = [&](int mods, ImGuiKey k) {
+                    auto hold = [&](bool down) {
+                        if (mods & ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, down);
+                        if (mods & alt) io.AddKeyEvent(ImGuiMod_Alt, down);
+                        if (mods & shift) io.AddKeyEvent(ImGuiMod_Shift, down);
+                    };
+                    hold(true);
+                    io.AddKeyEvent(k, true);
+                    // Some desktops send the letter as well.
+                    if ((mods & alt) && k >= ImGuiKey_A && k <= ImGuiKey_Z) io.AddInputCharacter('a' + (k - ImGuiKey_A));
+                    frame(); frame();
+                    io.AddKeyEvent(k, false);
+                    hold(false);
+                    frame(); frame();
+                };
+                auto state = [&] { return ImGui::GetInputTextState(ImGui::GetActiveID()); };
+                auto look = [&] {
+                    std::string s = state() ? state()->GetText() : "nothing";
+                    return state() ? s.insert(state()->GetCursorPos(), "*") : s;
+                };
+                auto chosen = [&]() -> std::string {
+                    if (!state() || !state()->HasSelection()) return "";
+                    const int a = state()->GetSelectionStart(), b = state()->GetSelectionEnd();
+                    return std::string(state()->GetText()).substr(std::min(a, b), std::abs(a - b));
+                };
+                const size_t pages = app.doc.root->boxes.size();
+                const bool was_dark = is_dark();
+                start_with("((code \"(let ((x 1))\\n  (+ x \\\"\303\251\\\"))\\nend\" \"\") (code \"next\" \"\"))");
+                CHECK(look() == "*(let ((x 1))\n  (+ x \"\303\251\"))\nend");
+
+                // Moving. None of these are the field's or Glider's idea of the same key.
+                hit(ctrl, ImGuiKey_E); CHECK(look().find("1))*\n") != std::string::npos);
+                hit(ctrl, ImGuiKey_A); CHECK(look()[0] == '*' && chosen().empty());
+                hit(ctrl, ImGuiKey_F); hit(ctrl, ImGuiKey_F); CHECK(look().substr(0, 4) == "(l*e");
+                hit(ctrl, ImGuiKey_B); CHECK(look().substr(0, 4) == "(*le");
+                hit(alt, ImGuiKey_F); CHECK(look().substr(0, 6) == "(let* ");
+                hit(alt, ImGuiKey_B); CHECK(look().substr(0, 4) == "(*le");
+                hit(ctrl, ImGuiKey_N); CHECK(look().find("\n * (+") != std::string::npos || look().find("\n* ") != std::string::npos);
+                hit(ctrl, ImGuiKey_P); CHECK(look().substr(0, 4) == "(*le");
+                hit(alt | shift, ImGuiKey_Period); CHECK(look().substr(look().size() - 4) == "end*");
+                hit(ctrl, ImGuiKey_P); hit(ctrl, ImGuiKey_E);
+                for (int i = 0; i < 4; ++i) hit(ctrl, ImGuiKey_B);
+                CHECK(look().find("\"*\303\251\"") != std::string::npos);  // over both bytes of the accent
+                hit(alt | shift, ImGuiKey_Comma); CHECK(look()[0] == '*');
+                hit(ctrl | alt, ImGuiKey_F); CHECK(look().find("*\nend") != std::string::npos);
+                hit(ctrl | alt, ImGuiKey_B); CHECK(look()[0] == '*');
+                CHECK(app.doc.root->boxes.size() == pages && is_dark() == was_dark && look().size() == 31);
+
+                // Off the end, into the next cell, and pressing it again too soon does no harm.
+                hit(alt | shift, ImGuiKey_Period);
+                io.AddKeyEvent(ImGuiMod_Ctrl, true);
+                for (int i = 0; i < 4; ++i) { io.AddKeyEvent(ImGuiKey_N, true); frame(); io.AddKeyEvent(ImGuiKey_N, false); frame(); }
+                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                for (int i = 0; i < 4; ++i) frame();
+                CHECK(app.doc.root->boxes.size() == pages && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) && look() == "*");
+
+                // Cutting. Several in a row make one piece, whichever way they go.
+                start_with("((code \"one two\\nthree\\nfour (five six)\" \"\"))");
+                hit(ctrl, ImGuiKey_K); hit(ctrl, ImGuiKey_K);
+                CHECK(look() == "*three\nfour (five six)" && copied == "one two\n");
+                hit(alt, ImGuiKey_F);
+                hit(alt, ImGuiKey_Backspace);
+                CHECK(look() == "*\nfour (five six)" && copied == "three");
+                hit(alt, ImGuiKey_D);
+                CHECK(look() == "* (five six)" && copied == "three\nfour");
+                hit(ctrl | alt, ImGuiKey_K);
+                CHECK(look() == "*" && copied == "three\nfour (five six)");
+                // Putting it back, then trying the one before, and round again.
+                hit(ctrl, ImGuiKey_Y); CHECK(look() == "three\nfour (five six)*");
+                hit(alt, ImGuiKey_Y); CHECK(look() == "one two\n*");
+                hit(ctrl, ImGuiKey_Slash); CHECK(look().find("three") != std::string::npos);
+                hit(alt, ImGuiKey_Y); CHECK(look().find("three") != std::string::npos);  // too late now
+                copied = "from\r\nelsewhere";
+                hit(alt | shift, ImGuiKey_Comma);
+                hit(ctrl, ImGuiKey_Y); CHECK(look().substr(0, 16) == "from\nelsewhere*t");
+                hit(ctrl, ImGuiKey_A); hit(ctrl, ImGuiKey_D); CHECK(look().substr(0, 11) == "from\n*lsewh");
+                CHECK(l->cells[0].entry.source.substr(0, 10) == "from\nlsewh" && is_dark() == was_dark);
+
+                // Selecting, with our keys and with the arrows.
+                start_with("((code \"one two (three four) five\" \"\"))");
+                hit(ctrl, ImGuiKey_Space);
+                hit(alt, ImGuiKey_F); CHECK(chosen() == "one");
+                key(ImGuiKey_RightArrow); key(ImGuiKey_RightArrow); CHECK(chosen() == "one t");
+                key(ImGuiKey_LeftArrow); CHECK(chosen() == "one ");
+                hit(alt, ImGuiKey_W); CHECK(copied == "one " && chosen().empty() && look()[4] == '*');
+                key(ImGuiKey_RightArrow); CHECK(chosen().empty());
+                hit(ctrl, ImGuiKey_Space); hit(ctrl, ImGuiKey_E); hit(ctrl, ImGuiKey_G); CHECK(chosen().empty());
+                hit(ctrl, ImGuiKey_A);
+                hit(ctrl | alt, ImGuiKey_Space); hit(ctrl | alt, ImGuiKey_Space); hit(ctrl | alt, ImGuiKey_Space);
+                CHECK(chosen() == "one two (three four)");
+                hit(ctrl, ImGuiKey_W); CHECK(look() == "* five" && copied == "one two (three four)");
+                hit(ctrl, ImGuiKey_W); CHECK(look() == "* five");  // nothing selected, nothing cut
+                hit(alt, ImGuiKey_F); CHECK(look() == " five*" && chosen().empty());
+
+                // In text, brackets and quotes mean nothing. Afterwards, the keys are Glider's.
+                start_with("((text \"don't (stop\"))");
+                hit(ctrl | alt, ImGuiKey_F); CHECK(look() == "don*'t (stop");
+                key(ImGuiKey_Escape);
+                hit(ctrl, ImGuiKey_D); CHECK(is_dark() != was_dark);
+                hit(ctrl, ImGuiKey_D); CHECK(is_dark() == was_dark);
+
+                platform.Platform_GetClipboardTextFn = old_get;
+                platform.Platform_SetClipboardTextFn = old_set;
+                *l->setting("cells") = keep;
+                l->restored();
+                app.doc.changed(*app.doc.root);
+                wait();
+            }
+
             // The page follows the cursor. Text is taller once it's been turned from source
             // into headings, which used to push the cell below it out of sight.
             {
@@ -3828,6 +3988,11 @@ static void test_interface() {
         io.AddKeyEvent(ImGuiKey_UpArrow, false);
         frame();
         CHECK(app.panel_page().typed == app.panel_page().entries[0].source);
+        // So do Ctrl+N and Ctrl+P, as in Emacs.
+        chord(ImGuiKey_N);
+        CHECK(app.panel_page().typed.empty());
+        chord(ImGuiKey_P);
+        CHECK(app.panel_page().typed == app.panel_page().entries[0].source);
         enter();
         CHECK(app.doc.root->boxes.size() == count + 2);
         inspect("a list", ListPtr(std::make_shared<List>(List{1.0, "two", GridPtr(std::make_shared<Grid>())})));
@@ -3941,6 +4106,7 @@ int main(int argc, char** argv) {
         test_names();
         test_everything_is_documented();
         test_syntax();
+    test_emacs();
         test_notebook();
         test_notebook_cells();
         test_pages_as_boxes();

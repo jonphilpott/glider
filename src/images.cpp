@@ -172,7 +172,8 @@ bool png_size(const std::string& png, int& width, int& height) {
 
 std::string pasted_image() {
     const ImGuiIO& io = ImGui::GetIO();
-    if (!io.KeyCtrl || io.KeyShift || io.KeyAlt || !ImGui::IsKeyPressed(ImGuiKey_V, false)) return "";
+    if (!io.KeyCtrl || io.KeyShift || io.KeyAlt) return "";
+    if (!ImGui::IsKeyPressed(ImGuiKey_V, false) && !ImGui::IsKeyPressed(ImGuiKey_Y, false)) return "";  // Y as in Emacs
     // Some programs copy words and a picture of them. The words are what you'd want.
     const char* words = ImGui::GetClipboardText();
     if ((words && *words) || !desktop.copied_png || !files.keep) return "";

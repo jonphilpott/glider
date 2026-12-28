@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 
+#include "emacs.hpp"
 #include "help.hpp"
 #include "images.hpp"
 #include "imgui_stdlib.h"
@@ -437,8 +438,11 @@ void App::frame(double now) {
         else save_code(code);
     }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) start(Action::Open);
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal)) start(Action::New);
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal)) set_dark(!is_dark());
+    // While you're writing, these two mean what they do in Emacs. See emacs.cpp.
+    if (!emacs_writing()) {
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal)) start(Action::New);
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal)) set_dark(!is_dark());
+    }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_L, ImGuiInputFlags_RouteGlobal)) toggle_panel();
     // "+" is on the "=" key, so accept it with or without Shift.
     const ImGuiInputFlags repeat = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
@@ -451,7 +455,7 @@ void App::frame(double now) {
     if (bigger != 0) resize_interface(ui_scale() + bigger);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_0, ImGuiInputFlags_RouteGlobal)) resize_interface(1);
     // While typing, Ctrl+Z belongs to the text field.
-    if (!ImGui::GetIO().WantTextInput) {
+    if (!ImGui::GetIO().WantTextInput && !emacs_writing()) {
         const ImGuiInputFlags held = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, held)) doc.undo();
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, held)) doc.redo();

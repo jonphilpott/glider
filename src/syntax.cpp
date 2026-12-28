@@ -7,6 +7,7 @@
 
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
+#include "emacs.hpp"
 #include "help.hpp"
 #include "theme.hpp"
 
@@ -247,6 +248,8 @@ struct Watching {
 static int watch(ImGuiInputTextCallbackData* data) {
     auto& w = *static_cast<Watching*>(data->UserData);
     data->UserData = w.user_data;
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackCharFilter && emacs_stray(data->EventChar)) return 1;
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways) emacs_change(data);
     int result = w.callback(data);
     if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways) w.cursor = data->CursorPos;
     return result;
@@ -264,14 +267,17 @@ static int line_of(const std::string& text, float wrap, int cursor) {
     return on;
 }
 
-// Is an arrow key about to take the cursor out of this field? This must be asked before
+// Is an arrow key (or Ctrl+N or Ctrl+P) about to take the cursor out of this field? This must be asked before
 // the field deals with the key itself, since by then the cursor will have moved.
 static int going(const char* id, const std::string& text, float width) {
     const ImGuiIO& io = ImGui::GetIO();
     const ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetID(id));
     if (!state || ImGui::GetActiveID() != ImGui::GetID(id) || io.KeyShift || io.KeyAlt) return 0;
-    const int way = ImGui::IsKeyPressed(ImGuiKey_DownArrow) - ImGui::IsKeyPressed(ImGuiKey_UpArrow);
-    if (!way || io.KeyCtrl) return way;
+    if (emacs_selecting(ImGui::GetID(id))) return 0;  // a selection can't go beyond its cell
+    const int arrow = ImGui::IsKeyPressed(ImGuiKey_DownArrow) - ImGui::IsKeyPressed(ImGuiKey_UpArrow);
+    if (arrow && io.KeyCtrl) return arrow;
+    const int way = arrow ? arrow : emacs_line();
+    if (!way) return 0;
     const int on = line_of(text, wrap_width(width), state->GetCursorPos());
     const int last = count_lines(text, wrap_width(width)) - 1;
     return (way < 0 && on == 0) || (way > 0 && on == last) ? way : 0;
@@ -288,15 +294,26 @@ bool edit_field(const char* id, std::string& text, float width, float most, bool
     // Losing a page of writing to a stray key would be awful, so we get in first and stop
     // editing. The text is already safe, as it's updated with every key.
     if (ImGui::GetActiveID() == ImGui::GetID(id) && ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::ClearActiveID();
+    emacs_before(ImGui::GetID(id), scheme, leaving && *leaving);
     const float height = std::min(most, field_height(text, width, scheme));
     // The field rarely needs to scroll, so take back the room ImGui leaves for a scrollbar.
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, scheme ? ImVec4(0, 0, 0, 0) : ImGui::GetStyle().Colors[ImGuiCol_Text]);
     Watching w{callback, user_data};
+    // After Ctrl+Space, moving selects. For the ordinary arrow keys, that's what holding Shift
+    // does, so for the moment, tell the field that it's held.
+    ImGuiIO& io = ImGui::GetIO();
+    const bool shift = io.KeyShift;
+    if (emacs_selecting(ImGui::GetID(id)))
+        for (ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_Home,
+                             ImGuiKey_End, ImGuiKey_PageUp, ImGuiKey_PageDown})
+            if (ImGui::IsKeyPressed(key)) io.KeyShift = true;
     bool edited = ImGui::InputTextMultiline(id, &text, ImVec2(width, height),
                                             ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackAlways |
                                                 ImGuiInputTextFlags_WordWrap,
                                             watch, &w);
+    io.KeyShift = shift;
+    emacs_after(ImGui::GetID(id), edited);
     ImGui::PopStyleColor();
     if (edited) last_typed = ImGui::GetTime();
     if (cursor_y && w.cursor >= 0)

@@ -6,6 +6,7 @@
 
 #include "imgui.h"
 #include "imgui_stdlib.h"
+#include "emacs.hpp"
 #include "inspector.hpp"
 #include "syntax.hpp"
 #include "theme.hpp"
@@ -84,16 +85,16 @@ int typing(ImGuiInputTextCallbackData* data) {
         return 0;
     }
 
-    // 3. Up and down bring back earlier lines, unless you're moving around in
+    // 3. Up and down (or Ctrl+P and Ctrl+N) bring back earlier lines, unless you're moving around in
     //    something with several lines of its own.
     auto& entries = t.page.entries;
     auto recalled = [&] { return t.page.recall ? entries[entries.size() - t.page.recall].source : std::string(); };
     t.page.recall = std::min(t.page.recall, entries.size());
     bool free = text.find('\n') == std::string::npos || text == recalled();
-    if (free && ImGui::IsKeyPressed(ImGuiKey_UpArrow) && t.page.recall < entries.size()) {
+    if (free && (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || emacs_line() < 0) && t.page.recall < entries.size()) {
         ++t.page.recall;
         replace(recalled());
-    } else if (free && ImGui::IsKeyPressed(ImGuiKey_DownArrow) && t.page.recall > 0) {
+    } else if (free && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || emacs_line() > 0) && t.page.recall > 0) {
         --t.page.recall;
         replace(recalled());
     }

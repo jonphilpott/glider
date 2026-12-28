@@ -181,6 +181,7 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - **Right-click a notebook or note** on the canvas to choose its paper: white, yellow,
   green, pink or blue.
 - **Escape** stops editing, and keeps what you've written.
+- Many of Emacs's keys work too: see "Keys for writing" below.
 - Opening a document never runs the Scheme inside it until you press **Run**. Then
   definitions, live cells and cells with controls run, but the rest keep their old answers.
 
@@ -217,6 +218,41 @@ where a sequencer, a synth and an effect are all written on the canvas.
   sliders in the library, so each becomes a setting. Tick boxes and menus stay as they are now.
 - The other way round, **detach from library** turns a library box into a notebook, with its
   code in the document.
+
+## Keys for writing
+
+A useful few of Emacs's keys work in notebook cells, in library code and in the listener.
+
+**Moving**
+
+- **Ctrl+F**, **Ctrl+B**: forward or back a letter. **Alt+F**, **Alt+B**: a word.
+- **Ctrl+N**, **Ctrl+P**: next or previous line, and on into the next cell. In the listener,
+  later or earlier lines.
+- **Ctrl+A**, **Ctrl+E**: the start or end of the line.
+- **Alt+<**, **Alt+>**: the start or end of the cell.
+- **Ctrl+Alt+F**, **Ctrl+Alt+B**: over a whole expression, such as everything from a bracket
+  to its partner. In a text cell, these go by words.
+
+**Cutting and putting back**
+
+- **Ctrl+D**: delete a letter. This isn't kept, but everything below is.
+- **Ctrl+K**: cut to the end of the line, or if you're there already, join the next one on.
+- **Alt+D**, **Alt+Backspace**: cut the next or previous word.
+- **Ctrl+Alt+K**: cut the next expression.
+- **Ctrl+Y**: put back what you last cut or copied, here or in any other program.
+- **Alt+Y**, straight after Ctrl+Y: swap it for the one before, and so on.
+- Several cuts in a row are put back as one piece.
+
+**Selecting**
+
+- **Ctrl+Space**: from here on, moving selects. **Ctrl+G**: never mind.
+- **Ctrl+Alt+Space**: select the next expression. Press it again for one more.
+- **Ctrl+W**, **Alt+W**: cut or copy what's selected. As in most programs, typing replaces it.
+
+**Ctrl+/** is undo, as is Ctrl+Z. Redo is Ctrl+Shift+Z.
+
+While you're writing, Ctrl+A, Ctrl+N, Ctrl+D and Ctrl+Y do the above. Press Escape, and they're
+back to choosing every box, starting a new document, going dark, and redo.
 
 ## The listener panel
 
@@ -432,7 +468,7 @@ in a Scheme box uses the same commands, without the `draw`.
 4. `src/engine.cpp` - which box runs when: waves, events and time
 5. `scheme/glider.scm`, `src/script.cpp` - the two halves of Scheme boxes
 6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp`, `src/syntax.cpp` - typing
-   Scheme, and explaining things. `src/help.cpp` - the help line, pop-ups and window
+   Scheme, and explaining things. `src/emacs.cpp` - Emacs's keys. `src/help.cpp` - the help line, pop-ups and window
 7. `src/group.cpp` - groups: boxes made of boxes
 8. `src/document.cpp` - files, the library and undo
 9. `src/commands.cpp` - how the listener panel changes the canvas
