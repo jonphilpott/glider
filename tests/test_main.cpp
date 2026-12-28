@@ -50,6 +50,36 @@ struct Probe : Box {
     void process(Context&) override { ++runs; }
 };
 
+static void test_selection_edits() {
+    Document d("build/test-lib");
+    Group& g = *d.root;
+    Box* source = put(g, "number");
+    *source->setting("value") = 69.0;
+    Box* a = put(g, "add", 40, 50);
+    Box* b = put(g, "mtof", 40, 200);
+    Box* sink = put(g, "view");
+    Box* other = put(g, "view");
+    CHECK(g.connect({source->id, 0, a->id, 0}));
+    CHECK(g.connect({a->id, 0, sink->id, 0}));
+    CHECK(!g.insert_on_wire(g.wires.back(), other->id));
+    CHECK(g.wires.size() == 2);
+    CHECK(g.insert_on_wire(g.wires.back(), b->id));
+    CHECK(g.connect({b->id, 0, other->id, 0}));
+    std::set<int> pair{a->id, b->id};
+    auto copies = d.paste_boxes(g, d.copy_boxes(g, pair), 300, 100);
+    CHECK(copies.size() == 2 && g.wires.size() == 5);
+    CHECK(copies.count(g.wires.back().from_box) && copies.count(g.wires.back().to_box));
+    GroupBox* wrapped = d.group_boxes(g, pair, 280);
+    CHECK(wrapped && wrapped->inputs.size() == 1 && wrapped->outputs.size() == 1);
+    CHECK(g.wires.size() == 4 && wrapped->inner()->wires.size() == 3);
+    d.step(0);
+    CHECK(held(sink, 0) == 440 && held(other, 0) == 440);
+    auto text = d.copy_boxes(g, {wrapped->id});
+    d.clear();
+    auto pasted = d.paste_boxes(*d.root, text, 20, 30);
+    CHECK(pasted.size() == 1 && d.root->boxes.front()->inner()->wires.size() == 3);
+}
+
 static void test_run_once() {
     Document d("build/test-lib");
     Group& p = *d.root;
@@ -1533,6 +1563,45 @@ static void test_any_value() {
 }
 
 // Grids that hold anything, and the general automaton.
+static void test_data_boxes() {
+    Document d("library");
+    CHECK(d.open("examples/data.glider") && d.error.empty());
+    d.allow_code();
+    d.step(0);
+    auto at = [&](int id) -> ListPtr {
+        const Value* v = d.root->find(id)->input(0);
+        return v && v->list() ? *v->list() : nullptr;
+    };
+    CHECK(at(2) && at(2)->size() == 16);
+    CHECK(at(3) && at(3)->size() == 128);
+    Box* curve = d.root->find(1);
+    *curve->setting("points") = "-2 0.25 2";
+    curve->fire = true;
+    d.step(1);
+    CHECK(at(2) && at(2)->size() == 3 && *at(2)->front().number() == -1 && *at(2)->back().number() == 1);
+    CHECK(d.save("build/data-roundtrip.glider"));
+    CHECK(d.open("build/data-roundtrip.glider"));
+    d.allow_code();
+    d.step(2);
+    CHECK(at(2) && at(2)->size() == 3 && *at(2)->at(1).number() == 0.25);
+    Box* slider = d.root->find(4);
+    Box* history = d.root->find(5);
+    *history->setting("length") = 2.;
+    for (int i = 1; i <= 3; ++i) {
+        *slider->setting("value") = i / 4.;
+        slider->fire = true;
+        d.step(2+i);
+    }
+    auto snapshot = at(6);
+    CHECK(snapshot && snapshot->size() == 2 && *snapshot->front().number() == 0.5 && *snapshot->back().number() == 0.75);
+    Box* clear = put(*d.root, "button");
+    CHECK(d.root->connect({clear->id, 0, history->id, 1}));
+    d.changed(*d.root);
+    clear->fire = true;
+    d.step(6);
+    CHECK(at(6) && at(6)->empty() && snapshot && snapshot->size() == 2);
+}
+
 static void test_automata() {
     Document d("library");
     double now = 0;
@@ -1549,6 +1618,21 @@ static void test_automata() {
     };
     d.step(0);
 
+    is("(interpolate #(0 4 8) 3/2)", "6");
+    is("(interpolate '(3 4) -1)", "3");
+    is("(resample '(0 2 0) 5)", "(0 1 2 1 0)");
+    is("(resample #(4) 3)", "#(4 4 4)");
+    is("(resample #() 0)", "#()");
+    is("(normalize '(-4 2 0))", "(-1 1/2 0)");
+    is("(normalize #(0 0))", "#(0 0)");
+    is("(smooth '(0 6 0))", "(3 2 3)");
+    is("(smooth #(1 3) 100)", "#(2 2)");
+    is("(rotate-data '(a b c) -1)", "(c a b)");
+    is("(rotate-data #() 4)", "#()");
+    is("(grid-row (rows->grid '((a b) (c d))) -1)", "(c d)");
+    is("(grid-column (rows->grid '((a b) (c d))) 2)", "(a c)");
+    is("(buffer->vector (buffer '((1 2) (3 4))) 1)", "#(3.0 4.0)");
+    is("(buffer-rate (vector->buffer #(0 1) #:rate 22050))", "22050");
     // 1. Grids. Bytes stay packed; anything else is unpacked, and nothing is lost.
     is("(bytevector? (grid-cells (grid-build 3 2 (lambda (x y) (+ x y)))))", "#t");
     is("(grid->rows (grid-build 3 2 (lambda (x y) (+ x y))))", "((0 1 2) (1 2 3))");
@@ -2232,7 +2316,7 @@ static void test_sound_engine() {
     {
         Studio s;
         Box* wobble = s.add("osc", {{"freq", 5.0}});
-        Box* depth = s.add("*~", {{"gain", 100.0}});
+        Box* depth = s.add("gain", {{"gain", 100.0}});
         Box* osc = s.add("osc", {{"freq", 1000.0}});
         Box* speaker = s.add("speaker", {{"volume", 0.5}});
         s.wire(wobble, 0, depth, 0);
@@ -2246,7 +2330,7 @@ static void test_sound_engine() {
     {
         Studio s;
         Box* osc = s.add("osc");
-        Box* gain = s.add("*~", {{"gain", 0.5}});
+        Box* gain = s.add("gain", {{"gain", 0.5}});
         Box* env = s.add("envelope", {{"attack", 0.01}, {"decay", 0.05}, {"sustain", 0.5}, {"release", 0.05}});
         Box* key = s.add("number", {{"value", 0.0}});
         Box* speaker = s.add("speaker", {{"volume", 1.0}});
@@ -2284,7 +2368,7 @@ static void test_sound_engine() {
         Box* kick = s.add("kick");
         Box* clock = s.add("clock", {{"seconds", 0.2}});
         Box* mix = s.add("mix");
-        Box* gain = s.add("*~", {{"gain", 0.9}});
+        Box* gain = s.add("gain", {{"gain", 0.9}});
         Box* speaker = s.add("speaker", {{"volume", 1.0}});
         s.wire(clock, 0, kick, 0);
         s.wire(kick, 0, mix, 0);
@@ -2304,7 +2388,7 @@ static void test_sound_engine() {
         s.play(0.5);
         CHECK(s.peak() > 0.05 && s.peak() < 0.9);  // recovered
         // A box plugged into itself.
-        Box* itself = s.add("*~", {{"gain", 0.5}});
+        Box* itself = s.add("gain", {{"gain", 0.5}});
         CHECK(s.wire(itself, 0, itself, 0));
         s.play(0.1);
     }
@@ -2321,7 +2405,7 @@ static void test_sound_engine() {
         auto* gb = static_cast<GroupBox*>(s.add("group"));
         Group& in = *gb->contents;
         Box* a = put(in, "in");
-        Box* g = put(in, "*~");
+        Box* g = put(in, "gain");
         Box* z = put(in, "out");
         CHECK(in.connect({a->id, 0, g->id, 0}) && in.connect({g->id, 0, z->id, 0}));
         s.d.changed(in);
@@ -2485,6 +2569,79 @@ static void test_synth() {
         s.play(0.2);
         CHECK(s.peak() > 0.2);
     }
+    // Sound descriptions use the same sources, modulation and effects as the canvas.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        Box* synth = stereo_synth(s);
+        s.wire(page, 0, synth, 0);
+        for (auto code : {
+                 "(chorus~ (resonator~ (dust~ 60) 330 #:bright (scale~ (wander~ 5) 0.2 0.9)))",
+                 "(chorus~ (particle~ 880 #:density 50 #:q 80 #:spread 3))",
+                 "(chorus~ (lpg~ (fold~ (osc~ 220) (scale~ (hold~ 8) 0.1 0.5) #:curve 'analog) (osc~ 5 #:shape 'square)))"}) {
+            page->type(code);
+            CHECK(page->cells[0].entry.error.empty());
+            s.play(0.2);
+            s.play(1);
+            CHECK(s.peak() > 0.001 && s.left != s.right);
+        }
+    }
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        Box* synth = stereo_synth(s);
+        s.wire(page, 0, synth, 0);
+        for (auto code : {
+                 "(slope~ 330 #:mode 'audio)",
+                 "(*~ (osc~ 220) (slope~ 5 #:mode 'ad #:gate (slope~ 4 #:out 'peak)))",
+                 "(*~ (osc~ 220) (samplehold~ (follow~ (osc~ 330)) (slope~ 10 #:out 'end)))",
+                 "(hihat~ (onset~ (kick~ (slope~ 4 #:out 'peak))))"}) {
+            page->type(code);
+            CHECK(page->cells[0].entry.error.empty());
+            s.play(0.2);
+            s.play(1);
+            CHECK(s.peak() > 0.01);
+        }
+    }
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        s.wire(page, 0, stereo_synth(s), 0);
+        auto play = [&](const char* text) {
+            page->type(text);
+            s.play(0.2);
+            for (auto& cell : page->cells) CHECK(cell.entry.error.empty());
+            s.play(0.5);
+        };
+        play("(harmonic~ 220 '(0.5 0 0.2))");
+        CHECK(s.strength(220) > 0.2 && s.strength(440) < 0.01 && s.strength(660) > 0.08);
+        play("(wavetable~ 220 '((0 1 0 -1 0 1 0 -1) (0 1 1 1 0 -1 -1 -1)) 0)");
+        CHECK(s.strength(440) > 0.1 && s.strength(220) < 0.01);
+        play("(wavetable~ 220 '((0 1 0 -1 0 1 0 -1) (0 1 1 1 0 -1 -1 -1)) 1)");
+        CHECK(s.strength(220) > 0.1 && s.strength(440) < 0.01);
+        play("(sample~ (buffer '(0 0.5 0 -0.5) #:rate 1200) #:mode 'loop #:speed -1)");
+        CHECK(s.strength(300) > 0.2 && s.left == s.right);
+        play("(sample~ (buffer-build 48000 (lambda (i) (sin (* tau (/ i 120))))) #:mode 'once)");
+        CHECK(s.strength(400) > 0.25);
+        // The very same data, even when constructed again, must not restart the take.
+        play("(sample~ (buffer-build 48000 (lambda (i) (sin (* tau (/ i 120))))) #:mode 'once)");
+        s.play(0.2);
+        CHECK(s.peak() < 0.01);
+    }
+    // With a 64 ms window a 500 Hz sine fits almost exactly 32 times.
+    // The two heads agree, so we can check the pitch on each side directly.
+    {
+        Studio s;
+        auto* page = static_cast<NotebookBox*>(s.add("notebook"));
+        s.wire(page, 0, stereo_synth(s), 0);
+        page->type("(shift~ (*~ 0.4 (osc~ 500 #:shape 'sine)) (stereo~ 12 -12) #:size 1)");
+        s.play(0.3);
+        s.play(0.5);
+        CHECK(page->cells[0].entry.error.empty());
+        CHECK(s.strength(1000) > 0.27 && s.strength(500) < 0.01);
+        s.left = s.right;
+        CHECK(s.strength(250) > 0.27 && s.strength(500) < 0.01);
+    }
     // 3. Chaos stays within bounds, wanders, and goes round about as often as it says.
     {
         Studio s;
@@ -2554,15 +2711,23 @@ static void test_synth() {
         CHECK(reads("(smooth~ (+~ 3 (*~ 0 (noise~))) 0.01)", 3, 3));
         CHECK(reads("(pan~ (+~ 3 (*~ 0 (noise~))) (+~ -1 (*~ 0 (noise~))))", 3 * std::sqrt(2), 0));
         CHECK(reads("(pan~ (stereo~ 3 5) (+~ 0 (*~ 0 (noise~))))", 3, 5));
+        // A steady 0 dB signal, 20 dB over the threshold, loses 10 dB at 2:1.
+        CHECK(reads("(compressor~ 1 #:threshold -20 #:ratio 2 #:out 'reduction)", 10, 10));
+        CHECK(reads("(compressor~ 1 #:threshold -20 #:ratio 2 #:makeup 10)", 1, 1));
+        CHECK(reads("(compressor~ 0.1 #:sidechain (stereo~ 1 0) #:threshold -20 #:ratio 2 #:knee 'soft)", 0.031623, 0.1));
+        CHECK(reads("(decimate~ (stereo~ 0.2 0.3) 8000)", 0.2, 0.3));
         CHECK(reads("(+~ pitch~ gate~)", 220, 220));
+        CHECK(reads("(read~ '((0 1 2 3) (4 5 6 7)) 1.5)", 1.5, 5.5));
+        CHECK(reads("(read~ '(1 2 3 4) -1 #:mode 'loop)", 4, 4));
+        CHECK(reads("(read~ '(1 2 3 4) -1)", 1, 1));
     }
     // The boxes, and a note gliding.
     {
         Studio s;
         Box* a = s.add("osc", {{"freq", 300.0}});
-        Box* minus = s.add("-~");
-        Box* plus = s.add("+~");
-        Box* times = s.add("*~", {{"gain", 0.5}});
+        Box* minus = s.add("difference");
+        Box* plus = s.add("sum");
+        Box* times = s.add("gain", {{"gain", 0.5}});
         Box* pan = s.add("pan", {{"position", -1.0}});
         Box* speaker = s.add("speaker", {{"volume", 1.0}});
         s.wire(a, 0, minus, 0);
@@ -2586,11 +2751,12 @@ static void test_synth() {
     // 6. Boxes with new names still open under their old ones.
     {
         Document d("library");
-        CHECK(d.make_box("gain")->type_name == "*~" && d.make_box("synth")->type_name == "play");
+        CHECK(d.make_box("*~")->type_name == "gain" && d.make_box("+~")->type_name == "sum");
+        CHECK(d.make_box("-~")->type_name == "difference" && d.make_box("synth")->type_name == "play");
         std::set<std::string> once;
         for (auto& shelf : box_shelves())
             for (auto& name : shelf.second) CHECK(once.insert(name).second);
-        CHECK(once.size() == box_types().size() && !once.count("gain"));
+        CHECK(once.size() == box_types().size() && once.count("gain") && !once.count("*~") && !once.count("+~") && !once.count("-~"));
     }
     // 7. A notebook as an effect: sound goes in to `play`, and one side does for both.
     {
@@ -2801,7 +2967,174 @@ static void test_scheme_sound() {
     CHECK(t.d.save("build/instruments.glider") && t.d.open("build/instruments.glider") && t.d.error.empty());
 }
 
+static void test_sound_readings() {
+    // Five rises in one frame must reach the counter as five distinct events.
+    {
+        Studio s;
+        Box* wave = s.add("slope", {{"rate", 300.0}});
+        Box* edge = s.add("edge");
+        Box* counter = s.add("counter");
+        CHECK(s.wire(wave, 1, edge, 0));
+        CHECK(s.wire(edge, 0, counter, 0));
+        s.play(0.1);
+        auto count = [&] {
+            auto* n = counter->last_out[0].number();
+            return n ? *n : -1;
+        };
+        double before = count();
+        CHECK(before > 0);
+        s.play(1.0 / 60);
+        CHECK(count() - before == 5);
+        s.play(0.5);
+        CHECK(count() - before == 155);
+        s.d.step(pretend_time);
+        before = count();
+        s.d.step(pretend_time);
+        CHECK(count() == before);  // no new audio
+    }
+    // A frame halfway through already rendered sound must not deliver future
+    // hits early. The intervals across frame boundaries still match the samples.
+    {
+        Studio s;
+        Box* wave = s.add("slope", {{"rate", 300.0}});
+        Box* edge = s.add("edge");
+        auto* notes = static_cast<Recorder*>(s.p.add(std::make_unique<Recorder>()));
+        CHECK(s.wire(wave, 1, edge, 0));
+        CHECK(s.wire(edge, 0, notes, 0));
+        s.play(1);
+        s.d.step(pretend_time);
+        notes->when.clear();
+        float buffer[1600];
+        audio().render(buffer, 800);
+        pretend_time += 0.006;
+        s.d.step(pretend_time);
+        CHECK(notes->when.size() == 2);
+        pretend_time += 1.0 / 60 - 0.006;
+        s.d.step(pretend_time);
+        CHECK(notes->when.size() == 5);
+        for (size_t i = 1; i < notes->when.size(); ++i)
+            CHECK(std::fabs((notes->when[i] - notes->when[i - 1]) * sound_rate - 160) < 1.1);
+    }
+    // The latest number is enough even at two readings per frame.
+    {
+        Studio s;
+        Box* tone = s.add("osc", {{"shape", "sine"}, {"freq", 100.0}});
+        Box* follow = s.add("follow");
+        Box* bright = s.add("snapshot", {{"rate", 120.0}});
+        Box* level = s.add("snapshot");
+        Box* counter = s.add("counter");
+        CHECK(s.wire(tone, 0, follow, 0));
+        CHECK(s.wire(follow, 1, bright, 0));
+        CHECK(s.wire(follow, 0, level, 0));
+        CHECK(s.wire(bright, 0, counter, 0));
+        s.play(0.5);
+        auto value = [](Box* b) {
+            auto* n = b->last_out[0].number();
+            return n ? *n : -1;
+        };
+        CHECK(value(counter) == 29 && value(level) > 0.1);
+        const double low = value(bright);
+        CHECK(low >= 0 && low < 0.5);
+        *tone->setting("freq") = 6000.0;
+        tone->fire = true;
+        s.play(0.5);
+        CHECK(value(bright) > low + 0.3);
+    }
+    {
+        Studio s;
+        CHECK(s.d.open("examples/listen.glider") && s.d.error.empty());
+        s.play(2);
+        Box* count = s.d.root->find_named("hits");
+        CHECK(count && count->last_out[0].number() && *count->last_out[0].number() >= 3);
+        CHECK(s.peak() > 0.01);
+    }
+}
+
+static void test_effects() {
+    // A 5 kHz tone folds back to 3 kHz at 8000 samples per second.
+    {
+        Studio s;
+        Box* tone = s.add("osc", {{"shape", "sine"}, {"freq", 5000.0}});
+        Box* rate = s.add("decimate", {{"rate", 48000.0}});
+        Box* speaker = s.add("speaker", {{"volume", 0.5}});
+        CHECK(s.wire(tone, 0, rate, 0) && s.wire(rate, 0, speaker, 0));
+        // Match the number of cable fades on both sides before the DC blockers.
+        Box* unity = s.add("gain");
+        CHECK(s.wire(tone, 0, unity, 0) && s.wire(unity, 0, speaker, 1));
+        s.play(0.2);
+        s.play(0.3);
+        CHECK(s.left == s.right && s.strength(5000) > 0.3);
+        *rate->setting("rate") = 8000.0;
+        rate->fire = true;
+        s.play(0.2);
+        s.play(0.3);
+        CHECK(s.strength(3000) > 0.15 && s.left != s.right);
+    }
+    // A silent sidechain overrides self-detection. Disconnecting it restores it.
+    {
+        Studio s;
+        Box* tone = s.add("osc", {{"shape", "sine"}, {"freq", 400.0}});
+        Box* silence = s.add("gain");
+        Box* compressor = s.add("compressor", {{"threshold", -30.0}, {"ratio", 10.0}});
+        Box* speaker = s.add("speaker", {{"volume", 0.5}});
+        CHECK(s.wire(tone, 0, compressor, 0) && s.wire(silence, 0, compressor, 1));
+        CHECK(s.wire(compressor, 0, speaker, 0));
+        s.play(0.5);
+        CHECK(s.strength(400) > 0.3);
+        s.p.disconnect({silence->id, 0, compressor->id, 1});
+        s.d.changed(s.p);
+        s.play(0.5);
+        CHECK(s.strength(400) < 0.05);
+    }
+    {
+        Studio s;
+        CHECK(s.d.open("examples/effects.glider") && s.d.error.empty());
+        s.play(1.5);
+        Box* meter = s.d.root->find_named("reduction-db");
+        CHECK(meter && held(meter, 0) > 0 && s.peak() > 0.01);
+    }
+}
+
 static void test_sound_boxes() {
+    {
+        Studio s;
+        CHECK(s.d.open("examples/rain.glider") && s.d.error.empty());
+        s.play(2);
+        CHECK(s.peak() > 0.01 && s.left != s.right);
+    }
+    // A low-pass gate stays shut until struck and closes again without a note-off.
+    {
+        Studio s;
+        Box* gate = s.add("lpg", {{"decay", 0.05}});
+        Box* button = s.add("button");
+        CHECK(s.wire(s.add("osc"), 0, gate, 0));
+        CHECK(s.wire(button, 0, gate, 1));
+        CHECK(s.wire(gate, 0, s.add("speaker"), 0));
+        s.play(0.2);
+        CHECK(s.peak() < 0.001);
+        button->fire = true;
+        s.play(0.1);
+        CHECK(s.peak() > 0.01);
+        s.play(1);
+        s.play(0.1);
+        CHECK(s.peak() < 0.001);
+    }
+    // The two streams must not be copies, even one sample apart.
+    {
+        Studio s;
+        Box* speaker = s.add("speaker");
+        for (int i = 0; i < 2; ++i)
+            CHECK(s.wire(s.add("dust", {{"density", 48000.0}}), 0, speaker, i));
+        s.play(0.3);
+        s.play(0.1);
+        for (int lag = -1; lag <= 1; ++lag) {
+            double difference = 0;
+            for (int i = 1; i < (int)s.left.size() - 1; ++i)
+                difference += std::fabs(s.left[i] - s.right[i + lag]);
+            CHECK(difference / s.left.size() > 0.03);
+        }
+    }
+
     // 1. Filters keep what they should.
     for (const char* keep : {"low", "high", "band", "moog", "ms-20"}) {
         Studio s;
@@ -2862,7 +3195,7 @@ static void test_sound_boxes() {
         Studio s;
         Box* b = s.add(kind.name);
         Box* wild = s.add("osc", {{"freq", 3000.0}});
-        Box* more = s.add("*~", {{"gain", 20000.0}});
+        Box* more = s.add("gain", {{"gain", 20000.0}});
         Box* clock = s.add("clock", {{"seconds", 0.05}});
         Box* speaker = s.add("speaker");
         s.wire(wild, 0, more, 0);
@@ -3175,6 +3508,28 @@ static void test_interface() {
             CHECK(app.doc.root->boxes.size() == before);
         }
 
+        // A quick stroke fills even the points between two mouse readings.
+        {
+            Box* curve = put(*app.doc.root, "curve", 620, 70);
+            int id = curve->id;
+            app.doc.changed(*app.doc.root);
+            wait();
+            move(at(640, 115));
+            press(0, true);
+            move(at(875, 175));
+            press(0, false);
+            wait();
+            CHECK(curve->x == 620 && !curve->str("points").empty());
+            auto values = curve->last_out.at(0).list();
+            CHECK(values && (*values)->size() == 64 && *(*values)->at(16).number() > 0 &&
+                  *(*values)->at(48).number() < 0);
+            chord(ImGuiKey_Z);
+            CHECK(app.doc.root->find(id) && app.doc.root->find(id)->str("points").empty());
+            app.doc.root->remove(id);
+            app.doc.changed(*app.doc.root);
+            wait();
+        }
+
         // Several boxes at once.
         {
             Group& all = *app.doc.root;
@@ -3228,6 +3583,19 @@ static void test_interface() {
             // A click on nothing chooses nothing, so Delete does nothing.
             drag(at(900, 500), ImVec2(0, 0));
             io.AddKeyEvent(ImGuiKey_Delete, true); frame(); io.AddKeyEvent(ImGuiKey_Delete, false); frame();
+            CHECK(app.doc.root->boxes.size() == before + 3);
+            // Duplicate a pair, group the copies, then undo just those two edits.
+            shift(true);
+            drag(at(680, 40), ImVec2(100, 155));
+            chord(ImGuiKey_D);
+            shift(false);
+            CHECK(app.doc.root->boxes.size() == before + 5);
+            chord(ImGuiKey_G);
+            CHECK(app.doc.root->boxes.size() == before + 4);
+            CHECK(app.doc.root->boxes.back()->inner());
+            chord(ImGuiKey_Z);
+            CHECK(app.doc.root->boxes.size() == before + 5);
+            chord(ImGuiKey_Z);
             CHECK(app.doc.root->boxes.size() == before + 3);
             // Choose all three, and delete them.
             shift(true);
@@ -4006,6 +4374,44 @@ static void test_interface() {
     ImGui::DestroyContext();
 }
 
+static void test_buffers() {
+    {
+        Studio s;
+        auto eval = [&](const char* code) { return s.d.evaluate(s.p, code); };
+        CHECK(eval("(let* ((a (buffer #(1 2))) (b (buffer-set a 1 3))) (list (= (buffer-ref a 1) 2) (= (buffer-ref b 1) 3)))").result == "(#t #t)");
+        CHECK(!eval("(buffer '((1 2) (1)))").error.empty());
+        CHECK(!eval("(load-wav \"build/no-such-wave.wav\")").error.empty());
+        Box* a = s.add("osc", {{"freq", 220.0}});
+        Box* b = s.add("osc", {{"freq", 440.0}});
+        Box* take = s.add("write", {{"seconds", 0.2}});
+        Box* play = s.add("sample", {{"mode", "loop"}, {"speed", 0.5}});
+        Box* speaker = s.add("speaker");
+        Box* start = s.add("button");
+        CHECK(s.wire(a, 0, take, 0) && s.wire(b, 0, take, 1));
+        CHECK(s.wire(start, 0, take, 2) && s.wire(take, 0, play, 2));
+        CHECK(s.wire(play, 0, speaker, 0) && s.wire(play, 1, speaker, 1));
+        s.play(0.1);
+        start->fire = true;
+        s.play(0.4);
+        CHECK(eval("(buffer-length (value 'write-1 'data))").result == "9600");
+        s.play(0.5);
+        CHECK(s.strength(110) > 0.1);
+        s.left = s.right;
+        CHECK(s.strength(220) > 0.1 && s.strength(110) < 0.01);
+    }
+    for (auto file : {"examples/waves.glider", "examples/samples.glider"}) {
+        Studio s;
+        CHECK(s.d.open(file) && s.d.error.empty());
+        s.d.allow_code();
+        s.play(0.2);
+        s.play(1);
+        for (auto& box : s.d.root->boxes)
+            if (auto* page = dynamic_cast<NotebookBox*>(box.get()))
+                for (auto& cell : page->cells) CHECK(cell.entry.error.empty());
+        CHECK(s.peak() > 0.01);
+    }
+}
+
 static void test_recorder() {
     std::filesystem::remove_all("build/test-recordings");
     Studio s;
@@ -4037,6 +4443,11 @@ static void test_recorder() {
     // Half a second, give or take a screen refresh, with nothing missing or out of place.
     const size_t frames = (wav.size() - 58) / 8;
     CHECK(frames >= 23000 && frames <= 25000);
+    auto length = s.d.evaluate(s.p, "(buffer-length (load-wav \"" + files[0] + "\"))");
+    CHECK(length.error.empty() && length.result == std::to_string(frames));
+    Box* buffer = s.add("buffer", {{"file", files[0]}});
+    s.play(0.1);
+    CHECK(buffer->last_out[1].number() && *buffer->last_out[1].number() == frames);
     s.left.resize(frames);
     bool same = true;
     for (size_t i = 0; i < frames; ++i) {
@@ -4090,6 +4501,7 @@ int main(int argc, char** argv) {
     const std::string part = argc > 1 ? argv[1] : "";
     std::filesystem::create_directories("build");
     if (part != "sound") {
+        test_selection_edits();
         test_run_once();
         test_types_and_loops();
         test_groups_library_and_files();
@@ -4115,6 +4527,7 @@ int main(int argc, char** argv) {
         test_library_code();
         test_controls();
         test_any_value();
+        test_data_boxes();
         test_automata();
         test_help();
         test_images();
@@ -4127,9 +4540,12 @@ int main(int argc, char** argv) {
     if (part != "rest") {
         test_sound_engine();
         test_sound_boxes();
+        test_effects();
+        test_sound_readings();
         test_synth();
         test_scheme_sound();
         test_sound_pages();
+        test_buffers();
         test_recorder();
     }
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);

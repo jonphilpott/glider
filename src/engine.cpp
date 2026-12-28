@@ -229,10 +229,26 @@ void Engine::step(double now) {
     double end = time + std::clamp(now - last_real, 0.0, longest_gap);
     last_real = now;
 
+    // Use one sample boundary for all converters. A hit heard between frames
+    // belongs in the same timeline as the clocks, even if several hits arrived.
+    std::map<double, Readings> readings;
+    const double position = audio().sample_now();
+    const long long until = std::min(audio().rendered(), (long long)position);
+    for (Box* b : order) {
+        if (!b->unit) continue;
+        long long sample;
+        Value v;
+        while (b->read_sound(until, sample, v)) {
+            const double at = end - (position - sample) / sound_rate;
+            if (end - at > longest_gap) continue;  // don't replay hits from before a pause
+            readings[std::max(time, at)].emplace_back(b, v);
+        }
+    }
+
     // 1. Everything that was due since last time, earliest first.
     while (true) {
-        double due = end;
-        bool found = false;
+        bool found = !readings.empty();
+        double due = found ? readings.begin()->first : end;
         for (auto& w : wakes)
             if (w.second <= due) {
                 due = w.second;
@@ -248,7 +264,9 @@ void Engine::step(double now) {
                 wakes.erase(it);
             }
         }
-        wave(std::max(due, time), end, woken, false);
+        auto batch = readings.extract(due);
+        if (batch.empty()) wave(std::max(due, time), end, woken, false);
+        else wave(std::max(due, time), end, woken, false, batch.mapped());
     }
 
     // 2. Then anything the user just did, which is happening right now.
@@ -270,7 +288,7 @@ void Engine::step(double now) {
     if (rewired) connect_sounds();
 }
 
-void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by_hand) {
+void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by_hand, const Readings& readings) {
     time = at;
     Run run(*this, at, end, by_hand);
 
@@ -280,6 +298,11 @@ void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by
     for (auto& d : arriving) deliver(d.to, d.in_key, d.value, d.event);
 
     // 2. Let the sources speak.
+    for (const auto& reading : readings) {
+        run.current = reading.first;
+        run.by_event = false;
+        run.emit(0, reading.second);
+    }
     for (Box* b : woken) {
         run.current = b;
         run.by_event = false;

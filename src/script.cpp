@@ -3,8 +3,10 @@
 // THE ONE RULE. A Scheme error "throws" by jumping straight out of whatever was
 // running, and C++ destructors are not called on the way. So no Scheme error may
 // ever pass through our code. Every glider-... procedure we call catches errors
-// itself and returns them as data, and Scheme never calls back into C++.
+// itself and returns them as data. The native WAV primitive in sampling.cpp
+// uses Guile's own unwind handler for its temporary storage.
 #include "script.hpp"
+#include "sampling.hpp"
 
 #include "player.hpp"
 
@@ -131,6 +133,7 @@ void start_scheme() {
         }
     }
 
+    dsp::install_wav_reader();
     SCM stopper = scm_gc_protect_object(scm_c_make_gsubr("glider-stop!", 0, 0, 0, (void*)stop_if_late));
     static Watchdog watchdog(scm_gc_protect_object(scm_current_thread()), stopper);
 }

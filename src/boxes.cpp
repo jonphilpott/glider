@@ -8,6 +8,7 @@
 #include "audio.hpp"
 #include "box.hpp"
 #include "controls.hpp"
+#include "data.hpp"
 #include "drawing.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -215,7 +216,16 @@ struct AddBox : Box {
     }
 };
 
-// Named after the object in Pure Data, where it's short for "MIDI to frequency".
+struct RegionBox : Box {
+    RegionBox() {
+        about = "A named area behind boxes. Drag its lower right corner to resize.";
+        add_setting("width", 440.0, "width");
+        add_setting("height", 320.0, "height");
+        add_setting("colour", std::string("blue"), "paper");
+    }
+};
+
+// Named after the object in Pure Data, where it is short for MIDI to frequency.
 struct MtofBox : Box {
     MtofBox() {
         about = "Turns a MIDI note number into a pitch in Hz.";
@@ -378,6 +388,7 @@ static const BoxKind registry[] = {
     {"clock", create<ClockBox>, "time"},        {"counter", create<CounterBox>, "time"},
     {"add", create<AddBox>, "values"},          {"mtof", create<MtofBox>, "values"},
     {"noise", create<NoiseBox>, "values"},      {"view", create<ViewBox>, "values"},
+    {"region", create<RegionBox>, "pages"},
     {"notebook", create<NotebookBox>, "pages"}, {"note", create<NoteBox>, "pages"},
     {"group", create<GroupBox>, "groups"},     {"in", create<InBox>, "groups"},
     {"out", create<OutBox>, "groups"},         {"param", create<ParamBox>, "groups"},
@@ -386,7 +397,7 @@ static const BoxKind registry[] = {
 
 std::unique_ptr<Box> make_box(const std::string& type_name) {
     // Boxes that have been renamed. Old files still open, and are saved with the new name.
-    static const std::map<std::string, std::string> renamed = {{"gain", "*~"}, {"synth", "play"}, {"patch", "group"}};
+    static const std::map<std::string, std::string> renamed = {{"*~", "gain"}, {"+~", "sum"}, {"-~", "difference"}, {"synth", "play"}, {"patch", "group"}};
     auto now = renamed.find(type_name);
     const std::string& name = now == renamed.end() ? type_name : now->second;
 
@@ -396,6 +407,8 @@ std::unique_ptr<Box> make_box(const std::string& type_name) {
         return box;
     };
     for (const BoxKind& kind : registry)
+        if (name == kind.name) return make(kind);
+    for (const BoxKind& kind : data_boxes())
         if (name == kind.name) return make(kind);
     for (const BoxKind& kind : control_boxes())
         if (name == kind.name) return make(kind);
@@ -414,6 +427,7 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& box_shelves
         };
         for (const BoxKind& kind : registry) add(kind);
         for (const BoxKind& kind : control_boxes()) add(kind);
+        for (const BoxKind& kind : data_boxes()) add(kind);
         for (const BoxKind& kind : sound_boxes()) add(kind);
         return all;
     }();

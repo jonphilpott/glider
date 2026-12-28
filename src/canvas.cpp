@@ -170,9 +170,24 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.ItemSpacing * view.zoom);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, style.ItemInnerSpacing * view.zoom);
 
+    // Regions sit on the paper, below every wire and box.
+    int corner = 0;
+    for (auto& b : group.boxes) {
+        if (b->type_name != "region") continue;
+        ImVec2 a = to_screen(b->x, b->y);
+        ImVec2 end = a + ImVec2(b->num("width"), b->num("height")) * z;
+        rects[b->id] = {a, end};
+        if (b->str("colour") != "none")
+            draw->AddRectFilled(a, end, paper_colour(b->str("colour").c_str()), 6*z);
+        draw->AddRect(a, end, view.selected.count(b->id) ? theme().ink : theme().ink3, 6*z);
+        draw->AddText(a + ImVec2(8, 4)*z, theme().ink, b->name.c_str());
+        draw->AddTriangleFilled(end-ImVec2(14,3)*z, end-ImVec2(3,14)*z, end-ImVec2(3,3)*z, theme().ink3);
+        if (Rect{end-ImVec2(18,18)*z, end}.contains(mouse)) corner = b->id;
+    }
     const ImVec2 margin(8 * z, 8 * z);  // the ports stick out over the edges
     for (auto& owned : group.boxes) {
         Box& box = *owned;
+        if (box.type_name == "region") continue;
         // PushID keeps widgets with the same label in different boxes apart.
         ImGui::PushID(box.id);
         ImVec2 top_left = to_screen(box.x, box.y);
@@ -385,9 +400,12 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
     bool on_widget = ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive();
 
     const PortHit* port_hit = nullptr;
-    int box_hit = 0;
+    int box_hit = corner;
+    for (auto& b : group.boxes)
+        if (b->type_name == "region" && rects[b->id].contains(mouse) && mouse.y < rects[b->id].min.y + 28*z)
+            box_hit = b->id;
     for (auto& owned : group.boxes) {  // later boxes are drawn on top, so they win
-        if (rects[owned->id].contains(mouse)) {
+        if (owned->type_name != "region" && rects[owned->id].contains(mouse)) {
             box_hit = owned->id;
             port_hit = nullptr;  // any port we'd found is underneath this box
         }
@@ -415,6 +433,9 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
             view.from_output = port_hit->output;
             view.pending = port_hit->output ? Wire{port_hit->box, port_hit->key, 0, 0}
                                             : Wire{0, 0, port_hit->box, port_hit->key};
+        } else if (corner && corner == box_hit) {
+            view.drag = View::Drag::Resize;
+            view.pressed_box = corner;
         } else if (box_hit) {
             // Shift adds a box to those already chosen, or takes it away again. Without it,
             // pressing on one of several must leave the others chosen, as this may be the
@@ -445,6 +466,15 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
     bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
     ImVec2 delta = io.MouseDelta;
     if (down && view.drag == View::Drag::Pan) view.pan = view.pan + delta;
+    if (down && view.drag == View::Drag::Resize) {
+        Box* b = group.find(view.pressed_box);
+        if (b && b->type_name == "region") {
+            ImVec2 size = to_canvas(mouse) - ImVec2(b->x, b->y);
+            *b->setting("width") = double(std::max(100.f, size.x));
+            *b->setting("height") = double(std::max(60.f, size.y));
+            edited = true;
+        }
+    }
     if (down && view.drag == View::Drag::Box && (delta.x != 0 || delta.y != 0)) {
         // Every chosen box moves by the same amount, so they stay in formation.
         for (int id : view.selected)
@@ -500,7 +530,11 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
             if (group.connect(w)) edited = true;
         }
         // Moving boxes matters: left-to-right order decides group port order.
-        if (view.drag == View::Drag::Box && view.moved) edited = true;
+        if (view.drag == View::Drag::Box && view.moved) {
+            if (wire_under_mouse && view.selected.size() == 1)
+                group.insert_on_wire(*wire_under_mouse, *view.selected.begin());
+            edited = true;
+        }
         // A click on one of several, without dragging, chooses just that one.
         else if (view.drag == View::Drag::Box && view.pressed_box) view.selected = {view.pressed_box};
         view.drag = View::Drag::None;
@@ -527,7 +561,8 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
         bool title = b && mouse.y < rects[b->id].min.y + 28 * z;
         if ((gb && gb->missing.empty()) || (title && (dynamic_cast<NotebookBox*>(b) || dynamic_cast<ScriptBox*>(b)))) {
             open_request = b->id;
-        } else if (!box_hit && !wire_under_mouse) {
+        } else if (!box_hit) {
+            view.insert_at = wire_under_mouse ? *wire_under_mouse : Wire{};
             view.popup_at = to_canvas(mouse);
             view.filter.clear();
             ImGui::OpenPopup("add box");
@@ -543,6 +578,7 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
             if (Box* b = group.find(box_hit)) view.new_name = b->name;
             ImGui::OpenPopup("box menu");
         } else {
+            view.insert_at = wire_under_mouse ? *wire_under_mouse : Wire{};
             view.popup_at = to_canvas(mouse);
             view.filter.clear();
             ImGui::OpenPopup("add box");
@@ -553,7 +589,34 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
     // WantTextInput is true while typing, when these should go to the text.
     std::set<int> delete_boxes;
     int detach = 0;
+    bool duplicate = false, group_selection = false, copy = false, paste = false;
+    ImVec2 start(FLT_MAX, FLT_MAX), finish(-FLT_MAX, -FLT_MAX);
+    for (int id : view.selected) {
+        Rect r = rects.at(id);
+        ImVec2 a = to_canvas(r.min), b = to_canvas(r.max);
+        start = ImMin(start, a);
+        finish = ImMax(finish, b);
+    }
+    auto fit = [&](ImVec2 a, ImVec2 b) {
+        ImVec2 extent = b - a + ImVec2(60, 60);
+        view.zoom = std::clamp(std::min(area.x / extent.x, area.y / extent.y) / ui_scale(), 0.4f, 2.5f);
+        view.pan = area * 0.5f - (a + b) * (0.5f * view.zoom * ui_scale());
+    };
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput) {
+        if (io.KeyCtrl && view.drag == View::Drag::None) {
+            duplicate = io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_D, false);
+            group_selection = ImGui::IsKeyPressed(ImGuiKey_G, false);
+            copy = ImGui::IsKeyPressed(ImGuiKey_C, false);
+            paste = ImGui::IsKeyPressed(ImGuiKey_V, false);
+            if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+                view.filter.clear();
+                ImGui::OpenPopup("find box");
+            }
+        }
+        if (!group.boxes.empty() && ImGui::IsKeyPressed(ImGuiKey_Home, false)) {
+            if (!io.KeyShift) fit(view.all_from, view.all_to);
+            else if (!view.selected.empty()) fit(start, finish);
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
             if (view.wire_selected) {
                 group.disconnect(view.selected_wire);
@@ -571,6 +634,23 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
     }
 
     // --- 7. Popup menus -----------------------------------------------------
+    if (ImGui::BeginPopup("find box")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool enter = ImGui::InputTextWithHint("##find", "name or type", &view.filter, ImGuiInputTextFlags_EnterReturnsTrue);
+        for (auto& b : group.boxes) {
+            std::string label = b->name + " (" + b->type_name + ")";
+            if (label.find(view.filter) == std::string::npos) continue;
+            if (ImGui::Selectable(label.c_str()) || enter) {
+                view.selected = {b->id};
+                view.wire_selected = false;
+                Rect r = rects.at(b->id);
+                view.pan = view.pan + origin + area * 0.5f - (r.min + r.max) * 0.5f;
+                ImGui::CloseCurrentPopup();
+                break;
+            }
+        }
+        ImGui::EndPopup();
+    }
     if (ImGui::BeginPopup("add box")) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool enter = ImGui::InputText("##filter", &view.filter, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -643,6 +723,8 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
             if (added) {
                 added->x = view.popup_at.x;
                 added->y = view.popup_at.y;
+                if (view.insert_at.from_box) group.insert_on_wire(view.insert_at, added->id);
+                view.wire_selected = false;
                 view.selected = {added->id};
                 edited = true;
             }
@@ -712,17 +794,23 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
                         ImGui::CloseCurrentPopup();
                     }
                 }
+            }
+            if (dynamic_cast<NotebookBox*>(b) || b->type_name == "region") {
+                if (b->type_name == "region" && ImGui::Selectable("no fill")) {
+                    *b->setting("colour") = std::string("none");
+                    edited = true;
+                }
                 // A row of papers to choose from.
                 const float size = 20 * ui_scale();
                 for (const Paper& p : papers) {
                     ImGui::PushID(p.name);
                     const ImVec2 at = ImGui::GetCursorScreenPos();
                     if (ImGui::InvisibleButton("paper", ImVec2(size, size))) {
-                        *notebook->setting("colour") = std::string(p.name);
+                        *b->setting("colour") = std::string(p.name);
                         edited = true;
                         ImGui::CloseCurrentPopup();
                     }
-                    const bool chosen = notebook->str("colour") == p.name;
+                    const bool chosen = b->str("colour") == p.name;
                     const bool over = ImGui::IsItemHovered();
                     if (over) ImGui::SetTooltip("%s", p.name);
                     ImDrawList* menu = ImGui::GetWindowDrawList();
@@ -762,6 +850,41 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
                     edited = true;
                 }
             }
+            if (ImGui::MenuItem("duplicate", "Ctrl+Shift+D")) duplicate = true;
+            if (ImGui::MenuItem("copy", "Ctrl+C")) copy = true;
+            if (ImGui::MenuItem("group selection", "Ctrl+G")) group_selection = true;
+            if (view.selected.size() > 1 && ImGui::BeginMenu("arrange")) {
+                for (int axis : {0, 1}) {
+                    if (ImGui::Selectable(axis ? "align top" : "align left")) {
+                        for (int id : view.selected) {
+                            Box* item = group.find(id);
+                            (axis ? item->y : item->x) = start[axis];
+                        }
+                        edited = true;
+                    }
+                    if (view.selected.size() < 3 ||
+                        !ImGui::Selectable(axis ? "distribute vertically" : "distribute horizontally")) continue;
+                    std::vector<int> order(view.selected.begin(), view.selected.end());
+                    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+                        return rects.at(a).min[axis] < rects.at(b).min[axis];
+                    });
+                    auto size = [&](int id) {
+                        Rect r = rects.at(id);
+                        return (r.max[axis] - r.min[axis]) / z;
+                    };
+                    float gap = (rects.at(order.back()).min[axis] - rects.at(order.front()).min[axis]) / z;
+                    for (size_t i = 1; i < order.size(); ++i) gap -= size(order[i-1]);
+                    gap /= order.size() - 1;
+                    float pos = start[axis];
+                    for (size_t i = 1; i + 1 < order.size(); ++i) {
+                        pos += size(order[i-1]) + gap;
+                        Box* item = group.find(order[i]);
+                        (axis ? item->y : item->x) = pos;
+                    }
+                    edited = true;
+                }
+                ImGui::EndMenu();
+            }
             if (view.selected.size() > 1 && view.selected.count(b->id)) {
                 if (ImGui::Selectable(("delete these " + std::to_string(view.selected.size()) + " boxes").c_str()))
                     delete_boxes = view.selected;
@@ -783,5 +906,23 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
         }
     if (!delete_boxes.empty()) view.selected.clear();
     if (edited) doc.changed(group);
+    if (copy && !view.selected.empty()) {
+        doc.box_clipboard = doc.copy_boxes(group, view.selected);
+        doc.clipboard_pending = doc.code_waiting();
+    }
+    if (paste || (duplicate && !view.selected.empty())) {
+        ImVec2 at = duplicate ? start + ImVec2(32, 32) : to_canvas(hovered ? mouse : origin + area * 0.5f);
+        auto added = doc.paste_boxes(group, duplicate ? doc.copy_boxes(group, view.selected) : doc.box_clipboard, at.x, at.y,
+                                     !duplicate && doc.clipboard_pending);
+        if (!added.empty()) {
+            view.selected = added;
+            view.wire_selected = false;
+        }
+    }
+    if (group_selection && !view.selected.empty())
+        if (auto* made = doc.group_boxes(group, view.selected, finish.y)) {
+            view.selected = {made->id};
+            view.wire_selected = false;
+        }
     return open_request;
 }

@@ -6,6 +6,7 @@
 //
 // To add one, write both halves, and then add a line to the list at the end.
 #include "synth.hpp"
+#include "sampling.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +115,7 @@ void SoundBox::process(Context& ctx) {
     const When when{ctx.late(), ctx.by_hand()};
     for (int key : arrived) {
         const Value* v = input(key);
-        if (!v || key < 0 || key >= (int)dials.size()) continue;
+        if (!v || key < 0 || key >= (int)dials.size() || !dials[key].port) continue;
         Dial& d = dials[key];
         if (d.knob.trigger) {
             if (v->is_bang()) audio().trigger(*unit, key, 1, true, when);
@@ -163,8 +164,8 @@ bool SoundBox::draw_face(float zoom) {
 
 namespace {
 
-// Written so that "not a number" becomes `low`, which std::clamp doesn't promise.
-float limit(float x, float low, float high) { return x > low ? (x < high ? x : high) : low; }
+using dsp::Edge;
+using dsp::limit;
 
 // Has this changed since last time? Many parts do a fair bit of work when a setting is
 // changed, so there's no sense in doing it for every sample if nothing has.
@@ -174,17 +175,6 @@ struct Watch {
         if (x == was) return false;
         was = x;
         return true;
-    }
-};
-
-// Spots a signal going from low to high, so that sound can be used as a trigger. It has to
-// drop well below before it counts again, or a wobble at the edge would count many times.
-struct Edge {
-    bool high = false;
-    bool rises(float x) {
-        const bool was = high;
-        high = high ? x > 0.3f : x > 0.5f;
-        return high && !was;
     }
 };
 
@@ -342,7 +332,7 @@ struct EnvelopeBox : SoundBox {
 };
 
 // ----------------------------------------------------------------- arithmetic ---
-// These three are named as in Pure Data, and are the same as the Scheme procedures.
+// Scheme spells gain, sum and difference as *~, +~ and -~.
 
 struct TimesUnit : Unit {
     TimesUnit(std::vector<Knob> k) : Unit(std::move(k), 1) {}
@@ -1060,20 +1050,27 @@ std::unique_ptr<Box> create() {
 const std::vector<BoxKind>& sound_boxes() {
     static const char *sources = "sound: sources", *effects = "sound: effects", *sums = "sound: mixing and sums",
                       *listen = "sound: listening";
-    static const std::vector<BoxKind> all = {
-        {"osc", create<OscBox>, sources},         {"pluck", create<PluckBox>, sources},
-        {"kick", create<KickBox>, sources},       {"snare", create<SnareBox>, sources},
-        {"hihat", create<HihatBox>, sources},     {"chaos", create<ChaosBox>, sources},
-        {"envelope", create<EnvelopeBox>, sources}, {"play", create<PlayBox>, sources},
-        {"filter", create<FilterBox>, effects},   {"clip", create<ClipBox>, effects},
-        {"delay", create<DelayBox>, effects},     {"reverb", create<ReverbBox>, effects},
-        {"*~", create<TimesBox>, sums},           {"+~", create<PlusBox>, sums},
-        {"-~", create<MinusBox>, sums},           {"mix", create<MixBox>, sums},
-        {"pan", create<PanBox>, sums},            {"crossfade", create<CrossfadeBox>, sums},
-        {"scale", create<ScaleBox>, sums},        {"limit", create<LimitBox>, sums},
-        {"smooth", create<SmoothBox>, sums},      {"speaker", create<SpeakerBox>, listen},
-        {"recorder", create<RecorderBox>, listen}, {"scope", create<ScopeBox>, listen},
-    };
+    static const std::vector<BoxKind> all = [] {
+        std::vector<BoxKind> boxes = {
+            {"osc", create<OscBox>, sources},         {"pluck", create<PluckBox>, sources},
+            {"kick", create<KickBox>, sources},       {"snare", create<SnareBox>, sources},
+            {"hihat", create<HihatBox>, sources},     {"chaos", create<ChaosBox>, sources},
+            {"envelope", create<EnvelopeBox>, sources}, {"play", create<PlayBox>, sources},
+            {"filter", create<FilterBox>, effects},   {"clip", create<ClipBox>, effects},
+            {"delay", create<DelayBox>, effects},     {"reverb", create<ReverbBox>, effects},
+            {"gain", create<TimesBox>, sums},           {"sum", create<PlusBox>, sums},
+            {"difference", create<MinusBox>, sums},           {"mix", create<MixBox>, sums},
+            {"pan", create<PanBox>, sums},            {"crossfade", create<CrossfadeBox>, sums},
+            {"scale", create<ScaleBox>, sums},        {"limit", create<LimitBox>, sums},
+            {"smooth", create<SmoothBox>, sums},      {"speaker", create<SpeakerBox>, listen},
+            {"recorder", create<RecorderBox>, listen}, {"scope", create<ScopeBox>, listen},
+        };
+        for (auto kind : dsp::resonance_boxes()) boxes.push_back(kind);
+        for (auto kind : dsp::analysis_boxes()) boxes.push_back(kind);
+        for (auto kind : dsp::sample_boxes()) boxes.push_back(kind);
+        for (auto kind : dsp::effect_boxes()) boxes.push_back(kind);
+        return boxes;
+    }();
     return all;
 }
 

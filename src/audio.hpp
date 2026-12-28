@@ -31,6 +31,7 @@ constexpr int most_outs = 16;
 
 // What a unit is given for each block.
 struct Sound {
+    long long first = 0;  // absolute sample number of this block
     int count = 0;                            // how many samples to make: 1 to sound_block
     const float* in[most_knobs] = {};         // each knob, with any signal wired to it
     float wired[most_knobs] = {};             // is there a signal? 0 no, 1 yes, between while fading
@@ -114,6 +115,9 @@ public:
     void turn(Unit& unit, int knob, double value, When when);
     void trigger(Unit& unit, int input, double value, bool bang, When when);
     void beep(const Note& note);
+    // The device can have requested samples ahead of the document clock.
+    double sample_now() const { return clock_known.load() ? clock() * sound_rate + clock_offset.load() : 0; }
+    long long rendered() const { return written.load(); }
     void tidy();  // call now and then, to let go of things no longer in use
 
     // ---- for the sound thread ----
@@ -201,7 +205,7 @@ private:
     std::unique_ptr<Master> master;
     void take_messages();
     void deliver(const Message& m);
-    void run(int count, float* left, float* right);
+    void run(long long first, int count, float* left, float* right);
 };
 
 // The one that plays through the speakers.

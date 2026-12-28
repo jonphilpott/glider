@@ -289,7 +289,7 @@ void Audio::render(float* out, int frames) {
         }
         int count = std::min(frames, sound_block);
         if (!waiting.empty()) count = (int)std::min<long long>(count, waiting.back().due - at);
-        run(count, left, right);
+        run(at, count, left, right);
         for (int i = 0; i < count; ++i) {
             *out++ = left[i];
             *out++ = right[i];
@@ -303,7 +303,7 @@ void Audio::render(float* out, int frames) {
 #endif
 }
 
-void Audio::run(int count, float* left, float* right) {
+void Audio::run(long long first, int count, float* left, float* right) {
     std::fill(left, left + count, 0.0f);
     std::fill(right, right + count, 0.0f);
     static const float fade = 1 / (0.01f * sound_rate);  // cables take 10 ms to fade
@@ -313,6 +313,7 @@ void Audio::run(int count, float* left, float* right) {
     if (plan) for (Step& step : plan->steps) {
         Unit& u = *step.unit;
         Sound s;
+        s.first = first;
         s.count = count;
         s.speakers[0] = left;
         s.speakers[1] = right;

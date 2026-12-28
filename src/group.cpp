@@ -206,3 +206,21 @@ void refresh_ports(Group& group) {
     };
     group.wires.erase(std::remove_if(group.wires.begin(), group.wires.end(), dead), group.wires.end());
 }
+
+bool Group::insert_on_wire(Wire wire, int id) {
+    Box* box = find(id);
+    if (!box || std::find(wires.begin(), wires.end(), wire) == wires.end()) return false;
+    for (const Wire& w : wires)
+        if (w.from_box == id || w.to_box == id) return false;
+    for (const Port& input : box->inputs) {
+        Wire first{wire.from_box, wire.from_key, id, input.key};
+        if (!connect(first)) continue;
+        for (const Port& output : box->outputs)
+            if (connect({id, output.key, wire.to_box, wire.to_key})) {
+                disconnect(wire);
+                return true;
+            }
+        disconnect(first);
+    }
+    return false;
+}

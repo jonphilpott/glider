@@ -63,6 +63,7 @@ private:
     void resolve(Group& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
     void visit(Box* b, std::vector<Box*>& finished);
     void deliver(Box* to, int in_key, const Value& v, bool event);
-    void wave(double at, double end, const std::vector<Box*>& woken, bool by_hand);
+    using Readings = std::vector<std::pair<Box*, Value>>;
+    void wave(double at, double end, const std::vector<Box*>& woken, bool by_hand, const Readings& readings = {});
     void run_box(Box* b, Run& run);
 };

@@ -6,6 +6,7 @@
 #include <set>
 
 #include "script.hpp"
+#include "sampling.hpp"
 
 namespace {
 
@@ -104,6 +105,7 @@ void Player::play(SCM sounds, When when) {
         double value;
     };
     std::vector<Setting> knobs;
+    std::vector<std::function<void()>> tables;
     std::map<std::string, std::unique_ptr<SoundBox>> fresh;
     std::vector<SoundBox*> list;
     std::vector<Connection> joins;
@@ -153,6 +155,12 @@ void Player::play(SCM sounds, When when) {
         for (SCM a = scm_cddr(scm_car(l)); scm_is_pair(a); a = scm_cdr(a)) {
             const std::string name = from_scheme_text(scm_caar(a));
             SCM what = scm_cdar(a);
+            if (name == "data") {
+                auto commit = dsp::prepare_data(*b, from_scheme(what), error);
+                if (!error.empty()) return;
+                if (commit) tables.push_back(std::move(commit));
+                continue;
+            }
             size_t k = 0;
             while (k < b->dials.size() && b->dials[k].name != name) ++k;
             if (k == b->dials.size()) {
@@ -210,6 +218,7 @@ void Player::play(SCM sounds, When when) {
         }
     }
     for (auto& f : fresh) parts[f.first] = std::move(f.second);
+    for (auto& commit : tables) commit();
     for (const Setting& s : knobs) s.box->put(s.dial, s.value, when);
     for (SoundBox* b : list) b->plugged_in = true;
     auto same = [](const Connection& a, const Connection& b) {

@@ -388,8 +388,8 @@
 
 ;; Every entry, as ((subject (name example explanation) ...) ...).
 (define subject-order
-  '("Making a box" "Controls on a page" "Grids" "Automata" "Numbers and angles" "Drawing" "Shapes" "Colours and lines"
-    "Moving and turning" "Sound" "The canvas, from the listener panel" "Finding things out"
+  '("Making a box" "Controls on a page" "Grids" "Automata" "Numbers and angles" "Sequences" "Drawing" "Shapes" "Colours and lines"
+    "Moving and turning" "Sound" "Audio buffers" "The canvas, from the listener panel" "Finding things out"
     "Scheme: the basics" "Scheme: lists" "Scheme: numbers" "Scheme: text"))
 (define (entries-by-subject)
   (map (lambda (subject)

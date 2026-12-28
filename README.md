@@ -13,6 +13,11 @@ the canvas.
     ./glider examples/life.glider     # Life and a sequencer, playing notes
     ./glider examples/notebook.glider # tune an automaton from a notebook
     ./glider examples/sound.glider    # Life plays the strings, with drums and a drone
+    ./glider examples/waves.glider    # morph between waveforms and compare harmonics
+    ./glider examples/samples.glider  # build, record and play buffers
+    ./glider examples/effects.glider  # pitch shifting, sample-rate reduction and a kick controlling a compressor
+    ./glider examples/listen.glider   # a sound drives a level display and a hit counter
+    ./glider examples/rain.glider     # random drops ring a changing body, with a pulsing bass
     ./glider examples/drawing.glider  # shapes, and a kaleidoscope
     ./glider examples/instruments.glider # a sequencer, a synth and an effect, written in the document
     ./glider examples/demo.glider
@@ -26,12 +31,25 @@ Run it from this folder, as paths are relative to where you start it.
 - Connect: drag from one port to another. Outputs are at the bottom.
 - Choose several boxes: hold Shift and drag round them, or Shift+click each one. Ctrl+A is
   all of them, and Escape or a click on empty space is none.
+- Ctrl+Shift+D duplicates the selection. Ctrl+C copies it and Ctrl+V pastes at the
+  pointer, even after opening another document in Glider. Only wires between chosen
+  boxes come along. References in Scheme text and relative file paths stay as written.
+- Ctrl+G puts the selection in a group. Wires crossing its boundary get ports.
+  Leave the current group's ports, parameters and displayed face outside the selection.
+- Drop an unconnected box by its title onto a wire, or double-click a wire and add
+  a box. Glider uses the first compatible input and output. If either is missing,
+  the original wire stays in place.
+- Right-click a selection to align left or top, or distribute three or more boxes
+  with equal gaps. Add a `region` for a named background. Right-click its title for
+  colour, drag its corner to resize. Boxes over it move independently.
+- Ctrl+F finds a box by name or type on this canvas. Home fits the canvas and
+  Shift+Home fits the selection, within the usual zoom limits.
 - Move boxes: drag by the title, or by any empty part. If several are chosen, they all move.
 - Move the view: drag empty space, drag with the middle button, or turn the wheel (with
   Shift for sideways).
 - Zoom the canvas: Ctrl and the wheel.
 - Anything long in a `notebook` or `view` scrolls when the mouse is over it.
-- Drag the bottom right corner of a `notebook`, `note`, `view` or `scope` to resize it. Double-click
+- Drag the bottom right corner of a `notebook`, `note`, `view`, `waveform` or `scope` to resize it. Double-click
   the corner to let it choose its own height again.
 - Delete: choose some boxes or a wire, press Delete.
 - Open a group, a notebook or a library box: double-click its title.
@@ -55,21 +73,72 @@ Run it from this folder, as paths are relative to where you start it.
   `menu`, `keyboard` (piano keys). Each also has an input that moves it
   (except `keyboard`), and is saved as you left it
 - Time: `clock`, `counter`
+- Data: `history`, `plot`, `curve`
 - Values: `add`, `mtof` (turns a MIDI note number into a pitch in Hz), `noise` (a random
   grid), `view`
 - `notebook`, `note`: pages of Scheme and text (see below)
 - Sound (see below):
-  - sources: `osc`, `pluck`, `kick`, `snare`, `hihat`, `chaos`, `envelope`, and `play`, for
-    sounds written in Scheme
-  - effects: `filter`, `clip`, `delay`, `reverb`
-  - mixing and sums: `*~` (volume), `+~`, `-~`, `mix`, `pan`, `crossfade`, `scale`, `limit`,
+  - sources: `osc`, `pluck`, `kick`, `snare`, `hihat`, `chaos`, `envelope`,
+    `dust`, `particle`, `wander`, `hold`, `slope`, `wavetable`, `harmonic`, and
+    `play` for sounds written in Scheme
+  - samples: `buffer`, `sample`, `read`, `write`, `waveform`
+  - effects: `filter`, `clip`, `delay`, `reverb`, `resonator`, `fold`, `lpg`, `chorus`, `samplehold`,
+    `compressor`, `shift`, `decimate`
+  - mixing and sums: `gain` (volume), `sum`, `difference`, `mix`, `pan`, `crossfade`, `scale`, `limit`,
     `smooth`
-  - listening: `speaker`, `recorder`, `scope`
+  - listening: `speaker`, `recorder`, `scope`, `follow`, `onset`, `snapshot`, `edge`
 - `beep`: plays a MIDI note number (60 is middle C), with nothing to set up
 - `group`: a box made of boxes
 - `in`, `out`, `param`: used inside a group to make its ports and settings
 - Library, written in Scheme: `life`, `scan` (plays a grid), `sequencer`,
   `kaleidoscope`, `acid` (a bass synth), `wah` (an effect)
+
+## Working with data
+
+Open `examples/data.glider` and press **Run**. Draw across the curve, then try
+changing the smoothing radius in the notebook. Move the slider on the right to
+compare a drawn line with a trace collected over time.
+
+- `history` collects the latest numbers and sends a list, oldest first. Right-click
+  to set **length** (1 to 16384, initially 128). Click **clear** or send a bang to
+  the second input to start again. The history starts empty each time you open a file.
+- `plot` fits a list of finite numbers to its height. Rest the pointer over it to
+  read a sample's index and value. For dense data it draws the minimum and maximum
+  in each column so short peaks remain visible.
+- `curve` sends a list when loaded, edited or triggered. Drag across it to draw
+  between −1 and 1. A new curve has 64 points. Right-click and edit **points**
+  to specify another sequence, e.g. `0 1 0 -1 0` (up to 4096 values). The points
+  are saved in the document. One drag is one undo step.
+
+Drag the corner of a plot or curve to resize it. Both work with ordinary numbers
+on the canvas. For a continuous audio signal use `scope`.
+
+### Sequences in Scheme
+
+These operations take lists or vectors and leave the original alone. Sequence
+results keep the input form. On a wire a Scheme vector travels as a list.
+
+```scheme
+(interpolate #(0 10 20) 1.5)     ; 15.0, at a fractional index
+(resample '(0 2 0) 5)            ; (0 1 2 1 0)
+(normalize '(-4 2 0))            ; (-1 1/2 0)
+(smooth '(0 6 0) 1)              ; (3 2 3)
+(rotate-data #(1 2 3) -1)        ; #(3 1 2)
+```
+
+Interpolation clamps at the ends. Resampling uses linear interpolation between
+the first and last points. Use it for shapes and tables. It does no anti-alias
+filtering. Normalization sets the peak magnitude to 1 or an optional target.
+Smoothing averages a sample with its neighbours within the given radius.
+
+Use `(grid-row g y)` or `(grid-column g x)` to get a list, with the same wrapping
+as `grid-ref`. To work on a buffer, copy a channel to a vector. Channel 0 is the
+default. Keep the original rate when putting the result back into a mono buffer.
+
+```scheme
+(vector->buffer (normalize (buffer->vector b 0) 0.8)
+                #:rate (buffer-rate b))
+```
 
 ## Sound
 
@@ -77,25 +146,25 @@ Try `examples/sound.glider`. The smallest document that makes a noise is `osc` i
 
 - It works like a modular synthesizer. **Thick wires carry sound**, which flows all the
   time; the thin ones carry numbers and bangs, which arrive now and then. One thick wire is
-  one channel, so stereo takes two. A `speaker` or `reverb` with only one side plugged in
+  one channel, so stereo takes two. A `speaker`, `chorus` or `reverb` with only one side plugged in
   uses it for both.
 - **Sound ports take numbers and bangs too.** A number turns the knob of the same name, so
   a `slider` can drive a filter. A sound is *added* to the knob: a slow `osc`, made bigger
-  with a `*~`, moves a filter's cutoff up and down around where you've set it. The one
-  exception is `gain` on the `*~` box, which multiplies.
+  with a `gain`, moves a filter's cutoff up and down around where you've set it. The one
+  exception is the second input of `gain`, which multiplies.
 - **Pitches are in Hz.** For note numbers use the `mtof` box, or `(mtof 60)` in Scheme.
   `ftom` goes the other way.
 - `pluck` plays a note for each number that arrives, and up to eight can ring together, so
   a chord works. The others play one note at a time.
-- For a synth voice: `osc` into `*~` into `speaker`, with an `envelope` plugged into the
-  gain of the `*~`. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
+- For a synth voice: `osc` into `gain` into `speaker`, with an `envelope` plugged into the
+  second input of `gain`. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
 - Several wires into one port are added together. Loops are fine, with a delay of 64
   samples (about 1.3 ms) each time round.
 - What you do by hand, such as pressing a button or turning a knob, is heard straight away.
   Anything triggered by a clock is always heard the same moment later (usually 27 ms), which
   is what keeps the rhythm exact.
 - Plugging and unplugging fades over 10 ms, so it doesn't click.
-- **Sums**: `*~` with a gain of 0.5 halves a signal. `scale` stretches -1 to 1 into any
+- Set `gain` to 0.5 to halve a signal. `scale` stretches -1 to 1 into any
   range, so a slow `osc` can sweep a filter from 200 to 2000. `smooth` turns jumps into
   slides. `pan` and `crossfade` can be moved by a signal too.
 - **To record**, wire the same things to a `recorder` as to the `speaker` and press its
@@ -103,7 +172,141 @@ Try `examples/sound.glider`. The smallest document that makes a noise is `osc` i
   32-bit floats, before the limiter. Its `record` input takes 1 to start and 0 to stop, so a
   `toggle` or a clock can do it. It carries on if the window is hidden.
 - Sound can go in and out of groups. A limiter protects your ears if things get too loud.
-- `gain` is now called `*~`, and `synth` is `play`. Old files still open.
+- Older documents using `*~`, `+~`, `-~` and `synth` open as `gain`, `sum`, `difference` and `play`.
+
+### Things that ring
+
+Try `examples/rain.glider`. Follow the three sounds down the page.
+
+- On the left, `dust` sends random clicks into a `resonator`. Turn **structure** slowly
+  from 0 to 1 to hear bells, strings and metal plates. Try a drum in place of the dust.
+  The `wander` above it glides between random values. Here it moves the brightness.
+- In the middle, `particle` makes its own pings. Set **spread** to 0 to hear one pitch,
+  then try 12 to scatter the pings up to an octave above and below it.
+- On the right, `fold` bends a sine wave back on itself. The `hold` changes the amount
+  in random steps. A clock strikes the low-pass gate (`lpg`) so the bass gets quieter
+  and darker after each beat. Try turning up **decay** to let the notes run together.
+
+All three feed a single `chorus`. Its two outputs carry slightly different copies of the
+sound. Turn **amount** down to 0 to hear the original.
+
+### Listening to sound
+
+Open `examples/listen.glider`. Each time `slope` reaches its peak, `samplehold` takes
+a pitch control value from `wander` and the low-pass gate lets a note through.
+Change the rate of `slope` to change the tempo.
+
+The two branches below the gate listen to the result.
+
+- `follow` sends two signals, level and brightness. Here `snapshot` reads the level
+  30 times a second and sends ordinary numbers to `view`. Try the brightness output
+  instead, or use the number to control a drawing in a notebook. If several readings
+  arrive between frames, only the latest goes out.
+- `onset` sends a short pulse when it hears an attack. `edge` turns each pulse into
+  a bang and `counter` counts them. It counts what the detector hears, so very soft
+  attacks or notes close together may go uncounted. Try wiring the peak of `slope`
+  straight to `edge` to count the triggers instead.
+
+Use `edge` with any signal. It fires above **threshold** and waits for the signal to
+fall by **gap** below that threshold before firing again. Hits between frames keep
+their individual times. As with clocks, Glider skips old hits after a long pause.
+
+The **mode** of `slope` can be `loop` for modulation, `audio` for a pitched wave,
+`ad` for a single rise and fall or `ar` to sustain until released. Its other two
+outputs are gates for the ends of the rise and fall. Use `samplehold` to keep a
+signal steady between triggers, or `hold` to generate random steps at a fixed rate.
+
+### Sound as data
+
+Open `examples/waves.glider` and press **Run**. Move **morph** to blend between
+the two cycles drawn on the left. The other notebook sets the strengths of six
+harmonics. Change a number and press Shift+Enter, then use **position** on
+`crossfade` to compare the two sounds.
+
+- `wavetable` repeats a cycle at **freq** Hz. A list of numbers is one cycle.
+  A list of equal-length lists gives several cycles, one per channel. **morph**
+  goes from the first at 0 to the last at 1. Each cycle is centred and normalised.
+- `harmonic` adds up to 32 harmonics. The first weight controls **freq**, the next
+  controls twice that frequency and so on. Try `(harmonic~ 220 '(0.6 0 0.2))`
+  in a notebook connected to `play`.
+
+Open `examples/samples.glider` and press **Run**. The notebook makes a bell one
+sample at a time. Try **speed** at 0.5 and -1. Press **Record** on `write` to
+replace the bell with one second of the oscillator on the right.
+
+A buffer carries a sample rate and one or more channels. A frame is one sample
+from each channel at the same instant. Frames and channels both start at zero.
+A thin wire carries the whole buffer to as many boxes as you like.
+
+- `buffer` accepts lists, buffers and WAV paths. To load a recording, enter its
+  path in **file** and press **Load**. The other two outputs give the frame
+  count and sample rate. Paths are relative to the folder Glider started in.
+- `sample` plays a new buffer at its original pitch. Send a bang to **hit** to
+  start again or choose **loop** to keep going. Negative speed plays backwards.
+- `read` takes a frame number, including fractions. It interpolates between
+  samples. Send a signal to **frame** to move through the buffer at any speed.
+  The ends can clamp or wrap. Playback uses the first two channels, duplicating mono.
+- `write` records a fixed length of sound into a new stereo buffer, up to 60 seconds.
+  Send a bang or press **Record**. It sends the buffer when the take finishes.
+  Takes live in memory. Use `recorder` to keep a WAV file on disk.
+- `waveform` shows the first two channels over the whole duration. Drag its
+  corner to resize it. Use `scope` for a live signal.
+
+A saved document keeps the file path and notebook code. On reopening, the
+file is loaded again and **Run** regenerates any computed buffers. WAV loading
+accepts PCM and floating-point files up to 64 MiB. Buffers can have up to
+64 channels. Use 2 to 1,048,576 frames per wavetable cycle.
+
+In Scheme, try each expression in its own cell. Connect the notebook to
+`play` and its outputs to `speaker`.
+
+```scheme
+(define cycle (buffer-build 256 (lambda (i) (sin (* tau (/ i 256))))))
+(wavetable~ 220 cycle)
+(sample~ cycle #:mode 'loop #:speed -1)
+(read~ cycle (scale~ (slope~ 110) 0 255))
+```
+
+`(buffer '(0 1 0 -1) #:rate 8000)` constructs a short buffer directly.
+`(load-wav "recordings/take.wav")` reads a file. Inspect it with
+`buffer-length`, `buffer-rate`, `buffer-channels` and `buffer-ref`.
+`(buffer-set cycle 0 0.5)` returns an edited copy. Use `buffer-build` for
+a whole transformation, calling `buffer-ref` inside the function.
+
+### Processing a sound
+
+Open `examples/effects.glider`. A saw wave plays alongside a transposed copy.
+The kick briefly turns both down. Try these changes one at a time.
+
+- Move **position** on `crossfade` from 0 to 1 to hear the original and then the
+  shifted voice. Set **semitones** on `shift` to 7 for a fifth, 12 for an octave
+  up or -12 for an octave down. It keeps the tempo. **size** changes the length
+  of the little overlapping pieces of sound, from 4 to 64 ms. Short pieces
+  follow attacks more closely. Longer ones tend to sound smoother.
+- Turn **rate** on `decimate` up to 48000 to hear the unchanged signal, then
+  down to 2000 to hear high tones fold back into lower ones. The rest of the
+  document still runs at 48000 Hz. For stepped modulation try
+  `(decimate~ (wander~ 1) 6)`.
+- Turn **level-2** on `mix` to 0. The kick goes quiet but its wire to the
+  **sidechain** input of `compressor` still makes the saw dip on each beat.
+  Watch the number in `view` to see how many dB it loses. Turn **ratio** to 1
+  to stop the dips, or increase **release** to make them last longer.
+
+Without a sidechain the compressor listens to its own input. **threshold** is
+in dB relative to full scale. At a **ratio** of 4, each 4 dB above the threshold
+becomes 1 dB. **attack** and **release** are in seconds. A soft **knee** eases
+into compression. **makeup** adds gain in dB afterwards.
+
+In Scheme, give both stereo channels the same sidechain to make them dip together.
+Otherwise each channel follows its own level. This puts a kick and a sustained tone
+in the same mix, with the kick controlling the tone.
+
+```scheme
+(let ((beat (kick~ (slope~ 2 #:out 'peak))))
+  (+~ (*~ 0.4 beat)
+      (compressor~ (*~ 0.25 (osc~ 165))
+                   #:sidechain beat #:threshold -24 #:release 0.08)))
+```
 
 ### Sounds written in Scheme
 
@@ -119,9 +322,17 @@ and that into a `speaker`. Then type a sound into a live cell:
 - A sound is a **description**, and a value like any other. The `play` box compares each new
   one with the last and changes only what's different, so moving a slider never restarts it.
 - The names end in `~`, as in Pure Data: `osc~`, `noise~`, `pluck~`, `kick~`, `snare~`,
-  `hihat~`, `envelope~`, `filter~`, `clip~`, `limit~`, `delay~`, `reverb~`, `chaos~`.
+  `hihat~`, `dust~`, `particle~`, `wander~`, `hold~`, `resonator~`, `fold~`, `lpg~`, `chorus~`,
+  `harmonic~`, `wavetable~`, `sample~`, `read~`, `compressor~`, `shift~`, `decimate~`,
+  `slope~`, `samplehold~`, `follow~`, `onset~`, `envelope~`, `filter~`, `clip~`, `limit~`, `delay~`, `reverb~`, `chaos~`.
   `(help filter~)` explains each one.
-- `+~`, `-~` and `*~` do arithmetic on sounds. Adding mixes them. Anywhere that takes a
+- Try `(chorus~ (resonator~ (dust~ 7) 220 #:bright (scale~ (wander~ 0.6) 0.4 0.8)))`
+  for the left side of the rain example.
+- To listen to a stereo input try `(follow~ in~ 'bright)`. To strike a drum at each
+  peak try `(kick~ (slope~ 2 #:out 'peak))`. To get ordinary values or bangs, wire
+  the output of `play` to a `snapshot` or `edge` box.
+- The Scheme names for `sum`, `difference` and `gain` are `+~`, `-~` and `*~`.
+  Adding mixes sounds. Anywhere that takes a
   number also takes a sound: `(osc~ (+~ 220 (*~ 5 (osc~ 6))))` is vibrato.
 - `scale~`, `limit~`, `smooth~` and `crossfade~` are the same as the boxes.
 - `(pan~ sound -1)` and `(stereo~ left right)` make stereo, and everything after that works
@@ -473,8 +684,11 @@ in a Scheme box uses the same commands, without the `draw`.
 8. `src/document.cpp` - files, the library and undo
 9. `src/commands.cpp` - how the listener panel changes the canvas
 10. `src/canvas.cpp`, `src/app.cpp`, `src/inspector.cpp` - drawing and the mouse
-11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` -
-    the sound boxes; add your own here. `src/player.cpp` - sounds described in Scheme. `src/recorder.cpp` - WAV files.
+11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` and
+    `src/resonance.cpp` - the sound boxes. `src/analysis.cpp` - modulation and listening.
+    `src/sampling.cpp` - tables, buffers, WAV input and sample playback.
+    `src/effects.cpp` - compression, pitch shifting and sample-rate reduction.
+    `src/player.cpp` - sounds described in Scheme. `src/recorder.cpp` - WAV files.
     `src/sound.cpp` - the speakers
 12. `src/markdown.cpp`, `src/images.cpp` - text, links and pictures. `src/desktop.cpp` - the
     clipboard and your browser
@@ -488,13 +702,38 @@ in a Scheme box uses the same commands, without the `draw`.
 3. Scheme boxes with Guile, plus one crude beep (done)
 4. Notebooks, sticky notes, the listener panel, self-documentation (done)
 5. Proper sound, built from the parts in the partials library (the engine, a first batch of
-   boxes, and sounds written in Scheme are done). Next: more of partials, such as wavetables,
-   resonators and chorus.
+   boxes, sounds written in Scheme and the four rounds of additions below are done).
 6. Drawing (the commands are done; the rest is below)
 7. Whatever takes our fancy (camera, MIDI, talking to an Arduino over serial)
 
 We began with s7 and changed to Guile 3.0: it was four times faster at Life written in
 plain Scheme, and s7 couldn't interrupt some endless loops.
+
+### Next phases after the sound additions
+
+- **Phase 5 · Canvas editing** — Group, duplicate and copy selections, insert boxes
+  on wires, arrange boxes, find and frame selections, and label regions. Implemented.
+- **Phase 6 · Working with data** — Sequence operations, grid rows and columns,
+  buffer conversions, history, plots and editable curves. Implemented.
+- **Phase 9 · Inspecting a running patch** — Hover over a wire to see recent numbers,
+  event times, a small scope or a buffer or grid preview. Trace a value to its source.
+  Pause ordinary computation and advance by time, event or propagation wave.
+- **Phase 10 · Annotated experiments** — Pair runnable patches with notebook notes
+  that explain what to change and what to observe. Start with Fourier editing,
+  sonified Life and a strange attractor. Keep specialised behaviours in Scheme.
+
+### Sound
+
+Prefer parts that work in many documents. More specialised instruments and behaviours
+can live in the library as groups or Scheme.
+
+1. Excitation and resonance (done). Random impulses and modulation, particles, modal
+   resonance, wavefolding, low-pass gates and stereo chorus.
+2. Modulation and analysis (done). A slope generator, sample and hold, level and brightness following,
+   onset detection, and ways to turn signals into ordinary values and events.
+3. Sound as data (done). Wavetables, harmonic spectra, audio buffers, WAV loading, sample
+   playback, reading and writing buffers, and viewing waveforms.
+4. General effects (done). Compression, pitch shifting and sample-rate reduction.
 
 ### Drawing
 

@@ -35,6 +35,13 @@ public:
     // Tell the document that boxes, wires or settings in `where` were edited.
     void changed(Group& where);
 
+    // Remains available when another document is opened.
+    std::string box_clipboard;
+    bool clipboard_pending = false;
+    std::string copy_boxes(const Group& from, const std::set<int>& ids) const;
+    std::set<int> paste_boxes(Group& into, const std::string& text, float x, float y, bool pending = false);
+    GroupBox* group_boxes(Group& where, const std::set<int>& ids, float bottom);
+
     // ---- undo ----
     // Call when the user has finished doing something (let go of the mouse, left
     // a text field). If anything changed since last time, that's one undo step.

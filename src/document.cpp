@@ -95,10 +95,11 @@ static std::string port_text(const std::vector<Port>* ports, int key) {
 }
 
 // `heading` is "document" for the whole thing, and "group" for one inside it.
-static void write_group(std::ostringstream& out, const Group& p, const std::string& indent, const char* heading) {
+static void write_group(std::ostringstream& out, const Group& p, const std::string& indent, const char* heading, const std::set<int>* ids = nullptr) {
     out << "(" << heading;
-    if (p.face_box) out << "\n" << indent << "  (face " << p.face_box << ")";
+    if (!ids && p.face_box) out << "\n" << indent << "  (face " << p.face_box << ")";
     for (auto& b : p.boxes) {
+        if (ids && !ids->count(b->id)) continue;
         out << "\n" << indent << "  (box " << b->id << " " << quote(b->type_name) << " (at " << number_text(b->x)
             << " " << number_text(b->y) << ") (name " << quote(b->name) << ")";
         for (auto& s : b->settings) {
@@ -119,6 +120,7 @@ static void write_group(std::ostringstream& out, const Group& p, const std::stri
         out << ")";
     }
     for (const Wire& w : p.wires) {
+        if (ids && (!ids->count(w.from_box) || !ids->count(w.to_box))) continue;
         Box *from = p.find(w.from_box), *to = p.find(w.to_box);
         out << "\n" << indent << "  (wire " << w.from_box << " " << port_text(from ? &from->outputs : nullptr, w.from_key)
             << " " << w.to_box << " " << port_text(to ? &to->inputs : nullptr, w.to_key) << ")";
@@ -648,6 +650,125 @@ static std::set<std::string> enclosing_libraries(const Group& p) {
     for (GroupBox* o = p.owner; o; o = o->parent ? o->parent->owner : nullptr)
         if (!o->library.empty()) names.insert(o->library);
     return names;
+}
+
+// A selection travels as a small document. A saved group remains a reference
+// to the library and a local group includes its whole contents.
+std::string Document::copy_boxes(const Group& from, const std::set<int>& ids) const {
+    std::ostringstream out;
+    write_group(out, from, "", "document", &ids);
+    return out.str();
+}
+
+std::set<int> Document::paste_boxes(Group& into, const std::string& text, float x, float y, bool pending) {
+    if (text.empty()) return {};
+    const auto enclosing = enclosing_libraries(into);
+    auto copy = from_text(text, enclosing);
+    if (!copy || copy->boxes.empty()) return {};
+    if (!warnings.empty()) {
+        report_warnings();
+        return {};
+    }
+    float left = copy->boxes[0]->x, top = copy->boxes[0]->y;
+    for (auto& b : copy->boxes) {
+        left = std::min(left, b->x);
+        top = std::min(top, b->y);
+    }
+    std::map<int, int> ids;
+    std::set<int> added;
+    for (auto& b : copy->boxes) {
+        int old = b->id;
+        b->id = 0;
+        b->x += x - left;
+        b->y += y - top;
+        int id = into.add(std::move(b))->id;
+        ids[old] = id;
+        added.insert(id);
+    }
+    for (Wire w : copy->wires) {
+        w.from_box = ids.at(w.from_box);
+        w.to_box = ids.at(w.to_box);
+        into.connect(w);
+    }
+    changed(into);
+    if (pending) {
+        code_allowed = false;
+        code_allowed = !code_waiting();
+    }
+    return added;
+}
+
+// Move the actual boxes, so counters, notes and sounding voices carry on.
+// Every inner port used from outside gets one boundary box, even with fan-out.
+GroupBox* Document::group_boxes(Group& where, const std::set<int>& ids, float bottom) {
+    if (ids.empty()) return nullptr;
+    float left = INFINITY, top = INFINITY;
+    for (int id : ids) {
+        Box* b = where.find(id);
+        if (!b) return nullptr;
+        if (b->type_name == "in" || b->type_name == "out" || b->type_name == "param" || where.face_box == id) {
+            error = "Leave the parent group's ports, parameters and displayed face outside the selection.";
+            return nullptr;
+        }
+        left = std::min(left, b->x);
+        top = std::min(top, b->y);
+        bottom = std::max(bottom, b->y + 80);
+    }
+    auto* group = static_cast<GroupBox*>(where.add(std::make_unique<GroupBox>()));
+    group->x = left;
+    group->y = top;
+    Group& inner = *group->contents;
+    for (auto& slot : where.boxes)
+        if (ids.count(slot->id)) {
+            slot->x -= left;
+            slot->y += 120 - top;
+            inner.add(std::move(slot));
+        }
+    where.boxes.erase(std::remove(where.boxes.begin(), where.boxes.end(), nullptr), where.boxes.end());
+
+    using Endpoint = std::pair<int, int>;
+    std::map<Endpoint, int> ins, outs;
+    std::set<std::string> names;
+    auto boundary = [&](bool input, int id, int key) {
+        auto& ports = input ? ins : outs;
+        int& edge = ports[{id, key}];
+        if (!edge) {
+            Box* b = inner.find(id);
+            auto& list = input ? b->inputs : b->outputs;
+            std::string base = input ? "in" : "out";
+            for (auto& p : list) if (p.key == key) base = p.name;
+            std::string name = base;
+            for (int n = 2; !names.insert(name).second; ++n) name = base + "-" + std::to_string(n);
+            Box* port = inner.add(make_box(input ? "in" : "out"));
+            *port->setting("name") = name;
+            port->x = 180 * (ports.size() - 1);
+            port->y = input ? 0 : bottom - top + 180;
+            edge = port->id;
+            if (input) inner.connect({edge, 0, id, key});
+            else inner.connect({id, key, edge, 0});
+        }
+        return edge;
+    };
+    auto before = std::move(where.wires);
+    where.wires.clear();
+    for (Wire w : before) {
+        bool from = ids.count(w.from_box), to = ids.count(w.to_box);
+        if (from && to) {
+            inner.wires.push_back(w);
+            continue;
+        }
+        if (from) {
+            w.from_key = boundary(false, w.from_box, w.from_key);
+            w.from_box = group->id;
+        }
+        if (to) {
+            w.to_key = boundary(true, w.to_box, w.to_key);
+            w.to_box = group->id;
+        }
+        where.wires.push_back(w);
+    }
+    changed(where);
+    return group;
 }
 
 void Document::changed(Group& where) {

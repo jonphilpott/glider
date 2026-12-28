@@ -132,6 +132,9 @@ public:
     virtual SoundPort sound_port(bool /*output*/, int key) { return {unit, key}; }
     // Called before the sound engine first meets our unit, once any settings are loaded.
     virtual void plug_in() {}
+    // Main thread. Take the next ordinary value or bang from output 0 of a sound
+    // converter, up to (but excluding) the first sample still being rendered.
+    virtual bool read_sound(long long /*until*/, long long& /*sample*/, Value&) { return false; }
     // Any more units that we have inside, and how they're wired. If that changes, set
     // `rewired`, and this will be called again.
     virtual void inner_sounds(std::vector<std::shared_ptr<Unit>>&, std::vector<Connection>&) {}

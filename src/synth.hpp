@@ -48,3 +48,24 @@ public:
 const std::vector<BoxKind>& sound_boxes();
 // One of them by name, for use inside a description (player.hpp), or nullptr.
 std::unique_ptr<SoundBox> make_part(const std::string& kind);
+
+// Shared by synth.cpp and resonance.cpp.
+namespace dsp {
+// Written so that "not a number" becomes `low`, which std::clamp doesn't promise.
+inline float limit(float x, float low, float high) { return x > low ? (x < high ? x : high) : low; }
+
+// Spots a signal going from low to high, so that sound can be used as a trigger. It has to
+// drop well below before it counts again, or a wobble at the edge would count many times.
+struct Edge {
+    bool high = false;
+    bool rises(float x) {
+        const bool was = high;
+        high = high ? x > 0.3f : x > 0.5f;
+        return high && !was;
+    }
+};
+
+std::vector<BoxKind> resonance_boxes();
+std::vector<BoxKind> analysis_boxes();
+std::vector<BoxKind> effect_boxes();
+}  // namespace dsp

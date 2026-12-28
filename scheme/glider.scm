@@ -7,12 +7,10 @@
 ;;;
 ;;; Its companion, listener.scm, is for typing Scheme while a document runs.
 ;;;
-;;; HOW THE TWO HALVES TALK. While a box is running, Scheme never calls into C++.
-;;; It just makes a note of what the box wants ("emit this", "wake me then") and
-;;; hands the whole list back when it has finished. That matters because a Scheme
-;;; error abandons whatever was running by jumping straight out of it. Jumping
-;;; over C++ code would skip its destructors, leaking memory or worse. If there is
-;;; never any C++ in the middle, there is nothing to skip.
+;;; HOW THE TWO HALVES TALK. A box makes a note of what it wants ("emit
+;;; this", "wake me then") and hands the list back when it has finished.
+;;; A Scheme error can jump straight over C++ destructors. The native WAV
+;;; reader gives its temporary buffer to Guile's unwinder for this reason.
 
 (define-module (glider)
   #:use-module (rnrs bytevectors)
@@ -29,6 +27,9 @@
             emit now wake-in wake-at bang
             make-grid grid? grid-width grid-height grid-cells
             grid-ref grid-set! grid-build grid-copy rows->grid grid->rows neighbours
+            grid-row grid-column
+            interpolate resample normalize smooth rotate-data
+            buffer->vector vector->buffer
             evolve iterate around
             draw drawing? drawing-width drawing-height
             push pop translate rotate scale reset-matrix
@@ -42,6 +43,10 @@
             ;; sounds: named as in Pure Data, which also keeps them from hiding Scheme's
             ;; own filter and delay
             sound? osc~ noise~ pluck~ kick~ snare~ hihat~ envelope~ filter~ clip~ limit~
+            buffer buffer? buffer-build buffer-rate buffer-length buffer-channels buffer-ref buffer-set load-wav
+            harmonic~ wavetable~ sample~ read~
+            slope~ samplehold~ follow~ onset~ compressor~ shift~ decimate~
+            dust~ particle~ wander~ hold~ resonator~ fold~ lpg~ chorus~
             delay~ reverb~ chaos~ +~ -~ *~ stereo~ pan~ left~ right~ pitch~ gate~ in~
             scale~ smooth~ crossfade~
             clamp lerp remap dist pi tau deg mtof ftom
@@ -53,6 +58,7 @@
             thing? thing-value
             ;; for C++
             glider-read glider-write glider-load glider-page-parts glider-read-page glider-declaration? glider-in-box? glider-new glider-carry
+            glider-buffer-parts glider-make-buffer glider-install-wav-reader!
             glider-run glider-draw glider-save-svg glider-sound-plan))
 
 ;;; ---------------------------------------------------------- documentation ---
@@ -196,6 +202,13 @@
       (error "rows->grid: the rows must all be the same length, but they are" (map vector-length rows)))
     (let ((all (list->vector rows)))
       (grid-build width (vector-length all) (lambda (x y) (vector-ref (vector-ref all y) x))))))
+
+(document! 'grid-row "(grid-row g y)" "Row y as a list, wrapping like grid-ref.")
+(define (grid-row g y)
+  (if (zero? (grid-height g)) '() (list-tabulate (grid-width g) (lambda (x) (grid-ref g x y)))))
+(document! 'grid-column "(grid-column g x)" "Column x as a list, wrapping like grid-ref.")
+(define (grid-column g x)
+  (if (zero? (grid-width g)) '() (list-tabulate (grid-height g) (lambda (y) (grid-ref g x y)))))
 
 (document! 'grid->rows
   "(grid->rows grid)"
@@ -373,6 +386,57 @@
             (drawing-count d) (if (= 1 (drawing-count d)) "" "s"))))
 
 ;;; ----------------------------------------------- what a running box can do ---
+
+(subject! "Sequences")
+
+;; Index a list once, even when we need many samples from it.
+(define (indexed xs) (if (vector? xs) xs (list->vector xs)))
+(define (build-like xs n f)
+  (let ((v (make-vector n)))
+    (do ((i 0 (+ 1 i))) ((= i n) (if (vector? xs) v (vector->list v)))
+      (vector-set! v i (f i)))))
+
+(document! 'interpolate "(interpolate xs index)"
+  "Read a list or vector at a fractional index. Between samples use a straight line, beyond either end use the nearest value.")
+(define (interpolate xs index)
+  (let* ((v (indexed xs)) (last (- (vector-length v) 1)))
+    (when (< last 0) (error "cannot interpolate an empty sequence"))
+    (let* ((x (clamp index 0 last)) (i (inexact->exact (floor x))))
+      (if (= x i) (vector-ref v i)
+          (lerp (vector-ref v i) (vector-ref v (+ i 1)) (- x i))))))
+
+(document! 'resample "(resample xs count)"
+  "Return count evenly spaced samples, including the endpoints. One sample gives the first value. Keeps the list or vector form.")
+(define (resample xs count)
+  (unless (and (exact-integer? count) (<= 0 count 16777216)) (error "invalid sample count" count))
+  (let* ((v (indexed xs)) (step (/ (- (vector-length v) 1) (max 1 (- count 1)))))
+    (build-like xs count (lambda (i) (interpolate v (* step i))))))
+
+(document! 'normalize "(normalize xs [peak])"
+  "Scale a list or vector so its largest absolute value reaches peak (default 1). Silence stays silent.")
+(define* (normalize xs #:optional (peak 1))
+  (unless (and (real? peak) (finite? peak) (>= peak 0)) (error "invalid peak" peak))
+  (let* ((v (indexed xs)) (n (vector-length v))
+         (largest (do ((i 0 (+ i 1)) (m 0 (max m (abs (vector-ref v i))))) ((= i n) m))))
+    (build-like xs n (lambda (i) (if (zero? largest) 0 (* peak (/ (vector-ref v i) largest)))))))
+
+(document! 'smooth "(smooth xs [radius])"
+  "Average each sample with up to radius neighbours on either side (default 1). The window shrinks at the ends.")
+(define* (smooth xs #:optional (radius 1))
+  (unless (and (exact-integer? radius) (>= radius 0)) (error "invalid radius" radius))
+  (let* ((v (indexed xs)) (n (vector-length v)) (sums (make-vector (+ n 1) 0)))
+    (do ((i 0 (+ i 1))) ((= i n))
+      (vector-set! sums (+ i 1) (+ (vector-ref sums i) (vector-ref v i))))
+    (build-like xs n (lambda (i)
+      (let ((a (max 0 (- i radius))) (b (min n (+ i radius 1))))
+        (/ (- (vector-ref sums b) (vector-ref sums a)) (- b a)))))))
+
+(document! 'rotate-data "(rotate-data xs places)"
+  "Shift a list or vector left with wraparound. Negative places shift right. For turning drawings use rotate.")
+(define (rotate-data xs places)
+  (unless (exact-integer? places) (error "expected a whole number of places" places))
+  (let* ((v (indexed xs)) (n (vector-length v)))
+    (build-like xs n (lambda (i) (vector-ref v (modulo (+ i places) n))))))
 
 (subject! "Making a box")
 (document! 'bang
@@ -1044,6 +1108,85 @@
 (define (glider-save-svg plain name)
   (attempt "svg" (lambda () (save-svg (plain->value plain) name))))
 
+;;; Buffers are values. Each channel is packed into a private vector of floats.
+;;; Editing a buffer makes a new value, so playing the old one is always safe.
+(subject! "Audio buffers")
+(define-record-type audio-buffer (%buffer rate channels) buffer?
+  (rate buffer-rate) (channels channels-of))
+(define (glider-buffer-parts plain)
+  (let ((v (plain->value plain)))
+    (and (buffer? v) (vector (buffer-rate v) (channels-of v)))))
+(define (glider-make-buffer rate channels)
+  (check-rate rate)
+  (unless (and (vector? channels) (<= 1 (vector-length channels) 64)
+               (every f32vector? (vector->list channels))
+               (positive? (f32vector-length (vector-ref channels 0)))
+               (every (lambda (c) (= (f32vector-length c) (f32vector-length (vector-ref channels 0))))
+                      (vector->list channels)))
+    (error "invalid audio channels"))
+  (%buffer rate channels))
+(define wav-reader #f)
+(define (glider-install-wav-reader! reader) (set! wav-reader reader))
+(document! 'buffer? "(buffer? value)" "Is this an audio buffer?")
+(document! 'buffer-rate "(buffer-rate b)" "Frames per second in this buffer.")
+(document! 'buffer-channels "(buffer-channels b)" "Number of channels, starting with the left.")
+(define (buffer-channels b) (vector-length (channels-of b)))
+(document! 'buffer-length "(buffer-length b)" "Number of frames in each channel.")
+(define (buffer-length b) (f32vector-length (vector-ref (channels-of b) 0)))
+(set-record-type-printer! audio-buffer
+  (lambda (b port)
+    (format port "#<buffer: ~a frames, ~a channels, ~a Hz>"
+            (buffer-length b) (buffer-channels b) (buffer-rate b))))
+(define (sample-number x)
+  (unless (and (real? x) (finite? x) (<= (abs x) 3.4e38)) (error "expected a finite sample" x))
+  (exact->inexact x))
+(define (check-rate rate)
+  (unless (and (real? rate) (<= 1 rate 1000000)) (error "invalid sample rate" rate)))
+(document! 'buffer "(buffer samples [#:rate 48000])"
+  "A list or vector of samples, or one per channel. For stereo try (buffer '((0 1 0) (0 -1 0))).")
+(define* (buffer samples #:key (rate 48000))
+  (define (row x) (if (vector? x) (vector->list x) x))
+  (check-rate rate)
+  (let* ((xs (row samples))
+         (rows (if (and (pair? xs) (or (list? (car xs)) (vector? (car xs)))) (map row xs) (list xs))))
+    (unless (and (<= 1 (length rows) 64) (pair? (car rows)) (every list? rows)
+                 (every (lambda (r) (= (length r) (length (car rows)))) rows))
+      (error "buffer expects nonempty channels of equal length"))
+    (%buffer rate (list->vector (map (lambda (r) (list->f32vector (map sample-number r))) rows)))))
+(document! 'buffer-build "(buffer-build frames function [#:rate 48000])"
+  "Make a mono buffer by calling function with each frame number from 0. Try (buffer-build 256 (lambda (i) (sin (* tau (/ i 256))))).")
+(define* (buffer-build frames f #:key (rate 48000))
+  (check-rate rate)
+  (unless (and (exact-integer? frames) (<= 1 frames 16777216)) (error "invalid buffer length" frames))
+  (let ((v (make-f32vector frames)))
+    (do ((i 0 (+ i 1))) ((= i frames) (%buffer rate (vector v)))
+      (f32vector-set! v i (sample-number (f i))))))
+(document! 'buffer-ref "(buffer-ref b frame [channel])" "Read one sample. Both indices start at zero.")
+(define* (buffer-ref b frame #:optional (channel 0))
+  (f32vector-ref (vector-ref (channels-of b) channel) frame))
+(document! 'buffer->vector "(buffer->vector b [channel])"
+  "Copy one channel into a vector, starting with channel 0. Use buffer-rate to keep the original rate when rebuilding.")
+(define* (buffer->vector b #:optional (channel 0))
+  (let* ((samples (vector-ref (channels-of b) channel)) (v (make-vector (buffer-length b))))
+    (do ((i 0 (+ i 1))) ((= i (vector-length v)) v)
+      (vector-set! v i (f32vector-ref samples i)))))
+(document! 'vector->buffer "(vector->buffer samples [#:rate 48000])"
+  "Make a mono buffer from a vector. For multiple channels pass a vector of vectors to buffer.")
+(define* (vector->buffer samples #:key (rate 48000))
+  (buffer-build (vector-length samples) (lambda (i) (vector-ref samples i)) #:rate rate))
+
+(document! 'buffer-set "(buffer-set b frame value [channel])" "Return a buffer with one sample changed. The original stays the same.")
+(define* (buffer-set b frame value #:optional (channel 0))
+  (let* ((channels (vector-copy (channels-of b))) (v (bytevector-copy (vector-ref channels channel))))
+    (f32vector-set! v frame (sample-number value))
+    (vector-set! channels channel v)
+    (%buffer (buffer-rate b) channels)))
+(document! 'load-wav "(load-wav \"recordings/take.wav\")" "Load a WAV file as a buffer, keeping its channels and sample rate.")
+(define (load-wav path)
+  (unless (string? path) (error "load-wav expects a file name" path))
+  (let ((b (wav-reader path))) (if (string? b) (error b path) b)))
+(define (as-buffer v) (if (buffer? v) v (buffer v)))
+
 ;;; ---------------------------------------------------------------- sounds ---
 ;;; A sound is only a DESCRIPTION: (filter~ (osc~ 110) 800) makes no noise by itself. It's
 ;;; a small tree of parts, which you send to a `play` box, or out of a signal
@@ -1059,7 +1202,11 @@
 ;; A sound is one of a part's outputs. Most have only one. If the same sound is used in
 ;; two places it is still only one part, so it's only made once.
 (define-record-type sound (make-sound part out) sound? (part sound-part) (out sound-out))
-(define (called kind) (if (string-suffix? "~" kind) kind (string-append kind "~")))
+(define (called kind)
+  (cond ((equal? kind "gain") "*~")
+        ((equal? kind "sum") "+~")
+        ((equal? kind "difference") "-~")
+        (else (string-append kind "~"))))
 (define (sound-name s) (called (part-kind (sound-part s))))
 (set-record-type-printer! sound (lambda (s port) (format port "#<sound: ~a>" (sound-name s))))
 (define-record-type stereo (make-stereo left right) stereo? (left stereo-left) (right stereo-right))
@@ -1078,7 +1225,7 @@
     (for-each
       (lambda (input)
         (let ((v (cdr input)))
-          (unless (or (sound? v) (stereo? v) (symbol? v) (string? v) (and (real? v) (finite? v)))
+          (unless (or (and (equal? (car input) "data") (buffer? v)) (sound? v) (stereo? v) (symbol? v) (string? v) (and (real? v) (finite? v)))
             (error (format #f "~a: ~a should be a number or a sound, not" (called kind) (car input)) v))))
       given)
     (define (side pick) (make-sound (make-part kind (map (lambda (i) (cons (car i) (pick (cdr i)))) given)) 0))
@@ -1099,7 +1246,7 @@
 ;; What (emit output value) does for a signal output.
 (define (sound-to-send v name)
   (cond ((sound? v) v)
-        ((real? v) (part-of "+~" (cons "in" v)))
+        ((real? v) (part-of "sum" (cons "in" v)))
         ((stereo? v) (error (format #f "output \"~a\" is only one side, but this is in stereo. Use (sound (left right) ...), or left~~ and right~~:" name) v))
         (else (error (format #f "output \"~a\" sends a signal, but was given" name) v))))
 
@@ -1110,6 +1257,79 @@
   (part-of "osc" (cons "freq" freq) (cons "shape" shape) (cons "pulse" pulse)))
 (document! 'noise~ "(noise~ ['pink])" "A hiss. Pink is softer, more like the sea.")
 (define* (noise~ #:optional (shape 'noise)) (part-of "osc" (cons "shape" shape)))
+(document! 'harmonic~ "(harmonic~ freq weights)"
+  "Add up to 32 harmonics. The first weight is the fundamental. Try (harmonic~ 220 '(0.6 0 0.2 0 0.12)).")
+(define (harmonic~ freq weights)
+  (part-of "harmonic" (cons "freq" freq) (cons "data" (as-buffer weights))))
+(document! 'wavetable~ "(wavetable~ freq waves [morph])"
+  "Play one cycle or morph across equal-length cycles. Each channel of a buffer is a cycle. Morph runs from 0 to 1.")
+(define* (wavetable~ freq waves #:optional morph)
+  (part-of "wavetable" (cons "freq" freq) (cons "morph" morph) (cons "data" (as-buffer waves))))
+(define (buffer-output kind data . inputs)
+  (let* ((b (as-buffer data)) (left (apply part-of kind (cons "data" b) inputs)))
+    (if (= (buffer-channels b) 1) left (make-stereo left (make-sound (sound-part left) 1)))))
+(document! 'sample~ "(sample~ b [#:speed 1] [#:mode 'once] [#:hit gate~])"
+  "Play a buffer on arrival and retrigger it on hits. Use mode loop to repeat, or speed -1 to play backwards.")
+(define* (sample~ b #:key speed mode (hit gate~))
+  (buffer-output "sample" b (cons "speed" (left-of speed)) (cons "mode" mode) (cons "hit" (left-of hit))))
+(document! 'read~ "(read~ b frame [#:mode 'clamp])"
+  "Read at a fractional frame number, which can itself be a signal. Use mode loop to wrap around either end.")
+(define* (read~ b frame #:key mode)
+  (buffer-output "read" b (cons "frame" (left-of frame)) (cons "mode" mode)))
+(document! 'slope~
+  "(slope~ [rate] [#:mode 'loop] [#:gate gate~] [#:rise 0.5] [#:shape 0.5] [#:smooth 0.5] [#:out 'wave])"
+  "A rising and falling wave at rate Hz (default 1). Modes loop and audio repeat, ad runs once per hit and ar sustains while held. Select wave, peak or end with #:out.")
+(define* (slope~ #:optional rate #:key (mode 'loop) (gate gate~) rise shape smooth (out 'wave))
+  (define n (case out ((wave) 0) ((peak) 1) ((end) 2) (else (error "slope~ expects wave, peak or end" out))))
+  (define (pick s) (make-sound (sound-part s) n))
+  (let ((s (part-of "slope" (cons "gate" gate) (cons "rate" rate) (cons "mode" mode)
+                    (cons "rise" rise) (cons "shape" shape) (cons "smooth" smooth))))
+    (if (stereo? s) (make-stereo (pick (left-of s)) (pick (right-of s))) (pick s))))
+(document! 'samplehold~ "(samplehold~ sound [hit])"
+  "Holds the input sample taken at each hit. Try (samplehold~ (wander~ 2) (slope~ 8 #:out 'end)). Uses gate~ by default.")
+(define* (samplehold~ in #:optional (hit gate~))
+  (part-of "samplehold" (cons "in" in) (cons "hit" hit)))
+(document! 'follow~ "(follow~ sound [output])"
+  "A signal following the level or brightness of a sound. Use (follow~ in~) for level or (follow~ in~ 'bright) for brightness.")
+(define* (follow~ in #:optional (output 'level))
+  (define n (case output ((level) 0) ((bright) 1) (else (error "follow~ expects level or bright" output))))
+  (define (pick s) (make-sound (sound-part s) n))
+  (let ((s (part-of "follow" (cons "in" in))))
+    (if (stereo? s) (make-stereo (pick (left-of s)) (pick (right-of s))) (pick s))))
+(document! 'onset~ "(onset~ sound)"
+  "A pulse at the start of each detected note or hit. Try (kick~ (onset~ in~)).")
+(define (onset~ in) (part-of "onset" (cons "in" in)))
+(document! 'dust~ "(dust~ [density])" "Random clicks of varying height, averaging 8 per second. Try (resonator~ (dust~ 5) 330).")
+(define* (dust~ #:optional density) (part-of "dust" (cons "density" density)))
+(document! 'wander~ "(wander~ [rate])" "Glides between random values from -1 to 1, choosing a new target once a second by default.")
+(define* (wander~ #:optional rate) (part-of "wander" (cons "rate" rate)))
+(document! 'hold~ "(hold~ [rate])" "Holds each random value until the next step. Four steps per second by default.")
+(define* (hold~ #:optional rate) (part-of "hold" (cons "rate" rate)))
+(document! 'particle~
+  "(particle~ [freq] [#:density 12] [#:spread 12] [#:q 100])"
+  "Random pings around freq (880 Hz). Density is pings per second, spread is in semitones either way. Higher q rings longer.")
+(define* (particle~ #:optional freq #:key density spread q)
+  (part-of "particle" (cons "freq" freq) (cons "density" density) (cons "spread" spread) (cons "q" q)))
+(document! 'resonator~
+  "(resonator~ sound [freq] [#:structure 0.3] [#:bright 0.6] [#:decay 0.5] [#:position 0.2])"
+  "Set a body ringing at freq (220 Hz). Structure goes from bells through strings to metal plates. Position moves the pickup.")
+(define* (resonator~ in #:optional freq #:key structure bright decay position)
+  (part-of "resonator" (cons "in" in) (cons "freq" freq) (cons "structure" structure)
+           (cons "bright" bright) (cons "decay" decay) (cons "position" position)))
+(document! 'fold~ "(fold~ sound [amount] [#:curve 'smooth])"
+  "Folds peaks back on themselves. Try (fold~ (osc~ 110 #:shape 'sine) 0.4 #:curve 'analog).")
+(define* (fold~ in #:optional amount #:key curve)
+  (part-of "fold" (cons "in" in) (cons "amount" amount) (cons "curve" curve)))
+(document! 'lpg~ "(lpg~ sound [hit] [#:decay 0.5] [#:colour 0.5])"
+  "Each hit opens a low-pass gate, then the sound fades and darkens. Uses gate~ unless given a trigger signal.")
+(define* (lpg~ in #:optional (hit gate~) #:key decay colour)
+  (part-of "lpg" (cons "in" in) (cons "hit" hit) (cons "decay" decay) (cons "colour" colour)))
+(document! 'chorus~ "(chorus~ sound [#:amount 0.5] [#:depth 0.5])"
+  "Adds gently detuned copies in stereo. Depth controls the pitch sweep.")
+(define* (chorus~ in #:key amount depth)
+  (let ((left (part-of "chorus" (cons "left" (left-of in)) (cons "right" (and (stereo? in) (stereo-right in)))
+                       (cons "amount" (left-of amount)) (cons "depth" (left-of depth)))))
+    (make-stereo left (make-sound (sound-part left) 1))))
 (document! 'pluck~
   "(pluck~ [pitch~] [#:decay 0.7] [#:bright 0.5])"
   "Plucked strings, played by each number that arrives at an input. Up to eight ring at once.")
@@ -1151,6 +1371,26 @@
   "Echoes. Use #:dry 0 for the echoes alone, and a lower tone to make each duller than the last.")
 (define* (delay~ in #:optional time feedback #:key amount dry tone)
   (part-of "delay" (cons "in" in) (cons "time" time) (cons "feedback" feedback) (cons "amount" amount) (cons "dry" dry) (cons "tone" tone)))
+(document! 'compressor~
+  "(compressor~ sound [#:threshold -12] [#:ratio 4] [#:attack 0.002] [#:release 0.15] [#:makeup 0] [#:knee 'hard] [#:sidechain sound] [#:out 'out])"
+  "Turns down sounds above threshold. Threshold and makeup are in dB, attack and release in seconds. Knee can be hard or soft. Use a sidechain to control one sound with another, or #:out 'reduction for the dB taken off.")
+(define* (compressor~ in #:key threshold ratio attack release makeup knee sidechain (out 'out))
+  (define n (case out ((out) 0) ((reduction) 1) (else (error "compressor~ expects out or reduction" out))))
+  (define (pick s) (make-sound (sound-part s) n))
+  (when (and sidechain (not (or (sound? sidechain) (stereo? sidechain))))
+    (error "compressor~ sidechain expects a sound" sidechain))
+  (let ((s (part-of "compressor" (cons "in" in) (cons "sidechain" sidechain)
+                    (cons "threshold" threshold) (cons "ratio" ratio) (cons "attack" attack)
+                    (cons "release" release) (cons "makeup" makeup) (cons "knee" knee))))
+    (if (stereo? s) (make-stereo (pick (left-of s)) (pick (right-of s))) (pick s))))
+(document! 'shift~ "(shift~ sound [semitones] [#:size 0.8])"
+  "Transpose a live sound without changing its tempo. The default is up an octave. Try (shift~ in~ -12) for an octave down. Size controls the delay window from 0 to 1.")
+(define* (shift~ in #:optional semitones #:key size)
+  (part-of "shift" (cons "in" in) (cons "semitones" semitones) (cons "size" size)))
+(document! 'decimate~ "(decimate~ sound [rate])"
+  "Hold samples at a lower rate in Hz (default 8000). Try (decimate~ (wander~ 1) 6) for stepped modulation. At 48000 the signal is unchanged.")
+(define* (decimate~ in #:optional rate)
+  (part-of "decimate" (cons "in" in) (cons "rate" rate)))
 (document! 'reverb~
   "(reverb~ sound [#:amount 0.3] [#:decay 0.7] [#:bright 0.6] [#:size 'large])"
   "The sound of a room, in stereo. The size is large or small.")
@@ -1173,14 +1413,14 @@
           ((and (null? numbers) (null? (cdr sounds))) (car sounds))
           ;; The number stays even if it's 0, so that a slider passing through 0 doesn't
           ;; change what the description is made of.
-          (else (apply part-of "+~" (cons "in" (apply + numbers)) (map (lambda (s) (cons "in" s)) (no-repeats sounds)))))))
+          (else (apply part-of "sum" (cons "in" (apply + numbers)) (map (lambda (s) (cons "in" s)) (no-repeats sounds)))))))
 ;; There can only be one wire between the same two places. So if a sound is added to itself,
 ;; send the second by another route.
 (define (no-repeats sounds)
   (let loop ((sounds sounds) (seen '()))
     (if (null? sounds) '()
         (let ((s (car sounds)))
-          (cons (if (memq s seen) (part-of "*~" (cons "in" s) (cons "gain" 1)) s)
+          (cons (if (memq s seen) (part-of "gain" (cons "in" s) (cons "gain" 1)) s)
                 (loop (cdr sounds) (cons s seen)))))))
 (document! '*~ "(*~ a b ...)" "Multiplies sounds, or numbers. (*~ 0.5 sound) makes it half as loud.")
 (define (*~ . all)
@@ -1188,8 +1428,8 @@
     (cond ((null? sounds) (apply * numbers))
           ((and (null? numbers) (null? (cdr sounds))) (car sounds))
           (else
-           (fold (lambda (s so-far) (part-of "*~" (cons "in" so-far) (cons "gain" s)))
-                 (if (null? numbers) (car sounds) (part-of "*~" (cons "in" (car sounds)) (cons "gain" (apply * numbers))))
+           (fold (lambda (s so-far) (part-of "gain" (cons "in" so-far) (cons "gain" s)))
+                 (if (null? numbers) (car sounds) (part-of "gain" (cons "in" (car sounds)) (cons "gain" (apply * numbers))))
                  (cdr sounds))))))
 (document! '-~ "(-~ a b ...)" "Subtracts sounds, or numbers. With only one, turns it upside down.")
 (define (-~ a . others)
@@ -1197,7 +1437,7 @@
 
 (document! 'stereo~ "(stereo~ left right)" "Two sounds side by side. Filters and so on then work on each.")
 (define (stereo~ left right)
-  (define (check s) (if (real? s) (part-of "+~" (cons "in" s)) (left-of s)))
+  (define (check s) (if (real? s) (part-of "sum" (cons "in" s)) (left-of s)))
   (make-stereo (check left) (check right)))
 (document! 'pan~ "(pan~ sound position)" "Puts a sound somewhere from -1, the left, to 1, the right. The position can be a slow sound, to make it wander.")
 (define (pan~ in position)
@@ -1244,6 +1484,7 @@
                        (let ((name (car input)) (v (cdr input)))
                          (cons name
                                (cond ((sound? v) (source v (format #f "~a:~a~a" place name n)))
+                                     ((buffer? v) (value->plain v))
                                      ((symbol? v) (symbol->string v))
                                      ((real? v) (exact->inexact v))
                                      (else v)))))

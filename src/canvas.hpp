@@ -24,7 +24,7 @@ struct View {
     Wire selected_wire{};
 
     // What the mouse is currently doing.
-    enum class Drag { None, Box, Pan, Wire, Select } drag = Drag::None;
+    enum class Drag { None, Box, Resize, Pan, Wire, Select } drag = Drag::None;
     Wire pending{};            // the half-made wire while dragging
     bool from_output = true;   // which end we started from
     bool moved = false;
@@ -32,6 +32,7 @@ struct View {
     ImVec2 select_from{0, 0};    // where a selection rectangle began, in canvas coordinates
     ImVec2 resize_from{0, 0};  // the size of a box when its corner was picked up
 
+    Wire insert_at{};
     ImVec2 popup_at{0, 0};     // canvas position for a newly added box
     int menu_box = 0;          // box the right-click menu is about
     std::string filter;        // text typed into the "add box" menu

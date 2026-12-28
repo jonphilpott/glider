@@ -1,0 +1,12 @@
+(document
+  (box 1 "curve" (name "sketch") (at 0 0) (set "width" 360) (set "points" "0 0 0.3 0.8 1 0.2 -0.7 -0.4 0 0 0.8 0.8 -1 0 0 0"))
+  (box 2 "notebook" (name "soften") (at 0 240) (set "width" 360) (set "height" 260) (set "cells" "((text \"# Soften a line\\n\\nPress **Run**, then draw above. Try changing the radius from 5 to 20 and press Shift+Enter.\") (live \"(when (pair? in)\\n  (smooth (resample in 128) 5))\" \"\"))"))
+  (box 3 "plot" (name "result") (at 0 590) (set "width" 360))
+  (box 4 "slider" (name "move-me") (at 475 0))
+  (box 5 "history" (name "recent") (at 475 180) (set "length" 64))
+  (box 6 "plot" (name "trace") (at 475 340))
+  (box 7 "note" (at 475 590) (set "width" 270) (set "cells" "((text \"# A trail of values\\n\\nMove the slider. Each change adds one point. Rest the pointer on the plot to read it. Right-click **history** to change how many points it keeps.\"))"))
+  (wire 1 0 2 0)
+  (wire 2 0 3 0)
+  (wire 4 0 5 0)
+  (wire 5 0 6 0))

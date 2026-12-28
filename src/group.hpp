@@ -34,6 +34,7 @@ struct Group {
     bool rename(Box& box, const std::string& name);
     void remove(int id);                 // also removes its wires
     bool connect(const Wire& w);         // false if the ports don't exist or types clash
+    bool insert_on_wire(Wire wire, int id);
     void disconnect(const Wire& w);
 };
 

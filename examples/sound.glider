@@ -11,7 +11,7 @@
   (box 10 "clock" (at 690 0) (name "ticks") (set "seconds" 0.3) (set "running" 1))
   (box 11 "hihat" (at 690 150) (set "decay" 0.2))
   (box 12 "osc" (at 910 0) (name "slow-wave") (set "freq" 0.07) (set "shape" "sine"))
-  (box 13 "*~" (at 910 170) (set "gain" 500))
+  (box 13 "gain" (at 910 170) (set "gain" 500))
   (box 14 "osc" (at 1130 0) (name "drone") (set "freq" 55) (set "shape" "saw"))
   (box 15 "filter" (at 1130 190) (set "cutoff" 620) (set "resonance" 0.5))
   (box 16 "mix" (at 560 430) (set "level-1" 0.8) (set "level-2" 0.9) (set "level-3" 0.12) (set "level-4" 0.12))
