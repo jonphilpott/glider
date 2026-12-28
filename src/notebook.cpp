@@ -234,6 +234,12 @@ void NotebookBox::rouse() {
     if (awake || rousing) return;
     rousing = true;
     fire = true;
+    // Every page in the document is roused before any of them runs. As soon as they do, values
+    // start to arrive, perhaps before our own turn. The file doesn't say what the live cells
+    // are waiting for, so find out now, or we'd miss whatever came first.
+    read_cells();
+    survey();
+    mark_waking_inputs();
 }
 
 void NotebookBox::run_all() {
@@ -315,6 +321,7 @@ void NotebookBox::run_cell(Context& ctx, size_t i) {
     if (out.stopped && cell.entry.live) {
         cell.entry.live = false;
         cell.code = Kept();
+        mark_waking_inputs();  // it isn't waiting for anything now
         write_cells();
     }
 
@@ -449,19 +456,39 @@ void NotebookBox::rebuild_ports() {
         const std::string name = from_scheme_text(parts[1]);
         Port port{port_key(name), name, type_called(from_scheme_text(parts[2])), true, Flow::Auto, from_scheme_text(parts[4])};
         if (from_scheme_text(scm_symbol_to_string(parts[0])) == "in") {
-            port.triggers = scm_is_true(parts[3]);
+            port.triggers = scm_is_true(parts[3]);  // so far, only what the declarations say
             inputs.push_back(port);
         } else {
             if (scm_is_signed_integer(parts[3], 0, 2)) port.flow = (Flow)scm_to_int(parts[3]);
             outputs.push_back(port);
         }
     }
+    mark_waking_inputs();
     if (sticky) return;
     if (inputs.empty())
         inputs.push_back({0, "in", Type::Any, true, Flow::Auto, "the value `in` stands for; also runs the live cells"});
     if (outputs.empty())
         outputs.push_back({0, "out", Type::Any, true, Flow::Auto,
                            "the result of each cell as it runs, or whatever (emit out value) sends"});
+}
+
+// The engine only runs a box when something arrives at an input whose `triggers` is true.
+// Anything else is stored until the box next runs. So who might be waiting for an input?
+//   1. The declarations, such as (on x ...). The Scheme side works those out, in glider.scm.
+//   2. Live cells. Only we know about them, as being live isn't part of a cell's code.
+// Without the second, a page could show a live cell that uses `x`, and never wake up to run it.
+//
+// We start again from what the declarations say each time, rather than only ever adding to
+// it, so that an input goes back to being stored when its last live cell is switched off.
+void NotebookBox::mark_waking_inputs() {
+    for (Port& p : inputs) {
+        // (With no script yet, the page has just been opened, and the port came from the file.)
+        if (script)
+            for (const Port& declared : script->inputs)
+                if (declared.name == p.name) p.triggers = declared.triggers;
+        for (const Cell& c : cells)
+            if (c.entry.live && std::find(c.listens.begin(), c.listens.end(), p.name) != c.listens.end()) p.triggers = true;
+    }
 }
 
 // Settings go back and forth by name. The part's come after our own.
@@ -507,6 +534,9 @@ void NotebookBox::survey() {
 // Gather the declarations from every cell, and become the box that they describe.
 void NotebookBox::build() {
     survey();
+    // A cell may have become live, or stopped, without any declaration changing. Then we'd
+    // return early below, so do this first. (If they have changed, rebuild_ports does it again.)
+    mark_waking_inputs();
     // 1. Has anything changed since last time? Moving a slider, for one, changes nothing here.
     std::string now;
     bool broken = false;

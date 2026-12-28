@@ -86,7 +86,7 @@ so does Run all.) Change it with <code>(set! name value)</code>.
 </li>
 <li><code>(on name ...)</code> or <code>(on (name name) ...)</code>: do this when that input or setting
 changes. <code>(on-input ...)</code>: do this when any input arrives. An input nobody is waiting
-for is just stored, and gets a grey ring.
+for is just stored, and gets a grey ring. (In a notebook, live cells wait for those they use.)
 </li>
 <li><code>(on-start ...)</code>: when the box is created, opened or restarted (not on reload).
 </li>

@@ -112,6 +112,7 @@ private:
     bool adopt(SCM parts);
     void drop_part();
     void rebuild_ports();
+    void mark_waking_inputs();        // which inputs run the page when something arrives
     void give_settings();             // from us to the part
     void take_settings();             // and back
     bool draw_extras(Cell& cell, float width, float zoom);

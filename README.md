@@ -580,7 +580,7 @@ on. Any other editor will do as well: Glider notices when a file changes.
 - `(define ...)`: helpers, which can use all of the above.
 - `(on name ...)` or `(on (name name) ...)`: do this when that input or setting
   changes. `(on-input ...)`: do this when any input arrives. An input nobody is waiting
-  for is just stored, and gets a grey ring.
+  for is just stored, and gets a grey ring. (In a notebook, live cells wait for those they use.)
 - `(on-start ...)`: when the box is created, opened or restarted (not on reload).
 - `(on-wake ...)`: when a time asked for with `wake-in` or `wake-at` comes round.
 - `(on-press (x y) ...)`, `(on-drag (x y) ...)`, `(on-release (x y) ...)`: the mouse, on

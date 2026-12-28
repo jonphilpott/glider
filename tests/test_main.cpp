@@ -1199,6 +1199,80 @@ static void test_page_cells() {
         refused = true;
     }
     CHECK(refused);
+
+    // 12. A live cell is enough to make an input wake the page, with no (on ...) to help it.
+    //     (Step 7 can't show that, as `pitch` has an (on ...) of its own.)
+    NotebookBox* w = put_notebook(d);
+    w->name = "waker";
+    d.changed(*d.root);
+    for (const char* code : {"(in a number)", "(in b number)", "(define (twice) (* 2 a))", "(twice)"}) {
+        w->type(code);
+        step();
+        step();
+    }
+    auto wakes = [&](const NotebookBox* page, const char* name) {
+        for (const Port& p : page->inputs)
+            if (p.name == name) return p.triggers;
+        CHECK(!"input found");
+        return false;
+    };
+    auto last_cell = [&]() -> Cell& {
+        return *std::find_if(w->cells.begin(), w->cells.end(), [](Cell& c) { return c.entry.source == "(twice)"; });
+    };
+    auto set_live = [&](bool live) {  // what the cell's menu does
+        last_cell().entry.live = live;
+        last_cell().code = Kept();
+        last_cell().wanted = w->fire = true;
+        step();
+        step();
+    };
+    send("(send 'waker 'a 1)");
+    CHECK(!wakes(w, "a") && !wakes(w, "b"));  // nothing is waiting for either yet
+    set_live(true);
+    CHECK(wakes(w, "a") && !wakes(w, "b"));   // it uses `a`, by way of `twice`, but never `b`
+    send("(send 'waker 'a 21)");
+    CHECK(last_cell().entry.result == "42");
+    // It's still so after saving and opening, although the file doesn't say it.
+    CHECK(d.save("build/waker.glider"));
+    Document f("library");
+    CHECK(f.open("build/waker.glider"));
+    NotebookBox* again = page_called(f, "waker");
+    again->rouse();
+    f.step(1);
+    f.step(2);
+    CHECK(wakes(again, "a") && !wakes(again, "b"));
+    // On opening, something may arrive before the page has had its turn to run. This cell also
+    // uses an input that nothing ever reaches, so it's only the arrival that can run it.
+    NotebookBox* source = put_notebook(d);
+    source->name = "source";
+    NotebookBox* sink = put_notebook(d);
+    sink->name = "sink";
+    d.changed(*d.root);
+    source->type("(out o number) (on-start (emit o 21))");
+    sink->type("(in a number) (in b number)");
+    sink->type("(list a b)");
+    step();
+    step();
+    sink->cells[1].entry.live = true;
+    sink->cells[1].wanted = sink->fire = true;
+    step();
+    step();
+    CHECK(d.root->connect({source->id, out_key(source, "o"), sink->id, sink->inputs[0].key}));
+    d.changed(*d.root);
+    step();
+    CHECK(d.save("build/waker.glider"));
+    Document g("library");
+    CHECK(g.open("build/waker.glider"));
+    page_called(g, "source")->rouse();
+    page_called(g, "sink")->rouse();
+    g.step(1);
+    g.step(2);
+    CHECK(page_called(g, "sink")->cells[1].entry.result == "(21 #f)");
+    // Turn it off, and the input goes back to being stored.
+    set_live(false);
+    CHECK(!wakes(w, "a"));
+    send("(send 'waker 'a 5)");
+    CHECK(last_cell().entry.result == "42");
 }
 
 static void test_controls() {
