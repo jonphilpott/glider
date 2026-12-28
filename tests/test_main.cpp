@@ -2074,6 +2074,23 @@ static void test_recovery() {
     fs::remove_all(place);
 }
 
+static void test_noise() {
+    Document d("library");
+    auto run = [&](const char* line) {
+        Entry e = d.evaluate(*d.root, line);
+        if (!e.error.empty()) std::printf("%s\n", e.error.c_str());
+        return e.result;
+    };
+    CHECK(run("(= (noise 1.3 2.7) (noise 1.3 2.7) (noise 1.3 2.7 0))") == "#t");
+    CHECK(run("(list (noise 3 -4) (noise 0 0 5))") == "(0.5 0.5)");
+    CHECK(run("(define many (map (lambda (i) (noise (* i 0.37) (* i -0.73) (* i 0.11))) (iota 5000))) (every (lambda (n) (<= 0 n 1)) many)") == "#t");
+    CHECK(run("(and (< (apply min many) 0.2) (> (apply max many) 0.8) (< 0.45 (/ (apply + many) 5000) 0.55))") == "#t");
+    // Smooth, including across the lines of the graph paper, below 0, and in every direction.
+    CHECK(run("(every (lambda (i) (let ((x (* i 0.01))) (every (lambda (f) (< (abs (- (f x) (f (+ x 0.01)))) 0.03))"
+              " (list (lambda (x) (noise x 0.4 0.6)) (lambda (y) (noise 0.4 y 0.6)) (lambda (z) (noise 0.4 0.6 z))))))"
+              " (iota 1000 -500))") == "#t");
+}
+
 static void test_panel() {
     Document d("library");
     double now = 0;
@@ -4668,6 +4685,45 @@ static void test_buffers() {
     }
 }
 
+// Look for trouble in every box, including those inside groups.
+static void find_trouble(Group& p, const std::string& file) {
+    auto fault = [&](const Box& b, const std::string& what) {
+        if (what.empty()) return;
+        std::printf("%s, %s: %s\n", file.c_str(), b.name.c_str(), what.c_str());
+        ++failures;
+    };
+    for (auto& box : p.boxes) {
+        if (auto* page = dynamic_cast<NotebookBox*>(box.get())) {
+            fault(*box, page->problem());
+            for (auto& cell : page->cells) fault(*box, cell.entry.error);
+        } else if (auto* script = dynamic_cast<ScriptBox*>(box.get())) {
+            fault(*box, script->problem());
+        }
+        if (Group* inner = box->inner()) find_trouble(*inner, file);
+    }
+}
+
+// Whatever is in the examples folder must open, run and be silent or sane. New ones are
+// found by themselves.
+static void test_examples() {
+    int count = 0;
+    for (auto& entry : std::filesystem::directory_iterator("examples")) {
+        if (entry.path().extension() != ".glider") continue;
+        ++count;
+        const std::string file = entry.path().string();
+        Studio s;
+        const bool opened = s.d.open(file) && s.d.error.empty();
+        if (!opened) std::printf("%s: %s\n", file.c_str(), s.d.error.c_str());
+        CHECK(opened);
+        s.d.allow_code();
+        s.play(1.5);
+        find_trouble(*s.d.root, file);
+        CHECK(std::isfinite(s.peak()) && s.peak() <= 1);
+        CHECK(!s.d.dirty);  // merely watching it isn't a change
+    }
+    CHECK(count >= 19);
+}
+
 static void test_recorder() {
     std::filesystem::remove_all("build/test-recordings");
     Studio s;
@@ -4751,12 +4807,12 @@ static void test_sound_pages() {
         if (!std::isfinite(x)) { CHECK(!"finite"); break; }
 }
 
-// With no arguments, everything. `sound` or `rest` does part of it, so that `make test` can
-// do both at once.
+// With no arguments, everything. Or name one part, so that `make test` can do them all at
+// once: see TEST_PARTS in the Makefile.
 int main(int argc, char** argv) {
     const std::string part = argc > 1 ? argv[1] : "";
     std::filesystem::create_directories("build");
-    if (part != "sound") {
+    if (part.empty() || part == "rest") {
         test_selection_edits();
         test_run_once();
         test_types_and_loops();
@@ -4776,8 +4832,6 @@ int main(int argc, char** argv) {
         test_everything_is_documented();
         test_syntax();
     test_emacs();
-        test_notebook();
-        test_notebook_cells();
         test_pages_as_boxes();
         test_page_cells();
         test_box_page_undo();
@@ -4789,13 +4843,14 @@ int main(int argc, char** argv) {
         test_help();
         test_images();
         test_recovery();
+        test_noise();
         test_panel();
         test_drawing();
         test_fonts_match();
         test_letters_line_up();
         test_interface();
     }
-    if (part != "rest") {
+    if (part.empty() || part == "sound") {
         test_sound_engine();
         test_sound_boxes();
         test_effects();
@@ -4806,6 +4861,10 @@ int main(int argc, char** argv) {
         test_buffers();
         test_recorder();
     }
+    // These wait for some deliberately slow Scheme, so they have a part each.
+    if (part.empty() || part == "notebook") test_notebook();
+    if (part.empty() || part == "cells") test_notebook_cells();
+    if (part.empty() || part == "examples") test_examples();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures != 0;
 }

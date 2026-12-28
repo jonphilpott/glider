@@ -49,7 +49,7 @@
             dust~ particle~ wander~ hold~ resonator~ fold~ lpg~ chorus~
             delay~ reverb~ chaos~ +~ -~ *~ stereo~ pan~ left~ right~ pitch~ gate~ in~
             scale~ smooth~ crossfade~
-            clamp lerp remap dist pi tau deg mtof ftom
+            clamp lerp remap dist noise pi tau deg mtof ftom
             ;; helpers that `box` expands into; not for direct use
             make-definition make-output set-face-size!
             ;; for listener.scm
@@ -355,6 +355,66 @@
   "(dist x1 y1 x2 y2)"
   "How far apart two points are.")
 (define (dist x1 y1 x2 y2) (sqrt (+ (expt (- x2 x1) 2) (expt (- y2 y1) 2))))
+;; NOISE, in the sense of smooth randomness rather than hiss. This is Ken Perlin's method.
+;; Imagine graph paper with an arrow at every corner, each pointing in a random direction.
+;; To find the height at some point:
+;;   1. For each corner of the square it's in, how far along that corner's arrow is it? This
+;;      is a "dot product": positive ahead of the arrow, and negative behind it.
+;;   2. Blend the answers, counting the nearest corners most.
+;; Neighbouring points share corners, so their heights are similar. That's the whole trick.
+;; With z there's a cube instead of a square, and eight corners instead of four.
+
+;; The arrows are picked by a fixed shuffle of 0 to 255. It's always the same one, so that a
+;; drawing looks the same each time a document is opened. The numbers that do the shuffling
+;; come from a "linear congruential generator", the simplest kind there is. Its low digits
+;; aren't very random, so we use the higher ones.
+(define noise-table
+  (let ((v (list->vector (iota 256))))
+    (let shuffle ((i 255) (seed 12345))
+      (if (= i 0)
+          v
+          (let* ((seed (modulo (+ (* seed 1103515245) 12345) 2147483648))
+                 (j (modulo (quotient seed 65536) (+ i 1)))
+                 (swapped (vector-ref v i)))
+            (vector-set! v i (vector-ref v j))
+            (vector-set! v j swapped)
+            (shuffle (- i 1) seed))))))
+
+;; logand keeps the last 8 bits, which wraps any whole number, even a negative one, into the table.
+(define (noise-pick n) (vector-ref noise-table (logand n 255)))
+
+;; Step 1. The arrows point to the middles of a cube's twelve edges, such as (1, 1, 0), so a
+;; dot product is just an addition. Four are used twice, to make a round 16.
+(define (noise-along corner x y z)
+  (case (logand corner 15)
+    ((0 12) (+ x y)) ((1 14) (- y x)) ((2) (- x y)) ((3) (- (+ x y)))
+    ((4) (+ x z)) ((5) (- z x)) ((6) (- x z)) ((7) (- (+ x z)))
+    ((8) (+ y z)) ((9 13) (- z y)) ((10) (- y z)) (else (- (+ y z)))))
+
+;; Step 2 blends with an S-shaped curve and not a straight line, or you'd see the graph paper.
+(define (noise-ease t) (* t t t (+ 10. (* t (- (* t 6.) 15.)))))
+
+(document! 'noise
+  "(noise x y [z])"
+  "Smooth randomness, from 0 to 1: nearby points get similar values, and the same point always gets the same one. Move in small steps, such as (noise (* 0.02 x) (* 0.02 y)), as it's exactly 1/2 at every whole number. Change z slowly to make the pattern drift.")
+(define* (noise x y #:optional (z 0))
+  (let* ((fx (floor x)) (fy (floor y)) (fz (floor z))
+         (i (inexact->exact fx)) (j (inexact->exact fy)) (k (inexact->exact fz))
+         ;; where we are inside the cube, from 0 to 1 each way. (Adding 0. avoids exact
+         ;; fractions, which are slow.)
+         (x (+ 0. (- x fx))) (y (+ 0. (- y fy))) (z (+ 0. (- z fz)))
+         (across (noise-ease x)) (down (noise-ease y)))
+    (define (corner di dj dk)
+      (noise-along (noise-pick (+ i di (noise-pick (+ j dj (noise-pick (+ k dk))))))
+                   (- x di) (- y dj) (- z dk)))
+    (define (layer dk)   ; one face of the cube
+      (lerp (lerp (corner 0 0 dk) (corner 1 0 dk) across)
+            (lerp (corner 0 1 dk) (corner 1 1 dk) across)
+            down))
+    ;; Without a z we're right on the first face, and the other wouldn't count for anything.
+    (let ((height (if (= z 0) (layer 0) (lerp (layer 0) (layer 1) (noise-ease z)))))
+      (clamp (+ 0.5 (* 0.5 height)) 0. 1.))))
+
 (document! 'mtof
   "(mtof note)"
   "The pitch in Hz of a MIDI note number: 60 is middle C, and 69 is 440 Hz.")

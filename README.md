@@ -20,6 +20,11 @@ the canvas.
     ./glider examples/rain.glider     # random drops ring a changing body, with a pulsing bass
     ./glider examples/drawing.glider  # shapes, and a kaleidoscope
     ./glider examples/instruments.glider # a sequencer, a synth and an effect, written in the document
+    ./glider examples/fourier.glider  # draw a spectrum, and see and hear the wave it makes
+    ./glider examples/garden.glider   # the columns of Life become overtones
+    ./glider examples/attractor.glider # a strange attractor, drawn one dot at a time
+    ./glider examples/flow.glider     # leaves in the wind: a flow field made from noise
+    ./glider examples/trace.glider    # follow values down the wires, one step at a time
     ./glider examples/demo.glider
     make test
 
@@ -664,6 +669,10 @@ in a Scheme box uses the same commands, without the `draw`.
   colour is `ink`, `grey` or `paper`, which follow dark mode, or `(rgb r g b [a])` or
   `(hsv h s v [a])`, with every part from 0 to 1.
 - Helpers: `lerp`, `remap`, `dist`, `clamp`, `pi`, `tau`.
+- **Smooth randomness**: `(noise x y)` or `(noise x y z)` is between 0 and 1, and nearby
+  points get similar values. Move in small steps, such as `(noise (* 0.02 x) (* 0.02 y))`.
+  It never changes from one run to the next. Try `examples/flow.glider`, which turns it into
+  a wind. (For the hiss, see `noise~`.)
 - **Saving as SVG**: right-click a box that's showing or sending a drawing, or click a
   drawing in a notebook to inspect it. Files go in `drawings/` unless you type somewhere
   else. Or in Scheme: `(save-svg drawing "flower.svg")`. Curves are saved as real curves.
@@ -755,8 +764,9 @@ This is only for accidents. It doesn't keep older versions of anything.
 4. Notebooks, sticky notes, the listener panel, self-documentation (done)
 5. Proper sound, built from the parts in the partials library (the engine, a first batch of
    boxes, sounds written in Scheme and the four rounds of additions below are done).
-6. Drawing (the commands are done; the rest is below)
-7. Whatever takes our fancy (camera, MIDI, talking to an Arduino over serial)
+6. Drawing (done)
+7. Whatever takes our fancy. Next is probably reading sensors from an Arduino or other
+   microcontroller over serial. No MIDI: this isn't for performing with.
 
 We began with s7 and changed to Guile 3.0: it was four times faster at Life written in
 plain Scheme, and s7 couldn't interrupt some endless loops.
@@ -771,8 +781,8 @@ plain Scheme, and s7 couldn't interrupt some endless loops.
   event times, a small scope or a buffer or grid preview. Trace a value to its source.
   Pause ordinary computation and advance by time, event or propagation wave. Implemented.
 - **Phase 10 · Annotated experiments** — Pair runnable patches with notebook notes
-  that explain what to change and what to observe. Start with Fourier editing,
-  sonified Life and a strange attractor. Keep specialised behaviours in Scheme.
+  that explain what to change and what to observe. Fourier editing, sonified Life,
+  a strange attractor and a flow field. Specialised behaviours stay in Scheme. Implemented.
 
 ### Sound
 
@@ -786,12 +796,6 @@ can live in the library as groups or Scheme.
 3. Sound as data (done). Wavetables, harmonic spectra, audio buffers, WAV loading, sample
    playback, reading and writing buffers, and viewing waveforms.
 4. General effects (done). Compression, pitch shifting and sample-rate reduction.
-
-### Drawing
-
-The commands are done (see "Drawing" above). Still to come:
-
-- Noise and flow fields, as in luaplot.
 
 ## Outside code
 

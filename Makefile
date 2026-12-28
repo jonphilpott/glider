@@ -52,9 +52,12 @@ build:
 run: all
 	./glider
 
-# In two halves at once. `wait` reports whether the one in the background passed.
+# In several parts at once, each a separate program so they can't disturb each other. `wait`
+# with a process number reports whether that one passed.
+TEST_PARTS = sound examples notebook cells rest
 test: build/tests $(SCHEME)
-	./build/tests sound & sound=$$!; ./build/tests rest; rest=$$?; wait $$sound && exit $$rest
+	@pids=; for part in $(TEST_PARTS); do ./build/tests $$part & pids="$$pids $$!"; done; \
+	failed=0; for pid in $$pids; do wait $$pid || failed=1; done; exit $$failed
 
 clean:
 	rm -rf build glider
