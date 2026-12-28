@@ -1,0 +1,12 @@
+(document
+  (box 1 "curve" (at 0 0) (name "coefficients") (set "width" 380) (set "height" 130) (set "points" "0.8 0 0.266667 0 0.16 0 0.114286 0 0.088889 0 0.072727 0"))
+  (box 2 "note" (at 468 0) (set "width" 348) (set "colour" "blue") (set "cells" "((text \"# Drawing a spectrum\\n\\nPress **Run**. The twelve dots on the left control twelve sine waves. The first makes one cycle across the display below, the next makes two, and so on.\\n\\nThe centre line means silence for that harmonic. Below it the sine wave flips upside down.\"))"))
+  (box 3 "notebook" (at 0 240) (name "fourier") (set "width" 380) (set "height" 320) (set "cells" "((text \"## Build one cycle\\n\\nAt each of 256 positions, add the weighted sines. Scale the result to the same peak after each edit.\") (code \"(define (cycle weights)\\n  (define (sample i)\\n    (let ((phase (* tau (/ i 256))))\\n      (apply +\\n        (map (lambda (a k)\\n               (* a (sin (* k phase))))\\n             weights\\n             (iota (length weights) 1)))))\\n  (normalize (map sample (iota 256)) 0.8))\" \"\") (live \"(when (pair? in) (cycle in))\" \"\"))"))
+  (box 4 "note" (at 468 300) (set "width" 348) (set "colour" "yellow") (set "cells" "((text \"## Try two shapes\\n\\nThe starting weights follow 1, ⅓, ⅕ and so on, with the even harmonics missing. Look for ripples near the jumps in this approximation to a square wave.\\n\\nRight-click the curve. Set **points** to `1 0 0 0` for a sine. Then try `1 0 -0.33 0`. What changes near the peaks?\"))"))
+  (box 5 "plot" (at 0 670) (name "one-cycle") (set "width" 380) (set "height" 148))
+  (box 6 "wavetable" (at 468 670) (name "repeat") (set "freq" 165))
+  (box 7 "speaker" (at 704 670) (set "volume" 0.09))
+  (wire 1 0 3 0)
+  (wire 3 0 5 0)
+  (wire 3 0 6 2)
+  (wire 6 0 7 0))
