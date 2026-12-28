@@ -40,6 +40,7 @@ bool edit_field(const char* id, std::string& text, float width, float most, bool
 struct Typist {
     bool enter = false, run = false;
     bool scheme = true;
+    std::string paste;       // put this in, on a line of its own
     int* landing = nullptr;  // if it's 1 or 2, put the cursor at the start or the end
 };
 int typist(ImGuiInputTextCallbackData* data);

@@ -16,11 +16,13 @@
 #include <stdexcept>
 
 #include "imgui.h"
+#include "imgui_internal.h"  // for GetActiveID and ClearActiveID
 #include "imgui_stdlib.h"
 #include "markdown.hpp"
 #include "group.hpp"
 #include "syntax.hpp"
 #include "help.hpp"
+#include "images.hpp"
 #include "theme.hpp"
 
 static const int patient_limit = 5000;  // ms for a cell you ran yourself; live ones get run_limit
@@ -217,6 +219,15 @@ bool NotebookBox::asleep() {
     read_cells();
     // Nobody needs to give permission for plain notes.
     return std::any_of(cells.begin(), cells.end(), [](const Cell& c) { return !c.text && !blank(c.entry.source); });
+}
+
+std::vector<std::string> NotebookBox::images() {
+    read_cells();  // we may never have been on the screen
+    std::vector<std::string> found;
+    for (const Cell& c : cells)
+        if (c.text)
+            for (std::string& name : images_in(c.entry.source)) found.push_back(name);
+    return found;
 }
 
 void NotebookBox::rouse() {
@@ -784,6 +795,7 @@ bool edit_source(std::string& text, float width, bool scheme, bool focus, int* l
     state.scheme = scheme;
     state.landing = landing;
     if (focus) ImGui::SetKeyboardFocusHere();
+    if (!scheme && ImGui::GetActiveID() == ImGui::GetID("##source")) state.paste = pasted_image();
     bool edited = edit_field("##source", text, width, FLT_MAX, scheme, typist, &state, &leaving, &cursor_y);
     run = state.run;
     // A reminder, where it can't get in the way.
@@ -995,9 +1007,10 @@ bool NotebookBox::draw_cells(float width, float zoom) {
 
     // Changing the list while going through it would be asking for trouble, so
     // requests are noted here and carried out afterwards.
-    enum { nothing, remove, up, down, code_below, text_below, convert } action = nothing;
+    enum { nothing, remove, up, down, code_below, text_below, image_below, convert } action = nothing;
     size_t subject = 0;
     bool edited = false;
+    std::string pasted;
     const float indent = 16 * zoom, inner = width - indent;
     over_mark = false;
     // Is something wrong with the box? Say so in the cell that it's in, or failing that,
@@ -1073,11 +1086,12 @@ bool NotebookBox::draw_cells(float width, float zoom) {
                 active = ImGui::IsItemActive();
                 if (run || ImGui::IsItemDeactivated()) c.editing = false;
             } else {
+                bool on_link = false;
                 ImGui::BeginGroup();
                 if (blank(c.entry.source)) ImGui::TextDisabled("Click to write.");
-                else draw_markdown(c.entry.source, inner);
+                else on_link = draw_markdown(c.entry.source, inner);
                 ImGui::EndGroup();
-                if (clicked_on_item()) {
+                if (!on_link && clicked_on_item()) {
                     c.editing = true;
                     focus = c.id;
                 }
@@ -1088,6 +1102,9 @@ bool NotebookBox::draw_cells(float width, float zoom) {
             ImGui::PushFont(fonts().mono, 0);
             edited |= edit_source(c.entry.source, inner, true, focus_here, land, run, leaving, y);
             active = ImGui::IsItemActive();
+            // An image isn't Scheme, so give it a cell of its own.
+            if (active) pasted = pasted_image();
+            if (active && !pasted.empty()) action = image_below, subject = i;
             if (run) {
                 c.wanted = fire = true;
                 jump = 3;
@@ -1141,6 +1158,15 @@ bool NotebookBox::draw_cells(float width, float zoom) {
     if (action == up && subject > 0) std::swap(cells[subject], cells[subject - 1]);
     if (action == down && subject + 1 < cells.size()) std::swap(cells[subject], cells[subject + 1]);
     if (action == code_below || action == text_below) focus = cells[add_cell(subject + 1, action == text_below)].id;
+    if (action == image_below) {
+        // The empty cell at the end of the page will do.
+        if (!blank(cells[subject].entry.source)) subject = add_cell(subject + 1, true);
+        Cell& c = cells[subject];
+        c.text = true;
+        c.entry.source = pasted;
+        c.editing = false;
+        ImGui::ClearActiveID();
+    }
     if (action == convert) {
         // Its answer is kept, though not shown, in case it's turned back again.
         Cell& c = cells[subject];

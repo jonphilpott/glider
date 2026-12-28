@@ -34,6 +34,11 @@ Document::Document(std::string dir) : library_dir(std::move(dir)), scripts(libra
     clear();
 }
 
+Document::~Document() {
+    std::error_code ec;
+    if (!drafts.empty()) fs::remove_all(drafts, ec);  // we made it, and only we put things in it
+}
+
 void Document::clear() {
     root = std::make_unique<Group>();
     path.clear();
@@ -520,6 +525,73 @@ bool Document::open(const std::string& file) {
     return true;
 }
 
+// ------------------------------------------------------------------ images ---
+
+std::string Document::keep_image(const std::string& png) {
+    // 1. Beside the document, or somewhere temporary if it isn't anywhere yet. mkdtemp makes a
+    //    new folder that only we can open, replacing the Xs with something unique.
+    fs::path folder = fs::path(path).parent_path();
+    std::error_code ec;
+    if (path.empty()) {
+        if (drafts.empty()) {
+            std::string pattern = (fs::temp_directory_path(ec) / "glider-XXXXXX").string();
+            if (!mkdtemp(pattern.data())) {
+                error = "cannot make a temporary folder for the image";
+                return "";
+            }
+            drafts = pattern;
+        }
+        folder = drafts;
+    }
+    // 2. Name it after the time. There may have been another this second.
+    fs::create_directories(folder / "images", ec);
+    const std::string start = "images/" + time_stamp();
+    std::string name = start + ".png";
+    for (int n = 2; !find_file(name).empty(); ++n) name = start + "-" + std::to_string(n) + ".png";
+    if (!write_file((folder / name).string(), png)) {
+        error = "cannot write " + (folder / name).string();
+        return "";
+    }
+    return name;
+}
+
+std::string Document::find_file(const std::string& name) const {
+    std::error_code ec;
+    if (name.empty()) return "";
+    // The library is last, for images inside a group that came from there. (If `name` begins
+    // with a /, then `folder / name` is just `name`.)
+    std::vector<fs::path> folders{fs::path(path).parent_path()};
+    if (!drafts.empty()) folders.push_back(drafts);
+    folders.push_back(library_dir);
+    for (const fs::path& folder : folders)
+        if (fs::is_regular_file(folder / name, ec)) return (folder / name).string();
+    return "";
+}
+
+// Copy the images used in a group to where they'll be looked for once it's saved in `folder`.
+// Usually they're all there already. False if one couldn't be copied.
+bool Document::carry_images(const Group& from, const std::string& folder) const {
+    bool fine = true;
+    for (auto& box : from.boxes) {
+        if (auto* group = dynamic_cast<const GroupBox*>(box.get())) {
+            // A group from the library is saved there, so that's where its images go.
+            if (group->contents) fine &= carry_images(*group->contents, group->library.empty() ? folder : library_dir);
+        } else if (auto* page = dynamic_cast<NotebookBox*>(box.get())) {
+            for (const std::string& name : page->images()) {
+                // Only what's in or below the folder is ours to copy about.
+                const fs::path given(name), to = fs::path(folder) / given;
+                if (given.is_absolute() || std::find(given.begin(), given.end(), "..") != given.end()) continue;
+                std::error_code ec;
+                const std::string now = find_file(name);
+                if (now.empty() || fs::exists(to, ec)) continue;
+                fs::create_directories(to.parent_path(), ec);
+                if (!fs::copy_file(now, to, ec)) fine = false;
+            }
+        }
+    }
+    return fine;
+}
+
 bool Document::save(const std::string& file) {
     checkpoint();
     // 1. Any library groups we have edited.
@@ -536,8 +608,9 @@ bool Document::save(const std::string& file) {
         error = "cannot write " + file;
         return false;
     }
+    const bool carried = carry_images(*root, fs::path(file).parent_path().string());
     path = file;
-    error.clear();
+    error = carried ? "" : "saved, but not all of its images could be copied";
     dirty = false;
     saved = snapshot();
     return true;
@@ -667,7 +740,7 @@ bool Document::save_to_library(Group& parent, GroupBox& box, const std::string& 
     }
     library[name] = on_disk[name] = body;
     box.library = name;
-    error.clear();
+    error = carry_images(*box.contents, library_dir) ? "" : "saved, but not all of its images could be copied";
     changed(parent);
     return true;
 }

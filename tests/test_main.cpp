@@ -14,6 +14,8 @@
 #include "inspector.hpp"
 #include "drawing.hpp"
 #include "help.hpp"
+#include "images.hpp"
+#include "markdown.hpp"
 #include "notebook.hpp"
 #include "syntax.hpp"
 #include "synth.hpp"
@@ -1683,6 +1685,58 @@ static void test_help() {
     CHECK(part("(noise~ ['pink])", 0) == "'pink" && part("(now)", 0).empty() && part("ink", 0).empty() && part("(f a)", -1).empty());
 }
 
+// The start of a PNG that claims to be this size. Enough for everything but drawing it.
+static std::string pretend_png(int w, int h) {
+    std::string s("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
+    for (int n : {w, h})
+        for (int shift : {24, 16, 8, 0}) s += (char)(n >> shift & 255);
+    return s;
+}
+
+static void test_images() {
+    int w = 0, h = 0;
+    CHECK(png_size(pretend_png(300, 200), w, h) && w == 300 && h == 200);
+    CHECK(!png_size("", w, h) && !png_size("GIF89a.....................", w, h) && !png_size(pretend_png(300, 200).substr(0, 20), w, h));
+    CHECK(!png_size(pretend_png(0, 5), w, h) && !png_size(pretend_png(29000, 29000), w, h) && !png_size(pretend_png(-1, 5), w, h));
+
+    // 1. An image is on a line of its own, and may have brackets in its name.
+    auto found = images_in("words ![no](a.png)\n![](b.png)\n  ![some words](c (1).png)  \n![](d.png) no\n[link](e.png)\n![](\n![]()\n!");
+    CHECK(found.size() == 2 && found[0] == "b.png" && found[1] == "c (1).png");
+
+    // 2. Pasted before the document is saved, they follow it when it is.
+    namespace fs = std::filesystem;
+    const fs::path place = fs::temp_directory_path() / ("glider-test-images-" + std::to_string(getpid()));
+    std::string drafts;
+    {
+        Document d("library");
+        const std::string one = d.keep_image("first"), two = d.keep_image("second"), unused = d.keep_image("third");
+        CHECK(!one.empty() && one != two && one.rfind("images/", 0) == 0);
+        drafts = fs::path(d.find_file(one)).parent_path().parent_path().string();
+        auto* page = static_cast<NotebookBox*>(d.root->add(d.make_box("notebook")));
+        *page->setting("cells") = ("((text \"hello\\n![](" + one + ")\") (text \"![](../outside.png)\"))");
+        page->restored();
+        // One more inside a group.
+        auto* group = static_cast<GroupBox*>(d.root->add(d.make_box("group")));
+        auto* note = static_cast<NotebookBox*>(group->contents->add(d.make_box("note")));
+        *note->setting("cells") = "((text \"![](" + two + ")\"))";
+        note->restored();
+        d.changed(*d.root);
+        fs::create_directories(place / "a");
+        fs::create_directories(place / "b");
+        CHECK(d.save((place / "a" / "x.glider").string()) && d.error.empty());
+        CHECK(fs::exists(place / "a" / one) && fs::exists(place / "a" / two) && !fs::exists(place / "a" / unused));
+        CHECK(d.find_file(one) == (place / "a" / one).string());
+        // 3. And again if it's saved somewhere else. The new ones go straight there.
+        CHECK(d.save((place / "b" / "y.glider").string()) && fs::exists(place / "b" / one) && fs::exists(place / "b" / two));
+        const std::string late = d.keep_image("fourth");
+        CHECK(fs::exists(place / "b" / late) && !fs::exists(fs::path(drafts) / late));
+        CHECK(d.find_file("x.glider").empty() && d.find_file("").empty() && d.find_file("images").empty());
+        CHECK(d.find_file("../a/x.glider") != "");
+    }
+    CHECK(!fs::exists(drafts));  // tidied away
+    fs::remove_all(place);
+}
+
 static void test_panel() {
     Document d("library");
     double now = 0;
@@ -2969,6 +3023,129 @@ static void test_interface() {
             CHECK(doc.root->boxes.size() == before);
         }
 
+        // Links and images on a sticky note, and pasting an image.
+        {
+            const size_t before = app.doc.root->boxes.size();
+            std::string browsed, copied, clipboard;
+            desktop.browse = [&](const std::string& a) { browsed = a; };
+            desktop.copied_png = [&] { return copied; };
+            desktop.read_png = [](const std::string& png, Pixels& out) {
+                if (!png_size(png, out.width, out.height)) return false;
+                out.bytes.assign((size_t)out.width * out.height * 4, 0);
+                return true;
+            };
+            ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+            auto old_get = platform.Platform_GetClipboardTextFn;
+            platform.Platform_GetClipboardTextFn = [](ImGuiContext*) -> const char* { return ""; };
+            auto write = [&](Box* b, const std::string& markdown) {
+                std::string quoted;
+                for (char c : markdown) quoted += c == '\n' ? "\\n" : c == '"' ? "\\\"" : std::string(1, c);
+                *b->setting("cells") = "((text \"" + quoted + "\"))";
+                static_cast<NotebookBox*>(b)->restored();
+                app.doc.changed(*app.doc.root);
+                wait();
+            };
+            Box* note = put(*app.doc.root, "note", 500, 60);
+            const int id = note->id;
+            auto page = [&] { return static_cast<NotebookBox*>(app.doc.root->find(id)); };
+            auto click = [&](ImVec2 p) { move(p); frame(); press(0, true); press(0, false); wait(); };
+            const ImVec2 first = at(500 + 12 + 16 + 8, 60 + 34);  // the first letters of the note
+
+            // 1. Clicking a link follows it, and doesn't start editing.
+            for (const char* text : {"[here](https://example.com/a_(b)) and", "https://example.com/a_(b). And", "[**here**](https://example.com/a_(b))"}) {
+                browsed.clear();
+                write(note, text);
+                click(first);
+                if (browsed != "https://example.com/a_(b)") std::printf("  %s went to %s\n", text, browsed.c_str());
+                CHECK(browsed == "https://example.com/a_(b)" && !page()->cells[0].editing);
+            }
+            // 2. Only to the web, though.
+            browsed.clear();
+            for (const char* text : {"[here](file:///etc/passwd)", "[here](javascript:alert)", "[here](/bin/ls)", "[here](nowhere.glider)", "[here](#nobody)"}) {
+                app.doc.error.clear();
+                write(note, text);
+                click(first);
+                CHECK(browsed.empty() && !app.doc.error.empty());
+            }
+            // 3. To another box. That moves the view, so go somewhere else and come back: a box
+            //    at 20,20 is where showing it leaves the view just as it was.
+            Box* far = put(*app.doc.root, "button", 900, 700);
+            Box* near = put(*app.doc.root, "button", 20, 20);
+            write(note, "[there](#" + far->name + ")");
+            app.doc.error.clear();
+            click(first);
+            CHECK(app.doc.error.empty());
+            write(note, "[back](#" + near->name + ")");
+            note->x += 900 - 20;  // the same place on the screen, now that the view has moved
+            note->y += 700 - 20;
+            click(first);
+            CHECK(app.doc.error.empty());
+            note->x -= 900 - 20;
+            note->y -= 700 - 20;
+            write(note, "[here](https://back.where.we.began)");
+            click(first);
+            CHECK(browsed == "https://back.where.we.began");
+            for (int gone : {far->id, near->id, id}) app.doc.root->remove(gone);
+
+            // 4. Paste into a cell of Scheme: the image gets a cell of its own.
+            Box* second = put(*app.doc.root, "notebook", 500, 60);
+            const int sheet_id = second->id;
+            app.doc.changed(*app.doc.root);
+            wait();
+            auto* sheet = static_cast<NotebookBox*>(second);
+            sheet->type("(+ 1 2)");
+            wait();
+            copied = pretend_png(600, 300);
+            auto paste = [&] {
+                io.AddKeyEvent(ImGuiMod_Ctrl, true);
+                io.AddKeyEvent(ImGuiKey_V, true);
+                frame();
+                io.AddKeyEvent(ImGuiKey_V, false);
+                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                wait();
+            };
+            paste();  // nothing's being edited
+            CHECK(sheet->cells.size() == 2);
+            click(at(500 + 60, 60 + 34));  // the first cell
+            CHECK(io.WantTextInput);
+            paste();
+            CHECK(sheet->cells.size() == 3 && !sheet->cells[0].text && sheet->cells[1].text);
+            size_t pictures = 0;
+            for (const Cell& c : sheet->cells) pictures += c.text ? images_in(c.entry.source).size() : 0;
+            CHECK(pictures == 1);
+            for (const Cell& c : sheet->cells)
+                if (c.text)
+                    for (const std::string& name : images_in(c.entry.source)) {
+                        wait_for_images = true;
+                        const Image im = image(app.doc.find_file(name));
+                        wait_for_images = false;
+                        CHECK(im.width == 600 && im.height == 300 && im.textures.size() == 4);  // 600, 300, 150 and 75 wide
+                        CHECK(copy_for(im, 1000)->Width == 600 && copy_for(im, 301)->Width == 600);
+                        CHECK(copy_for(im, 300)->Width == 300 && copy_for(im, 10)->Width == 75);
+                    }
+            CHECK(ImGui::GetCurrentContext()->UserTextures.Size == 4);
+            // And into some text, where it gets a line of its own.
+            Cell& prose = sheet->cells[1];
+            prose.entry.source = "ab";
+            click(at(500 + 12 + 16 + 200, 60 + 60));
+            for (float y = 40; y < 140 && !prose.editing; y += 6) click(at(500 + 12 + 16 + 200, 60 + y));
+            CHECK(prose.editing);
+            paste();
+            CHECK(prose.entry.source.rfind("![](images/", 0) == 0 && has(prose.entry.source, ")\nab"));
+            click(at(5, 5));
+            app.doc.root->remove(sheet_id);
+            app.doc.changed(*app.doc.root);
+            forget_images();
+            wait();
+            CHECK(ImGui::GetCurrentContext()->UserTextures.Size == 0);  // given back
+
+            // Put everything back for the next tests.
+            platform.Platform_GetClipboardTextFn = old_get;
+            desktop = Desktop{};
+            app.doc.error.clear();
+            CHECK(app.doc.root->boxes.size() == before);
+        }
+
         // Several boxes at once.
         {
             Group& all = *app.doc.root;
@@ -3774,6 +3951,7 @@ int main(int argc, char** argv) {
         test_any_value();
         test_automata();
         test_help();
+        test_images();
         test_panel();
         test_drawing();
         test_fonts_match();

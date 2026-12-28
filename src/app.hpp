@@ -28,7 +28,7 @@ public:
     void request_quit();     // asks first if there are unsaved changes
 
 private:
-    enum class Action { None, New, Open, Quit };
+    enum class Action { None, New, Open, Follow, Quit };
 
     // The code of a library box, open in a tab. Kept if the tab is closed before it's saved.
     struct Code {
@@ -55,6 +55,11 @@ private:
     bool ask_path = false;
     bool saving = false;  // is the path dialog for saving or opening?
     std::string path_text;
+
+    std::string shown;                // the document that `images` has the pictures for
+    std::string next_file, next_box;  // for Action::Follow: open this, and go to that box in it
+    void follow_link(const std::string& where);
+    void show_box(const std::string& name);
 
     void start(Action a);
     void perform(Action a);

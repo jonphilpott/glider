@@ -67,6 +67,8 @@ public:
     void run_all();                      // from the top, forgetting every definition
     void type(const std::string& code);  // add a cell and run it
 
+    std::vector<std::string> images();   // the names of the files that its text shows
+
     std::vector<Cell> cells;
 
     // ---- being a box ----

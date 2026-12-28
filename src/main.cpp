@@ -16,6 +16,7 @@
 
 #include "app.hpp"
 #include "audio.hpp"
+#include "desktop.hpp"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "sound.hpp"
@@ -118,6 +119,8 @@ int main(int argc, char** argv) {
     // No speakers is no reason not to start; it will just be quiet.
     if (start_sound()) play_note = [](const Note& note) { audio().beep(note); };
     else std::fprintf(stderr, "no sound: %s\n", SDL_GetError());
+
+    connect_desktop();  // for pasting images, and following links
 
     // 2. Start Dear ImGui and connect it to SDL.
     ImGui::CreateContext();

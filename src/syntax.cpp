@@ -338,6 +338,12 @@ int typist(ImGuiInputTextCallbackData* data) {
         data->SelectionStart = data->SelectionEnd = data->CursorPos;
         *e.landing = 0;
     }
+    if (!e.paste.empty()) {
+        const int at = data->CursorPos;
+        const bool begins = at == 0 || data->Buf[at - 1] == '\n';
+        data->InsertChars(at, ((begins ? "" : "\n") + e.paste + "\n").c_str());
+        e.paste.clear();
+    }
     if (e.enter) {
         e.enter = false;
         // Start the new line two spaces in for every bracket still open.

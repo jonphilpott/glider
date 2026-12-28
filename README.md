@@ -149,6 +149,15 @@ like any other. Double-click its title to open it as a full page in its own tab.
 - **Text cells** understand Markdown: headings, lists, quotes, code, `---`, **bold** and
   *italic*. Click one to edit it. A `note` box is a notebook with just a text cell: a
   sticky note.
+- **Links** in text: `[words](https://example.com)` opens your browser,
+  `[words](other.glider)` opens another document from the same folder, and `[words](#life-1)`
+  goes to a box. `[words](other.glider#life-1)` does both. Rest the mouse on one to see where
+  it leads.
+- **Images**: copy one and press **Ctrl+V** while writing. It's saved as a PNG file in a folder
+  called `images` beside the document, and shown by a line of its own that says
+  `![](images/name.png)`. You can write that yourself for any PNG. If you move a document,
+  take its images too; **Save as...** does that for you.
+- Glider isn't a browser: it never fetches anything from the web.
 - **Live cells** (the filled ring) run whenever something arrives, or when something they
   use changes.
 - **Controls** go under the cell: `(define speed (slider 1 20))`, `(toggle)`,
@@ -431,7 +440,9 @@ in a Scheme box uses the same commands, without the `draw`.
 11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` -
     the sound boxes; add your own here. `src/player.cpp` - sounds described in Scheme. `src/recorder.cpp` - WAV files.
     `src/sound.cpp` - the speakers
-12. `src/theme.cpp` - all colours and fonts; the look follows the BuddhaBox
+12. `src/markdown.cpp`, `src/images.cpp` - text, links and pictures. `src/desktop.cpp` - the
+    clipboard and your browser
+13. `src/theme.cpp` - all colours and fonts; the look follows the BuddhaBox
    patch editor
 
 ## Plan

@@ -5,8 +5,10 @@
 #include <filesystem>
 
 #include "help.hpp"
+#include "images.hpp"
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
+#include "markdown.hpp"
 #include "notebook.hpp"
 #include "syntax.hpp"
 #include "theme.hpp"
@@ -34,6 +36,11 @@ void App::perform(Action a) {
         saving = false;
         path_text = "examples/";
         ask_path = true;
+    } else if (a == Action::Follow) {
+        if (!doc.open(next_file)) return;
+        views = {View{}};
+        current = 0;
+        if (!next_box.empty()) show_box(next_box);
     } else if (a == Action::Quit) {
         quit = true;
     }
@@ -69,6 +76,69 @@ void App::open_tab(std::vector<int> route, int page) {
     v.page = page;
     views.push_back(v);
     select = (int)views.size() - 1;
+}
+
+// ----------------------------------------------------------------- links ---
+
+// [words](https://...) opens your browser, [words](other.glider) another document,
+// [words](#life-1) goes to a box, and [words](other.glider#life-1) does both.
+void App::follow_link(const std::string& where) {
+    // 1. The web. A document may have come from someone else, and the desktop will happily open
+    //    all sorts of things besides web pages, so these are the only kinds it's asked to.
+    for (const char* kind : {"https://", "http://", "mailto:"})
+        if (where.rfind(kind, 0) == 0) {
+            if (desktop.browse) desktop.browse(where);
+            return;
+        }
+    // 2. A box in this document.
+    const size_t hash = where.find('#');
+    const std::string file = where.substr(0, hash), box = hash == std::string::npos ? "" : where.substr(hash + 1);
+    if (file.empty()) return show_box(box);
+    // 3. Another document, looked for from where this one is.
+    if (std::filesystem::path(file).extension() != ".glider") {
+        doc.error = "links can lead to web pages, .glider files and #boxes, but not " + where;
+        return;
+    }
+    next_file = doc.find_file(file);
+    next_box = box;
+    if (next_file.empty()) doc.error = "there is no " + file + " beside this document";
+    else start(Action::Follow);  // which asks first if there's anything unsaved
+}
+
+// Find a box by name, in this group or any inside it. `route` becomes the way to its group.
+static Box* find_named(Group& group, const std::string& name, std::vector<int>& route) {
+    for (auto& box : group.boxes)
+        if (box->name == name) return box.get();
+    for (auto& box : group.boxes)
+        if (auto* inner = dynamic_cast<GroupBox*>(box.get())) {
+            route.push_back(box->id);
+            if (Box* found = find_named(*inner->contents, name, route)) return found;
+            route.pop_back();
+        }
+    return nullptr;
+}
+
+void App::show_box(const std::string& name) {
+    // The same name may be used in several groups, so try the one we're looking at first.
+    std::vector<int> route = views[current].route;
+    Group* here = follow(*doc.root, route);
+    Box* box = here ? find_named(*here, name, route) : nullptr;
+    if (!box) {
+        route.clear();
+        box = find_named(*doc.root, name, route);
+    }
+    if (!box) {
+        doc.error = "there is no box called " + name;
+        return;
+    }
+    open_tab(route);
+    View& view = views[select];
+    const float s = ui_scale();
+    view.selected = {box->id};
+    view.wire_selected = false;
+    // Near the top left, as a notebook is often taller than the window.
+    view.pan = ImVec2(60 * s - box->x * view.zoom * s, 60 * s - box->y * view.zoom * s);
+    doc.error.clear();
 }
 
 // ----------------------------------------------------------- library code ---
@@ -205,7 +275,9 @@ void App::draw_picture() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::Begin("picture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PopStyleVar();
+    wait_for_images = true;
     draw_canvas(doc, *p, view, true);
+    wait_for_images = false;
     ImGui::End();
     // Boxes that had never been on the screen may have changed size, now that they are.
     views[current].all_from = view.all_from;
@@ -350,6 +422,12 @@ void App::frame(double now) {
     // Before it's forgotten: F1 asks about whatever was being pointed at in the last frame.
     if (ImGui::Shortcut(ImGuiKey_F1, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_RouteOverActive)) toggle_help();
     begin_help();
+    begin_images();
+    if (shown != doc.path) forget_images();  // a different document, so different pictures
+    shown = doc.path;
+    files.find = [this](const std::string& name) { return doc.find_file(name); };
+    files.keep = [this](const std::string& png) { return doc.keep_image(png); };
+    links = Links{};
 
     // --- keyboard shortcuts ---
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
@@ -514,6 +592,8 @@ void App::frame(double now) {
     draw_inspector();
     draw_help(readme);
     draw_help_tip();
+    if (!links.over.empty()) ImGui::SetTooltip("%s", links.over.c_str());
+    if (!links.followed.empty()) follow_link(links.followed);
 
     // One undo step per action: wait until the mouse is up and no field is being
     // edited, so a whole drag or a whole word counts as one.

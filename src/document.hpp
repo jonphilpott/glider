@@ -18,6 +18,7 @@ class NotebookBox;
 class Document {
 public:
     explicit Document(std::string library_dir);
+    ~Document();
     Document(const Document&) = delete;
 
     std::unique_ptr<Group> root;
@@ -58,6 +59,13 @@ public:
     NotebookBox* bring_code_in(Group& where, ScriptBox& box);
     // What a kind of box does, for the "add box" menu.
     std::string about_type(const std::string& type);
+
+    // ---- files that go with the document ----
+    // Pasted images are kept in a folder called "images" beside it. If it hasn't been saved
+    // yet there's no such place, so they wait in a temporary one until it is.
+    std::string keep_image(const std::string& png);  // returns its name, or "" and sets `error`
+    // Where the file that a link or an image names really is, or "" if there isn't one.
+    std::string find_file(const std::string& name) const;
 
     // ---- the listener panel (commands.cpp) ----
     // Run a line that can see and change `where`. Afterwards, `where` may have been
@@ -118,6 +126,9 @@ private:
     Snapshot saved;           // as it was when last saved or opened
 
     std::vector<std::string> warnings;  // collected while loading
+
+    std::string drafts;  // the temporary folder, once there is one
+    bool carry_images(const Group& from, const std::string& folder) const;
 
     std::string library_file(const std::string& name) const;
     const std::string& library_text(const std::string& name);
