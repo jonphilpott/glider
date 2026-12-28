@@ -16,7 +16,7 @@ GUILE_LIBS   := $(shell pkg-config --libs guile-3.0)
 CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -MMD -MP $(INCLUDES) $(SDL_CFLAGS) $(GUILE_CFLAGS)
 
 IMGUI = imgui imgui_draw imgui_tables imgui_widgets imgui_stdlib
-CORE  = theme audio recorder synth resonance analysis sampling effects player controls data boxes group script drawing engine document commands listener notebook images markdown emacs syntax help inspector wire_info canvas app
+CORE  = theme audio recorder synth resonance analysis sampling effects player controls data boxes group script drawing engine document recovery commands listener notebook images markdown emacs syntax help inspector wire_info canvas app
 SCHEME = build/scheme/glider.go build/scheme/listener.go
 
 CORE_OBJ  = $(CORE:%=build/%.o) $(IMGUI:%=build/%.o)

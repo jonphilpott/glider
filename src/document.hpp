@@ -11,9 +11,14 @@
 #include "engine.hpp"
 #include "listener.hpp"
 #include "group.hpp"
+#include "recovery.hpp"
 #include "script.hpp"
 
 class NotebookBox;
+
+// Read or write a whole file. Writing is all or nothing: a crash half-way leaves the old one.
+bool write_file(const std::string& file, const std::string& text);
+bool read_file(const std::string& file, std::string& text);
 
 class Document {
 public:
@@ -29,6 +34,11 @@ public:
 
     void clear();
     bool open(const std::string& file);
+    // For the recovery copy (recovery.hpp): put whatever is unsaved into `r`, and later take it
+    // back out. `folder` is where the copy was, in case there are images with it.
+    void rescue(Rescue& r) const;
+    bool recover(const Rescue& r, const std::string& folder);
+    const std::string& drafts_folder() const { return drafts; }
     bool save(const std::string& file);
     void step(double now);
     Engine& runtime() { return engine; }
@@ -136,6 +146,7 @@ private:
     std::vector<std::string> warnings;  // collected while loading
 
     std::string drafts;  // the temporary folder, once there is one
+    bool make_drafts();
     bool carry_images(const Group& from, const std::string& folder) const;
 
     std::string library_file(const std::string& name) const;

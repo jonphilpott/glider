@@ -18,6 +18,7 @@
 #include "images.hpp"
 #include "markdown.hpp"
 #include "notebook.hpp"
+#include "recovery.hpp"
 #include "syntax.hpp"
 #include "synth.hpp"
 #include "theme.hpp"
@@ -1901,6 +1902,175 @@ static void test_images() {
         CHECK(d.find_file("../a/x.glider") != "");
     }
     CHECK(!fs::exists(drafts));  // tidied away
+    fs::remove_all(place);
+}
+
+static void test_recovery() {
+    namespace fs = std::filesystem;
+    // 1. The file format. Contents can be anything, and damage is noticed.
+    Rescue r;
+    r.path = "/a b/c.glider";
+    r.text = std::string("(document)\ncode 1 1\n\0x", 22);
+    r.library["my group"] = "";
+    r.code["life"] = {"new\n", "old"};
+    const std::string packed = pack_rescue(r);
+    Rescue back;
+    CHECK(unpack_rescue(packed, back) && back.path == r.path && back.text == r.text && back.library == r.library);
+    CHECK(back.code.size() == 1 && back.code["life"].text == "new\n" && back.code["life"].saved == "old");
+    CHECK(!unpack_rescue("", back) && !unpack_rescue("(document)", back) && !unpack_rescue(packed.substr(0, packed.size() - 9), back));
+    CHECK(!unpack_rescue("glider-recovery 1\ndocument 9 18446744073709551615\nx", back));
+    CHECK(!unpack_rescue("glider-recovery 1\ncode 5 1\n../..x\n", back));  // not a name for the library
+
+    // 2. An App that crashes. Destroying one without quitting leaves the same things behind as
+    //    a crash does: a copy, and a lock that nobody holds.
+    const std::string place = (fs::temp_directory_path() / ("glider-test-recovery-" + std::to_string(getpid()))).string();
+    const std::string copies = place + "/copies", lib = place + "/library";
+    fs::create_directories(lib);
+    std::ofstream(lib + "/tally.scm") << "(out n number) (on-start (emit n 1))\n";
+    auto folders = [&] {
+        std::error_code ec;
+        int n = 0;
+        for (auto& e : fs::directory_iterator(copies, ec)) n += fs::exists(e.path());
+        return n;
+    };
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1000, 700);
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    double t = 0;
+    // One frame, after letting `seconds` go by.
+    auto frame = [&](App& app, double seconds = 1 / 60.0) {
+        io.DeltaTime = 1 / 60.0f;
+        ImGui::NewFrame();
+        app.frame(t += seconds);
+        ImGui::Render();
+    };
+    // Press a button in the recovery dialog. ImGui won't say where a button is, but it will say
+    // which one the mouse is over, so sweep the mouse about until it's the one we want.
+    auto press = [&](App& app, const char* label, int row) {
+        for (int i = 0; i < 3; ++i) frame(app);
+        ImGuiWindow* w = ImGui::FindWindowByName("Unsaved work");
+        if (!w || !w->Active) return false;
+        const ImGuiID id = row < 0 ? w->GetID(label) : ImHashStr(label, 0, ImHashData(&row, sizeof row, w->ID));
+        for (float y = w->Pos.y; y < w->Pos.y + w->Size.y; y += 8)
+            for (float x = w->Pos.x + 12; x < w->Pos.x + w->Size.x; x += 20) {
+                io.AddMousePosEvent(x, y);
+                frame(app);
+                if (ImGui::GetCurrentContext()->HoveredId != id) continue;
+                io.AddMouseButtonEvent(0, true);
+                frame(app);
+                io.AddMouseButtonEvent(0, false);
+                frame(app);
+                frame(app);
+                return true;
+            }
+        return false;
+    };
+    const std::string file = place + "/work.glider";
+    std::string image;
+    {
+        App app(lib);
+        app.use_recovery(copies);
+        frame(app);
+        frame(app, 20);
+        CHECK(folders() == 0);  // nothing to lose
+        // Untitled, with an image, some code, and an edited library group.
+        Group& p = *app.doc.root;
+        auto* group = static_cast<GroupBox*>(p.add(app.doc.make_box("group")));
+        CHECK(app.doc.save_to_library(p, *group, "shared"));
+        put(*group->contents, "counter");
+        app.doc.changed(*group->contents);
+        image = app.doc.keep_image("a picture");
+        auto* page = static_cast<NotebookBox*>(p.add(app.doc.make_box("notebook")));
+        *page->setting("cells") = "((text \"![](" + image + ")\") (live \"(+ 1 2)\" \"\"))";
+        page->restored();
+        app.doc.changed(p);
+        frame(app);
+        CHECK(folders() == 0);  // not at once
+        frame(app, 6);
+        CHECK(folders() == 1);
+        CHECK(Recovery(copies).find().empty());  // it's still in use, so nobody else may have it
+        put(p, "slider");
+        app.doc.changed(p);
+        frame(app, 6);
+    }
+    CHECK(folders() == 1 && slurp(lib + "/shared.glider").find("counter") == std::string::npos);
+    {
+        App app(lib);
+        app.use_recovery(copies);
+        CHECK(press(app, "Recover", 0));
+        CHECK(app.doc.root->boxes.size() == 3 && app.doc.dirty && app.doc.path.empty() && app.doc.error.empty());
+        CHECK(app.doc.code_waiting());  // it mustn't run by itself
+        CHECK(slurp(app.doc.find_file(image)) == "a picture");
+        CHECK(folders() == 1 && Recovery(copies).find().empty());  // the old copy became ours
+        // Saving writes everything where it belongs, and the copy goes.
+        CHECK(app.doc.save(file) && slurp(place + "/" + image) == "a picture");
+        CHECK(slurp(lib + "/shared.glider").find("counter") != std::string::npos);
+        frame(app);
+        CHECK(folders() == 0);
+        // Now crash with changes to a document that does have a file.
+        put(*app.doc.root, "button");
+        app.doc.changed(*app.doc.root);
+        frame(app);
+        frame(app, 6);
+        CHECK(folders() == 1);
+    }
+    const std::string before = slurp(file);
+    {
+        App app(lib);
+        app.use_recovery(copies);
+        CHECK(press(app, "Ask me next time", -1) && folders() == 1 && app.doc.root->boxes.empty());
+    }
+    {
+        App app(lib);
+        app.use_recovery(copies);
+        CHECK(press(app, "Recover", 0) && app.doc.path == file && app.doc.root->boxes.size() == 4 && app.doc.dirty);
+        CHECK(slurp(file) == before);
+        // Undoing back to what was recovered is still unsaved.
+        put(*app.doc.root, "slider");
+        app.doc.changed(*app.doc.root);
+        app.doc.checkpoint();
+        CHECK(app.doc.undo() && app.doc.root->boxes.size() == 4 && app.doc.dirty);
+        // Leaving on purpose, having been asked, leaves nothing behind.
+        app.quit = true;
+        frame(app);
+        CHECK(folders() == 0);
+    }
+
+    // 3. Library code by itself: there's no document to bring back, so none is replaced.
+    r = Rescue{};
+    r.code["tally"] = {"(out n number) (on-start (emit n 2))\n", slurp(lib + "/tally.scm")};
+    { Recovery other(copies); CHECK(other.keep(r, "")); }
+    {
+        App app(lib);
+        CHECK(app.doc.open(file));
+        app.use_recovery(copies);
+        CHECK(press(app, "Recover", 0) && app.doc.path == file && !app.doc.dirty);
+        app.request_quit();
+        CHECK(!app.quit);  // the code is unsaved, so it asks
+        frame(app);
+    }
+    CHECK(folders() == 1);
+
+    // 4. Two at once. A copy that has been claimed can't be claimed again. Discard one.
+    { Recovery other(copies); r.code["tally"].text = "another"; CHECK(other.keep(r, "")); }
+    {
+        auto found = Recovery(copies).find();
+        CHECK(found.size() == 2);
+        if (found.empty()) return;
+        Recovery::Claim first(found[0]), second(found[0]);
+        CHECK(first && !second);
+        second.remove();
+        CHECK(folders() == 2);
+    }
+    {
+        App app(lib);
+        app.use_recovery(copies);
+        CHECK(press(app, "Discard", 0) && folders() == 1);
+        CHECK(press(app, "Discard", 0) && folders() == 0);
+    }
+    ImGui::DestroyContext();
     fs::remove_all(place);
 }
 
@@ -4618,6 +4788,7 @@ int main(int argc, char** argv) {
         test_automata();
         test_help();
         test_images();
+        test_recovery();
         test_panel();
         test_drawing();
         test_fonts_match();

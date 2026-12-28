@@ -244,6 +244,108 @@ void App::draw_code(const std::string& name) {
     ImGui::Unindent((room - width) / 2);
 }
 
+// --------------------------------------------------------------- recovery ---
+
+void App::use_recovery(const std::string& folder) {
+    recovery = std::make_unique<Recovery>(folder);
+    found = recovery->find();
+}
+
+bool App::write_copy() {
+    Rescue r;
+    doc.rescue(r);
+    for (auto& entry : codes)
+        if (entry.second.text != entry.second.saved) r.code[entry.first] = {entry.second.text, entry.second.saved};
+    return recovery->keep(r, doc.drafts_folder());
+}
+
+// Called every frame. There should be a copy exactly when there's something to lose.
+void App::look_after_copy(double now) {
+    if (!recovery) return;
+    // 1. Nothing to lose, or leaving on purpose. (You were asked before `quit` was set.)
+    if (quit || (!doc.dirty && unsaved_code().empty())) {
+        recovery->drop();
+        copy_due = -1;
+        return;
+    }
+    // 2. Otherwise, one every few seconds. Turning the document into text is quick, but not so
+    //    quick that we'd want to do it for every letter typed.
+    const double every = 5;
+    if (copy_due < 0) copy_due = now + every;
+    if (now < copy_due) return;
+    copy_due = now + every;
+    const bool fine = write_copy();
+    if (!fine && !copy_failed) doc.error = "cannot keep a recovery copy of unsaved work";
+    copy_failed = !fine;
+}
+
+// Bring back what an earlier run left. False if it's still there to try again.
+bool App::recover(const Recovery::Found& from) {
+    // 1. Another Glider may have got to it while we were asking.
+    Recovery::Claim claim(from);
+    if (!claim) {
+        doc.error = "another Glider has taken that copy";
+        return false;
+    }
+    // 2. The document. If only library code was unsaved, there isn't one.
+    if (!from.rescue.text.empty()) {
+        if (!doc.recover(from.rescue, from.folder)) return false;
+        views = {View{}};
+        current = 0;
+    }
+    // 3. Library code, each in a tab. Because we keep what the file said back then, the tab
+    //    will notice by itself if the file has been changed since.
+    for (auto& entry : from.rescue.code) {
+        Code c;
+        c.text = entry.second.text;
+        c.saved = entry.second.saved;
+        codes[entry.first] = c;
+        open_code(entry.first);
+    }
+    // 4. Only throw the old copy away once there's a new one, so there's never a moment
+    //    without either.
+    if (write_copy()) claim.remove();
+    doc.note = "recovered, but not saved yet";
+    return true;
+}
+
+void App::draw_found() {
+    if (!found.empty() && !ImGui::IsPopupOpen("Unsaved work")) ImGui::OpenPopup("Unsaved work");
+    if (!ImGui::BeginPopupModal("Unsaved work", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted("Glider stopped before this was saved:");
+    size_t gone = found.size();  // the one to take off the list, if any
+    bool done = false;
+    for (size_t i = 0; i < found.size(); ++i) {
+        const Recovery::Found& f = found[i];
+        // 1. What it is.
+        std::string what;
+        if (!f.rescue.text.empty()) what = f.rescue.path.empty() ? "an untitled document" : f.rescue.path;
+        for (auto& entry : f.rescue.code) what += (what.empty() ? "library code: " : ", ") + entry.first;
+        ImGui::Separator();
+        ImGui::TextUnformatted(what.c_str());
+        ImGui::TextDisabled("%s%s", f.when.c_str(), f.file_is_newer ? ". The file has been saved since then." : "");
+        // 2. What to do with it. Recovering changes nothing on the disk until you save.
+        ImGui::PushID((int)i);
+        if (ImGui::Button("Recover")) {
+            recover(f);
+            done = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Discard")) {
+            Recovery::Claim claim(f);
+            claim.remove();
+            gone = i;
+        }
+        ImGui::PopID();
+    }
+    ImGui::Separator();
+    if (ImGui::Button("Ask me next time")) done = true;
+    if (gone < found.size()) found.erase(found.begin() + gone);
+    if (done) found.clear();  // any others are still on the disk, and will be offered next time
+    if (found.empty()) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 // --------------------------------------------------------------- pictures ---
 // The whole canvas, including whatever is off the screen. main.cpp calls draw_picture()
 // where it would usually call frame(), having pretended that the window is just big enough.
@@ -577,6 +679,7 @@ void App::frame(double now) {
     }
 
     // --- dialogs ---
+    draw_found();
     if (ask_discard) {
         ImGui::OpenPopup("Unsaved changes");
         ask_discard = false;
@@ -628,4 +731,5 @@ void App::frame(double now) {
     // One undo step per action: wait until the mouse is up and no field is being
     // edited, so a whole drag or a whole word counts as one.
     if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) doc.checkpoint();
+    look_after_copy(now);
 }

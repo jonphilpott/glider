@@ -273,7 +273,7 @@ static void gather(const std::string& readme) {
         if (line.compare(0, 3, "## ") == 0) chapter = line.substr(3);
         else chapters[chapter] += line + "\n";
     }
-    for (const char* title : {"Using the canvas", "Inspecting a running patch", "Working with data", "Notebooks", "Writing a box in Scheme", "Sound", "The listener panel", "How documents behave"})
+    for (const char* title : {"Using the canvas", "Inspecting a running patch", "Working with data", "Notebooks", "Writing a box in Scheme", "Sound", "The listener panel", "If Glider stops suddenly", "How documents behave"})
         if (chapters.count(title)) subjects.push_back({title, "Guides", "# " + std::string(title) + "\n" + chapters[title], {}});
 
     // 2. Things to call, by subject.

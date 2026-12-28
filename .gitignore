@@ -6,6 +6,9 @@
 /.glider-dark
 /.glider-scale
 
+# Copies of unsaved work, in case of a crash.
+/.glider-recovery/
+
 # What Glider makes when you ask it to.
 /recordings/
 /pictures/

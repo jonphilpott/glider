@@ -684,6 +684,23 @@ in a Scheme box uses the same commands, without the `draw`.
   you trust in `library/`. Opening a document only runs boxes that are in there. Scheme in
   its notebooks waits until you press Run.
 
+## If Glider stops suddenly
+
+While something is unsaved, Glider keeps a spare copy of it, brought up to date every five
+seconds. If Glider crashes or the power goes, the next time it starts it offers you each copy:
+
+- **Recover** opens it, still unsaved. Your own file isn't touched until you save. The Scheme
+  in it waits for **Run** as usual, so if that's what caused the trouble you can mend it first.
+- **Discard** deletes the copy.
+- **Ask me next time** leaves everything as it is.
+
+The copy includes edits to library groups, library code that you hadn't saved, and images
+pasted into a document that hasn't been saved anywhere yet. It's thrown away when you save, or
+when you choose to discard your changes. Copies live in `.glider-recovery/`, beside the
+program, with a folder for each Glider that's running.
+
+This is only for accidents. It doesn't keep older versions of anything.
+
 ## How documents behave
 
 - Any input runs a box, unless the box marks it "store only" (grey ring).
@@ -716,7 +733,7 @@ in a Scheme box uses the same commands, without the `draw`.
 6. `scheme/listener.scm`, `src/listener.cpp`, `src/notebook.cpp`, `src/syntax.cpp` - typing
    Scheme, and explaining things. `src/emacs.cpp` - Emacs's keys. `src/help.cpp` - the help line, pop-ups and window
 7. `src/group.cpp` - groups: boxes made of boxes
-8. `src/document.cpp` - files, the library and undo
+8. `src/document.cpp` - files, the library and undo. `src/recovery.cpp` - the spare copy of unsaved work
 9. `src/commands.cpp` - how the listener panel changes the canvas
 10. `src/canvas.cpp`, `src/app.cpp`, `src/inspector.cpp` - drawing and the mouse
 11. `src/audio.cpp` - the sound engine: two threads, and how they talk. `src/synth.cpp` and

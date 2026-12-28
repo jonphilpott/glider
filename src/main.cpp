@@ -150,6 +150,8 @@ int main(int argc, char** argv) {
         set_ui_scale(scale > 0 ? scale : 1);
         float was_scale = ui_scale();
         if (!open.empty()) app.doc.open(open);
+        // Not if we're only here to take a picture, with nobody to answer questions.
+        if (screenshot.empty() && picture.empty()) app.use_recovery(home + ".glider-recovery");
 
         // 3. The frame loop: gather events, build the interface, draw it.
         int frames = 0;

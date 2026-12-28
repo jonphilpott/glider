@@ -2,10 +2,12 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "canvas.hpp"
+#include "recovery.hpp"
 
 class App {
 public:
@@ -18,6 +20,10 @@ public:
     void select_tab(int i) { select = i; }
     const Transcript& panel_page() const { return panel; }
     void frame(double now);  // run the document and draw everything once
+
+    // Keep a copy of unsaved work in this folder, and offer whatever earlier runs left there.
+    // Without this there's no recovery, which is what we want when just taking a picture.
+    void use_recovery(const std::string& folder);
 
     // ---- a picture of the whole canvas (main.cpp takes it) ----
     std::string picture_file;             // if it isn't "", please take one and call this
@@ -42,6 +48,16 @@ private:
     void save_code(const std::string& name);
     void draw_code(const std::string& name);
     std::string unsaved_code() const;     // the names of any not saved
+
+    // ---- recovery ----
+    std::unique_ptr<Recovery> recovery;
+    std::vector<Recovery::Found> found;   // what earlier runs left, while we're offering it
+    double copy_due = -1;                 // when to write our next copy, or -1
+    bool copy_failed = false;             // so as to complain once, and not every few seconds
+    void look_after_copy(double now);
+    bool write_copy();
+    bool recover(const Recovery::Found& from);
+    void draw_found();
 
     std::string readme;                   // the file, for the Help window
     std::string note;                     // good news, shown for a few seconds

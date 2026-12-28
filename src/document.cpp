@@ -138,7 +138,7 @@ std::string Document::to_text(const Group& p) const {
 
 // Write to a temporary file and then rename it over the old one, so a crash
 // half-way through can't leave a half-written file.
-static bool write_file(const std::string& file, const std::string& text) {
+bool write_file(const std::string& file, const std::string& text) {
     std::string temp = file + ".tmp";
     {
         std::ofstream out(temp, std::ios::binary);
@@ -151,7 +151,7 @@ static bool write_file(const std::string& file, const std::string& text) {
     return !ec;
 }
 
-static bool read_file(const std::string& file, std::string& text) {
+bool read_file(const std::string& file, std::string& text) {
     std::ifstream in(file, std::ios::binary);
     if (!in) return false;
     std::ostringstream all;
@@ -529,21 +529,84 @@ bool Document::open(const std::string& file) {
     return true;
 }
 
+// ---------------------------------------------------------------- recovery ---
+
+void Document::rescue(Rescue& r) const {
+    if (!dirty) return;
+    std::error_code ec;
+    // In full, as the next Glider may be started from a different folder.
+    r.path = path.empty() ? "" : fs::absolute(path, ec).string();
+    r.text = to_text(*root);
+    for (auto& entry : library) {
+        auto disk = on_disk.find(entry.first);
+        if (disk == on_disk.end() || disk->second != entry.second) r.library.insert(entry);
+    }
+}
+
+bool Document::recover(const Rescue& r, const std::string& folder) {
+    // 1. Our library groups come from the copy, and the rest from the library as usual. We
+    //    also need what's in the library now, so that saving knows there's a difference.
+    auto old_library = std::move(library), old_disk = std::move(on_disk);
+    library = r.library;
+    on_disk.clear();
+    for (auto& entry : library) read_file(library_file(entry.first), on_disk[entry.first]);
+    warnings.clear();
+    auto loaded = from_text(r.text, {});
+    if (!loaded) {
+        library = std::move(old_library);
+        on_disk = std::move(old_disk);
+        return false;  // the current document is untouched
+    }
+
+    // 2. Any images that weren't kept beside a document go back to a temporary folder.
+    std::error_code ec;
+    bool images = true;
+    if (fs::is_directory(folder + "/images", ec)) {
+        images = make_drafts();
+        if (images) fs::copy(folder + "/images", drafts + "/images", fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+        images = images && !ec;
+    }
+
+    // 3. From here on it's like open(), except that it still needs saving. Its code waits for
+    //    Run as well, which matters more than ever: it may be what caused the crash.
+    engine = Engine{};
+    root = std::move(loaded);
+    path = r.path;
+    report_warnings();
+    if (!images) error = "recovered, but not all of its images could be copied";
+    stale = true;
+    code_allowed = false;
+    code_allowed = !code_waiting();
+    start_history();
+    // start_history() believes that what we have now is what's saved. It isn't, and undoing back
+    // to here must still count as unsaved. What's saved is whatever is in the real file.
+    saved = Snapshot{};
+    if (!path.empty()) read_file(path, saved.text);
+    dirty = true;
+    return true;
+}
+
 // ------------------------------------------------------------------ images ---
 
+// The temporary folder. mkdtemp makes a new one that only we can open, replacing the Xs with
+// something unique.
+bool Document::make_drafts() {
+    if (!drafts.empty()) return true;
+    std::error_code ec;
+    std::string pattern = (fs::temp_directory_path(ec) / "glider-XXXXXX").string();
+    if (!mkdtemp(pattern.data())) return false;
+    drafts = pattern;
+    return true;
+}
+
 std::string Document::keep_image(const std::string& png) {
-    // 1. Beside the document, or somewhere temporary if it isn't anywhere yet. mkdtemp makes a
-    //    new folder that only we can open, replacing the Xs with something unique.
+    // 1. Beside the document, or somewhere temporary if it isn't anywhere yet.
     fs::path folder = fs::path(path).parent_path();
     std::error_code ec;
     if (path.empty()) {
-        if (drafts.empty()) {
-            std::string pattern = (fs::temp_directory_path(ec) / "glider-XXXXXX").string();
-            if (!mkdtemp(pattern.data())) {
-                error = "cannot make a temporary folder for the image";
-                return "";
-            }
-            drafts = pattern;
+        if (!make_drafts()) {
+            error = "cannot make a temporary folder for the image";
+            return "";
         }
         folder = drafts;
     }
