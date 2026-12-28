@@ -1480,6 +1480,9 @@ static void test_notebook_cells() {
     CHECK(b->cells[0].controls[0].position == 7);
     CHECK(number(2) == 14);           // through the definition in between
     CHECK(number(4) == 15);           // not live, so it waits to be asked
+    CHECK(b->cells[4].outdated);      // but says so
+    // A procedure looks up `speed` whenever it's called, and the live ones have just run.
+    CHECK(!b->cells[0].outdated && !b->cells[1].outdated && !b->cells[2].outdated && !b->cells[3].outdated);
     CHECK((r->got == Numbers{14}));   // and the unrelated live cell stayed quiet
     // Changing any cell by hand has the same effect.
     b->cells[1].entry.source = "(define (twice) (* 20 speed))";
@@ -2072,6 +2075,55 @@ static void test_recovery() {
     }
     ImGui::DestroyContext();
     fs::remove_all(place);
+}
+
+// Which cells does a change put out of date? In the listener's own terms: each pair is the
+// position of a cell that depends on the first, and whether what it worked out may be wrong.
+static void test_outdated() {
+    Document d("library");
+    auto affected = [](std::vector<const char*> texts) {
+        SCM list = SCM_EOL;
+        for (size_t i = texts.size(); i-- > 0;) list = scm_cons(to_scheme_text(texts[i]), list);
+        SCM out = scm_call_2(listener_procedure("glider-affected"), list, scm_from_int(0));
+        return from_scheme_text(scm_object_to_string(out, SCM_UNDEFINED));
+    };
+    const char* slider = "(define speed (slider 1 20))";
+    CHECK(affected({slider, "(define tempo (* 2 speed))", "(+ tempo 1)", "(+ 1 1)"}) == "((1 . #t) (2 . #t))");
+    // Through a procedure, which itself stays right.
+    CHECK(affected({slider, "(define (twice) (* 2 speed))", "(twice)"}) == "((1 . #f) (2 . #t))");
+    CHECK(affected({slider, "(define twice (lambda () (* 2 speed)))"}) == "((1 . #f))");
+    // This one is worked out once, although it makes a procedure.
+    CHECK(affected({slider, "(define twice (let ((s speed)) (lambda () s)))"}) == "((1 . #t))");
+    // Several things in a cell: only those that use it count.
+    CHECK(affected({slider, "(define (f) speed) (define k 3)"}) == "((1 . #f))");
+    CHECK(affected({slider, "(define (f) speed) (define k (f))"}) == "((1 . #t))");
+    // Defining the same name isn't using it. Nor do declarations go out of date.
+    CHECK(affected({slider, "(define speed 3)"}) == "((1 . #f))");
+    CHECK(affected({slider, "(on note (emit result (* speed note)))"}) == "((1 . #f))");
+    CHECK(affected({"(+ 1 2)", "(+ 1 2)"}) == "()");
+
+    // On a page: moving the slider marks a definition, and running it again clears that, but
+    // now whatever used the definition is out of date instead.
+    NotebookBox* page = put_notebook(d);
+    double now = 0;
+    auto run = [&](size_t i) {
+        page->cells[i].wanted = page->fire = true;
+        d.step(now += 0.1);
+    };
+    d.changed(*d.root);
+    d.step(now);
+    for (const char* code : {slider, "(define tempo (* 2 speed))", "(+ tempo 1)"}) {
+        page->type(code);
+        d.step(now += 0.1);
+    }
+    CHECK(!page->cells[1].outdated && !page->cells[2].outdated);
+    page->cells[0].positions = {9};
+    run(0);
+    CHECK(page->cells[1].outdated && page->cells[2].outdated && page->cells[2].entry.result == "3");
+    run(1);
+    CHECK(!page->cells[1].outdated && page->cells[2].outdated);
+    run(2);
+    CHECK(!page->cells[2].outdated && page->cells[2].entry.result == "19");
 }
 
 static void test_noise() {
@@ -4844,6 +4896,7 @@ int main(int argc, char** argv) {
         test_images();
         test_recovery();
         test_noise();
+        test_outdated();
         test_panel();
         test_drawing();
         test_fonts_match();

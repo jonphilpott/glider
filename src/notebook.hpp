@@ -42,6 +42,8 @@ struct Cell {
     bool wanted = false;      // please run this
     Kept code;                // if live: the cell, compiled
     bool folded = false;      // show only the first line of the source
+    bool outdated = false;    // something it used has changed since it ran. Live cells just run
+                              // again, but for the others that's up to you. Not saved.
 
     // Its part in the box that the page makes. See glider-survey in listener.scm.
     bool declares = false;    // some of the box is in here

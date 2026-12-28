@@ -806,8 +806,23 @@
      (let loop ((target target)) (if (pair? target) (loop (car target)) (list target))))
     (_ '())))
 
+;; The words that matter to a form at the moment it RUNS, and never again. If one of them
+;; changes later, whatever the form worked out is out of date. (define tempo (* 2 speed)) does
+;; its sum once, so that's `speed`. But (define (twice) (* 2 speed)) only remembers what to do,
+;; and looks `speed` up afresh each time it's called, so it can't go out of date. Nor can
+;; declarations, such as (on ...), as the box that the page makes looks after those.
+(define (words-used-once form)
+  (match form
+    (((or 'define 'define*) (_ . _) . _) '())
+    (('define _ ((or 'lambda 'lambda* 'case-lambda) . _)) '())
+    (((or 'define-syntax 'define-syntax-rule 'define-inlinable) . _) '())
+    ;; Not the name being defined, or two cells that define `x` would seem to use each other.
+    (((or 'define 'define-values) _ . value) (words-in value))
+    (_ (if (glider-declaration? form) '() (words-in form)))))
+
 ;; Given the text of every cell, and the position of one that has just run, returns
-;; the positions of the others that depend on it.
+;; (position . outdated?) for each of the others that depend on it. outdated? says whether what
+;; it last worked out may be wrong now, supposing that it isn't run again.
 (define (glider-affected texts changed)
   (let* ((cells (map (lambda (text n)
                        (let ((forms (safe-forms text))) (list n (append (append-map names-defined forms) (append-map name-declared forms)) (words-in forms))))
@@ -817,7 +832,12 @@
     (let loop ((names (cadr (list-ref cells changed))))
       (let* ((touched (filter (lambda (c) (and (not (= (car c) changed)) (uses? c names))) cells))
              (more (lset-difference eq? (delete-duplicates (append-map cadr touched)) names)))
-        (if (null? more) (map car touched) (loop (append more names)))))))
+        (if (null? more)
+            (map (lambda (c)
+                   (let ((once (append-map words-used-once (safe-forms (list-ref texts (car c))))))
+                     (cons (car c) (any (lambda (name) (and (memq name once) #t)) names))))
+                 touched)
+            (loop (append more names)))))))
 
 (define (glider-mentions-in? text) (and (memq 'in (words-in (remove glider-declaration? (safe-forms text)))) #t))
 

@@ -389,7 +389,9 @@ like any other. Double-click its title to open it as a full page in its own tab.
 `examples/notebook.glider`.
 
 - **Enter** starts a new line, **Shift+Enter** runs the cell. You can change any cell and
-  run it again. An answer turns faint when it no longer matches its cell.
+  run it again. An answer turns faint when it no longer matches its cell, or when you've moved
+  a slider or run a cell that it depends on. A definition with no answer, such as
+  `(define tempo (* 2 speed))`, says that it's out of date. Run it again, or make it live.
 - **Up and down** move the cursor, and carry on into the next cell from the first or last
   line. **Ctrl+Up** and **Ctrl+Down** go straight there.
 - **Ctrl+T** turns the cell you're in from Scheme to text, or back.

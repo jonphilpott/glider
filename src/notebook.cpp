@@ -294,6 +294,7 @@ void NotebookBox::run_cell(Context& ctx, size_t i) {
     if (cell.entry.live && !cell.code) return;  // it wouldn't compile, and says why
 
     // 1. Run it. A live cell runs what was compiled, not what is being typed now.
+    cell.outdated = false;
     SCM positions = SCM_EOL;
     for (size_t k = cell.positions.size(); k-- > 0;) positions = scm_cons(scm_from_double(cell.positions[k]), positions);
     SCM code = cell.entry.live ? cell.code.get() : to_scheme_text(cell.entry.source);
@@ -372,15 +373,18 @@ void NotebookBox::run_listeners(Context& ctx, const std::vector<std::string>& ch
     }
 }
 
-// Run a cell, and then any live ones that depend on it.
+// Run a cell, and then any live ones that depend on it. The others aren't run without being
+// asked, as one might be slow, or write a file. But they do say if they're out of date.
 void NotebookBox::run_with_dependents(Context& ctx, size_t i) {
     run_cell(ctx, i);
     static SCM affected = listener_procedure("glider-affected");
     SCM texts = SCM_EOL;
     for (size_t k = cells.size(); k-- > 0;) texts = scm_cons(to_scheme_text(cells[k].text ? "" : cells[k].entry.source), texts);
     for (SCM l = scm_call_2(affected, texts, scm_from_size_t(i)); scm_is_pair(l); l = scm_cdr(l)) {
-        size_t k = scm_to_size_t(scm_car(l));
-        if (k < cells.size() && cells[k].entry.live) run_cell(ctx, k);
+        const size_t k = scm_to_size_t(scm_caar(l));
+        if (k >= cells.size()) continue;
+        if (cells[k].entry.live) run_cell(ctx, k);
+        else if (!cells[k].ran.empty() && scm_is_true(scm_cdar(l))) cells[k].outdated = true;
     }
 }
 
@@ -1121,7 +1125,13 @@ bool NotebookBox::draw_cells(float width, float zoom) {
             if (extras) bordered(zoom, [&] { draw_extras(c, inner - 16 * zoom, zoom); });
             ImGui::PushFont(fonts().mono, 0);
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
-            draw_answer(c.entry, inner, zoom, c.ran != c.entry.source);
+            draw_answer(c.entry, inner, zoom, c.outdated || c.ran != c.entry.source);
+            // A definition has no answer to turn faint, so it needs telling in words.
+            if (c.outdated && !c.entry.live && !c.entry.value && c.entry.result.empty() && c.entry.printed.empty() && c.entry.error.empty()) {
+                ImGui::PushFont(fonts().italic, 0);
+                ImGui::TextDisabled("Out of date: run it again.");
+                ImGui::PopFont();
+            }
             if (fault.cell == c.id && c.entry.error.empty() && !fault.message.empty()) {
                 Entry wrong;
                 wrong.error = fault.message;
