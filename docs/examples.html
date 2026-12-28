@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Examples - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html" aria-current=page>Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html" aria-current=page>Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>examples</i></div>
+<h1>Examples</h1>
+<p>These come with Glider, and each is meant to be changed. Open one, press <strong>Run</strong>, and move something. The pictures were taken while they ran.</p>
+<div class=gallery>
+<section class="box shot" id="attractor"><div class=title>view <i>attractor</i></div>
+<a class=pic href="pictures/attractor.png"><img src="pictures/attractor.png" alt="The attractor example"></a>
+<p>A strange attractor, drawn one dot at a time.</p>
+<code>./glider examples/attractor.glider</code></section>
+<section class="box shot" id="automata"><div class=title>view <i>automata</i></div>
+<a class=pic href="pictures/automata.png"><img src="pictures/automata.png" alt="The automata example"></a>
+<p>Rule 30, Life and Langton's ant, from one function.</p>
+<code>./glider examples/automata.glider</code></section>
+<section class="box shot" id="data"><div class=title>view <i>data</i></div>
+<a class=pic href="pictures/data.png"><img src="pictures/data.png" alt="The data example"></a>
+<p>Draw a line and soften it, or collect a trail of values.</p>
+<code>./glider examples/data.glider</code></section>
+<section class="box shot" id="demo"><div class=title>view <i>demo</i></div>
+<a class=pic href="pictures/demo.png"><img src="pictures/demo.png" alt="The demo example"></a>
+<p>A few small patches to begin with.</p>
+<code>./glider examples/demo.glider</code></section>
+<section class="box shot" id="drawing"><div class=title>view <i>drawing</i></div>
+<a class=pic href="pictures/drawing.png"><img src="pictures/drawing.png" alt="The drawing example"></a>
+<p>Shapes, and a kaleidoscope.</p>
+<code>./glider examples/drawing.glider</code></section>
+<section class="box shot" id="drone"><div class=title>view <i>drone</i></div>
+<a class=pic href="pictures/drone.png"><img src="pictures/drone.png" alt="The drone example"></a>
+<p>A whole instrument on one page, with nothing but sliders.</p>
+<code>./glider examples/drone.glider</code></section>
+<section class="box shot" id="effects"><div class=title>view <i>effects</i></div>
+<a class=pic href="pictures/effects.png"><img src="pictures/effects.png" alt="The effects example"></a>
+<p>Pitch shifting, sample-rate reduction and a kick controlling a compressor.</p>
+<code>./glider examples/effects.glider</code></section>
+<section class="box shot" id="flow"><div class=title>view <i>flow</i></div>
+<a class=pic href="pictures/flow.png"><img src="pictures/flow.png" alt="The flow example"></a>
+<p>Leaves in the wind: a flow field made from noise.</p>
+<code>./glider examples/flow.glider</code></section>
+<section class="box shot" id="fourier"><div class=title>view <i>fourier</i></div>
+<a class=pic href="pictures/fourier.png"><img src="pictures/fourier.png" alt="The fourier example"></a>
+<p>Draw a spectrum, and see and hear the wave it makes.</p>
+<code>./glider examples/fourier.glider</code></section>
+<section class="box shot" id="garden"><div class=title>view <i>garden</i></div>
+<a class=pic href="pictures/garden.png"><img src="pictures/garden.png" alt="The garden example"></a>
+<p>The columns of Life become overtones.</p>
+<code>./glider examples/garden.glider</code></section>
+<section class="box shot" id="instruments"><div class=title>view <i>instruments</i></div>
+<a class=pic href="pictures/instruments.png"><img src="pictures/instruments.png" alt="The instruments example"></a>
+<p>A sequencer, a synth and an effect, written in the document.</p>
+<code>./glider examples/instruments.glider</code></section>
+<section class="box shot" id="island"><div class=title>view <i>island</i></div>
+<a class=pic href="pictures/island.png"><img src="pictures/island.png" alt="The island example"></a>
+<p>Five notebooks make one world: land, weather, life, a map and a song.</p>
+<code>./glider examples/island.glider</code></section>
+<section class="box shot" id="life"><div class=title>view <i>life</i></div>
+<a class=pic href="pictures/life.png"><img src="pictures/life.png" alt="The life example"></a>
+<p>Life and a sequencer, playing notes.</p>
+<code>./glider examples/life.glider</code></section>
+<section class="box shot" id="listen"><div class=title>view <i>listen</i></div>
+<a class=pic href="pictures/listen.png"><img src="pictures/listen.png" alt="The listen example"></a>
+<p>A sound drives a level display and a hit counter.</p>
+<code>./glider examples/listen.glider</code></section>
+<section class="box shot" id="listener"><div class=title>view <i>listener</i></div>
+<a class=pic href="pictures/listener.png"><img src="pictures/listener.png" alt="The listener example"></a>
+<p>Change a patch by typing, from the listener panel.</p>
+<code>./glider examples/listener.glider</code></section>
+<section class="box shot" id="notebook"><div class=title>view <i>notebook</i></div>
+<a class=pic href="pictures/notebook.png"><img src="pictures/notebook.png" alt="The notebook example"></a>
+<p>Tune an automaton from a notebook.</p>
+<code>./glider examples/notebook.glider</code></section>
+<section class="box shot" id="rain"><div class=title>view <i>rain</i></div>
+<a class=pic href="pictures/rain.png"><img src="pictures/rain.png" alt="The rain example"></a>
+<p>Random drops ring a changing body, with a pulsing bass.</p>
+<code>./glider examples/rain.glider</code></section>
+<section class="box shot" id="samples"><div class=title>view <i>samples</i></div>
+<a class=pic href="pictures/samples.png"><img src="pictures/samples.png" alt="The samples example"></a>
+<p>Build, record and play buffers.</p>
+<code>./glider examples/samples.glider</code></section>
+<section class="box shot" id="sound"><div class=title>view <i>sound</i></div>
+<a class=pic href="pictures/sound.png"><img src="pictures/sound.png" alt="The sound example"></a>
+<p>Life plays the strings, with drums and a drone.</p>
+<code>./glider examples/sound.glider</code></section>
+<section class="box shot" id="trace"><div class=title>view <i>trace</i></div>
+<a class=pic href="pictures/trace.png"><img src="pictures/trace.png" alt="The trace example"></a>
+<p>Follow values down the wires, one step at a time.</p>
+<code>./glider examples/trace.glider</code></section>
+<section class="box shot" id="waves"><div class=title>view <i>waves</i></div>
+<a class=pic href="pictures/waves.png"><img src="pictures/waves.png" alt="The waves example"></a>
+<p>Morph between waveforms and compare harmonics.</p>
+<code>./glider examples/waves.glider</code></section>
+</div>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="using-the-canvas.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Using the canvas</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

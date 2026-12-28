@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Scheme - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html" aria-current=page>Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html" aria-current=page>Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>scheme</i></div>
+<h1>Scheme</h1>
+<div class=jump><a class=pill href="#about-making-a-box">Making a box</a>
+<a class=pill href="#about-controls-on-a-page">Controls on a page</a>
+<a class=pill href="#about-grids">Grids</a>
+<a class=pill href="#about-automata">Automata</a>
+<a class=pill href="#about-numbers-and-angles">Numbers and angles</a>
+<a class=pill href="#about-sequences">Sequences</a>
+<a class=pill href="#about-drawing">Drawing</a>
+<a class=pill href="#about-shapes">Shapes</a>
+<a class=pill href="#about-colours-and-lines">Colours and lines</a>
+<a class=pill href="#about-moving-and-turning">Moving and turning</a>
+<a class=pill href="#about-sound">Sound</a>
+<a class=pill href="#about-audio-buffers">Audio buffers</a>
+<a class=pill href="#about-the-canvas-from-the-listener-panel">The canvas, from the listener panel</a>
+<a class=pill href="#about-finding-things-out">Finding things out</a>
+<a class=pill href="#about-scheme-the-basics">Scheme: the basics</a>
+<a class=pill href="#about-scheme-lists">Scheme: lists</a>
+<a class=pill href="#about-scheme-numbers">Scheme: numbers</a>
+<a class=pill href="#about-scheme-text">Scheme: text</a>
+</div>
+<p>What Glider adds to Guile, for notebooks and boxes. Square brackets mark what you can leave out. Everything in <a href="https://www.gnu.org/software/guile/manual/">Guile itself</a> is there too.</p>
+<h2 id="about-making-a-box">Making a box</h2>
+<section class=entry id="bang"><h3><a href="scheme.html#bang">bang</a></h3><p>A value that means nothing except &quot;go now&quot;.</p></section>
+<section class=entry id="box"><h3><a href="scheme.html#box">(box clause ...)</a></h3><p>An older way to write a file in library/, still understood. There's no need for it: write (in ...), (out ...), (on ...) and so on by themselves, as in a notebook. Try (source 'life) for an example.</p></section>
+<section class=entry id="doc"><h3><a href="scheme.html#doc">(doc &quot;words&quot;)</a></h3><p>On a page: what this box does, for the menu and (describe ...).</p></section>
+<section class=entry id="emit"><h3><a href="scheme.html#emit">(emit output [value])</a></h3><p>Send a value out of a box. Without a value, sends a bang.</p></section>
+<section class=entry id="face"><h3><a href="scheme.html#face">(face width height draw-something ...)</a></h3><p>On a page: a picture to show on the box, drawn again after anything happens.</p></section>
+<section class=entry id="in"><h3><a href="scheme.html#in">in, or (in name type [start] [&quot;about&quot;])</a></h3><p>In a notebook, <code>in</code> is the latest value to arrive, or #f if nothing has. (in freq number) gives the page an input called freq instead, and then <code>freq</code> is the latest value. The types are any, bang, number, text, list, grid, drawing and signal.</p></section>
+<section class=entry id="now"><h3><a href="scheme.html#now">(now)</a></h3><p>The exact time, in seconds, that this is meant to be happening.</p></section>
+<section class=entry id="on"><h3><a href="scheme.html#on">(on name do-something ...)</a></h3><p>On a page: do this when that input or setting changes. (on (a b) ...) waits for either.</p></section>
+<section class=entry id="on-drag"><h3><a href="scheme.html#on-drag">(on-drag (x y) do-something ...)</a></h3><p>On a page: the mouse moved while pressed.</p></section>
+<section class=entry id="on-input"><h3><a href="scheme.html#on-input">(on-input do-something ...)</a></h3><p>On a page: do this when anything arrives at one of its own inputs.</p></section>
+<section class=entry id="on-press"><h3><a href="scheme.html#on-press">(on-press (x y) do-something ...)</a></h3><p>On a page: the mouse was pressed on the face.</p></section>
+<section class=entry id="on-release"><h3><a href="scheme.html#on-release">(on-release (x y) do-something ...)</a></h3><p>On a page: the mouse was let go.</p></section>
+<section class=entry id="on-start"><h3><a href="scheme.html#on-start">(on-start do-something ...)</a></h3><p>On a page: do this once, at the start.</p></section>
+<section class=entry id="on-wake"><h3><a href="scheme.html#on-wake">(on-wake do-something ...)</a></h3><p>On a page: do this when the time asked for with wake-in or wake-at comes.</p></section>
+<section class=entry id="out"><h3><a href="scheme.html#out">out, or (out name type [&quot;about&quot;])</a></h3><p>In a notebook, <code>out</code> is its output, for (emit out value). (out note number) gives it an output called note instead. Add event or value after the type to say which it sends.</p></section>
+<section class=entry id="setting"><h3><a href="scheme.html#setting">(setting name start [&quot;about&quot;])</a></h3><p>On a page: a number or text that's shown as a knob and saved with the document. Add hidden after the start to save it without showing it.</p></section>
+<section class=entry id="sound"><h3><a href="scheme.html#sound">(sound output what-to-play)</a></h3><p>On a page: the sound to send from a signal output. (sound (left right) what-to-play) is for stereo.</p></section>
+<section class=entry id="state"><h3><a href="scheme.html#state">(state name start)</a></h3><p>On a page: a variable that keeps its value when the code is changed and run again, unless this line is what changed. Change it with (set! name value). It isn't saved.</p></section>
+<section class=entry id="wake-at"><h3><a href="scheme.html#wake-at">(wake-at time)</a></h3><p>Inside a box: run its on-wake at this time, in seconds. See <a href="scheme.html#now"><code>now</code></a>.</p></section>
+<section class=entry id="wake-in"><h3><a href="scheme.html#wake-in">(wake-in seconds)</a></h3><p>Inside a box: run its on-wake this many seconds from now.</p></section>
+<h2 id="about-controls-on-a-page">Controls on a page</h2>
+<section class=entry id="choice"><h3><a href="scheme.html#choice">(choice list [start])</a></h3><p>In a notebook: a menu under the cell, giving one of the things in the list. The start is a position, counting from 0.</p></section>
+<section class=entry id="show"><h3><a href="scheme.html#show">(show 'life-1)</a></h3><p>In a notebook: puts the working face of another box on the page. It must be on the same canvas.</p></section>
+<section class=entry id="slider"><h3><a href="scheme.html#slider">(slider low high [start [step]])</a></h3><p>In a notebook: a slider under the cell, giving a number. Use it as (define speed (slider 1 20)). It moves in whole numbers if low and high are whole and at least 10 apart, or in steps if you say.</p></section>
+<section class=entry id="toggle"><h3><a href="scheme.html#toggle">(toggle [on])</a></h3><p>In a notebook: a tick box under the cell, giving #t or #f.</p></section>
+<h2 id="about-grids">Grids</h2>
+<section class=entry id="grid-&gt;rows"><h3><a href="scheme.html#grid-%3Erows">(grid-&gt;rows grid)</a></h3><p>A grid as a list of rows, each a list, the top one first.</p></section>
+<section class=entry id="grid-build"><h3><a href="scheme.html#grid-build">(grid-build width height f)</a></h3><p>A new grid. (f x y) is called for every cell, and says what goes in it.</p></section>
+<section class=entry id="grid-cells"><h3><a href="scheme.html#grid-cells">(grid-cells grid)</a></h3><p>All the cells in one long row, top row first. The cell at x, y is number y * width + x. It's a bytevector if they're all whole numbers from 0 to 255, or else a vector. See also grid-&gt;rows, which always gives lists.</p></section>
+<section class=entry id="grid-column"><h3><a href="scheme.html#grid-column">(grid-column g x)</a></h3><p>Column x as a list, wrapping like grid-ref.</p></section>
+<section class=entry id="grid-copy"><h3><a href="scheme.html#grid-copy">(grid-copy grid)</a></h3><p>Another grid just like it, which can be changed without altering the first.</p></section>
+<section class=entry id="grid-height"><h3><a href="scheme.html#grid-height">(grid-height grid)</a></h3><p>How many rows a grid has.</p></section>
+<section class=entry id="grid-ref"><h3><a href="scheme.html#grid-ref">(grid-ref grid x y)</a></h3><p>The cell at column x, row y. The edges wrap round.</p></section>
+<section class=entry id="grid-row"><h3><a href="scheme.html#grid-row">(grid-row g y)</a></h3><p>Row y as a list, wrapping like grid-ref.</p></section>
+<section class=entry id="grid-set!"><h3><a href="scheme.html#grid-set!">(grid-set! grid x y value)</a></h3><p>Change the cell at column x, row y to anything you like. The edges wrap round. This alters the grid itself: use grid-copy first to keep the old one.</p></section>
+<section class=entry id="grid-width"><h3><a href="scheme.html#grid-width">(grid-width grid)</a></h3><p>How many columns a grid has.</p></section>
+<section class=entry id="grid?"><h3><a href="scheme.html#grid%3F">(grid? value)</a></h3><p>Is this a grid?</p></section>
+<section class=entry id="make-grid"><h3><a href="scheme.html#make-grid">(make-grid width height [value])</a></h3><p>A new grid with every cell set to value, or 0. A cell can hold anything.</p></section>
+<section class=entry id="neighbours"><h3><a href="scheme.html#neighbours">(neighbours grid x y)</a></h3><p>The sum of the eight cells around column x, row y, which must be inside the grid. The edges wrap round.</p></section>
+<section class=entry id="rows-&gt;grid"><h3><a href="scheme.html#rows-%3Egrid">(rows-&gt;grid rows)</a></h3><p>A grid from a list of rows, the first at the top. Each row is a list or a vector, and all must be the same length. (rows-&gt;grid (iterate step row 100)) shows the history of a row.</p></section>
+<h2 id="about-automata">Automata</h2>
+<section class=entry id="around"><h3><a href="scheme.html#around">around</a></h3><p>A view for <a href="scheme.html#evolve"><code>evolve</code></a> on a grid: the cell itself, then the eight around it, starting at the top left. It's just a list of (across down) steps, so you can write your own: '((0 0) (0 -1) (-1 0) (1 0) (0 1)) is itself, then above, left, right and below.</p></section>
+<section class=entry id="evolve"><h3><a href="scheme.html#evolve">(evolve world view rule [#:edge value])</a></h3><p>One generation of a cellular automaton: a new world, of the same kind. The world is a list, a vector or a grid, and its cells can hold anything. The view says which cells each one sees, as steps away from itself: '(-1 0 1) is left, itself and right in a list, and a grid needs (across down) steps, such as <a href="scheme.html#around"><code>around</code></a>. The rule is given what's in those cells, in that order, and says what the cell becomes. The edges wrap round, unless #:edge says what is out there. (evolve '(0 0 1 0 0) '(-1 1) (lambda (l r) (if (= l r) 0 1))) is (0 1 0 1 0).</p></section>
+<section class=entry id="iterate"><h3><a href="scheme.html#iterate">(iterate step start n)</a></h3><p>A list of start, (step start), (step (step start)) and so on, n steps in all, so it's n + 1 long. It isn't only for automata: (iterate (lambda (x) (* 2 x)) 1 8) counts in doubles. Use (last (iterate ...)) for just the end of it.</p></section>
+<h2 id="about-numbers-and-angles">Numbers and angles</h2>
+<section class=entry id="clamp"><h3><a href="scheme.html#clamp">(clamp value low high)</a></h3><p>value, kept between low and high.</p></section>
+<section class=entry id="deg"><h3><a href="scheme.html#deg">(deg degrees)</a></h3><p>Degrees turned into radians, which is what angles are measured in here, as they are for sin and cos: (rotate (deg 45)).</p></section>
+<section class=entry id="dist"><h3><a href="scheme.html#dist">(dist x1 y1 x2 y2)</a></h3><p>How far apart two points are.</p></section>
+<section class=entry id="ftom"><h3><a href="scheme.html#ftom">(ftom hz)</a></h3><p>The MIDI note number of a pitch in Hz, with a fraction if it falls between two.</p></section>
+<section class=entry id="lerp"><h3><a href="scheme.html#lerp">(lerp a b t)</a></h3><p>Part of the way from a to b: a when t is 0, b when t is 1.</p></section>
+<section class=entry id="mtof"><h3><a href="scheme.html#mtof">(mtof note)</a></h3><p>The pitch in Hz of a MIDI note number: 60 is middle C, and 69 is 440 Hz.</p></section>
+<section class=entry id="noise"><h3><a href="scheme.html#noise">(noise x y [z])</a></h3><p>Smooth randomness, from 0 to 1: nearby points get similar values, and the same point always gets the same one. Move in small steps, such as (noise (* 0.02 x) (* 0.02 y)), as it's exactly 1/2 at every whole number. Change z slowly to make the pattern drift.</p></section>
+<section class=entry id="pi"><h3><a href="scheme.html#pi">pi</a></h3><p>Half a turn, in radians.</p></section>
+<section class=entry id="remap"><h3><a href="scheme.html#remap">(remap value low1 high1 low2 high2)</a></h3><p>Move a value from one range to the matching place in another. This is <a href="scheme.html#map"><code>map</code></a> in Processing, but Scheme already uses that name.</p></section>
+<section class=entry id="tau"><h3><a href="scheme.html#tau">tau</a></h3><p>A whole turn, in radians.</p></section>
+<h2 id="about-sequences">Sequences</h2>
+<section class=entry id="interpolate"><h3><a href="scheme.html#interpolate">(interpolate xs index)</a></h3><p>Read a list or vector at a fractional index. Between samples use a straight line, beyond either end use the nearest value.</p></section>
+<section class=entry id="normalize"><h3><a href="scheme.html#normalize">(normalize xs [peak])</a></h3><p>Scale a list or vector so its largest absolute value reaches peak (default 1). Silence stays silent.</p></section>
+<section class=entry id="resample"><h3><a href="scheme.html#resample">(resample xs count)</a></h3><p>Return count evenly spaced samples, including the endpoints. One sample gives the first value. Keeps the list or vector form.</p></section>
+<section class=entry id="rotate-data"><h3><a href="scheme.html#rotate-data">(rotate-data xs places)</a></h3><p>Shift a list or vector left with wraparound. Negative places shift right. For turning drawings use rotate.</p></section>
+<section class=entry id="smooth"><h3><a href="scheme.html#smooth">(smooth xs [radius])</a></h3><p>Average each sample with up to radius neighbours on either side (default 1). The window shrinks at the ends.</p></section>
+<h2 id="about-drawing">Drawing</h2>
+<section class=entry id="draw"><h3><a href="scheme.html#draw">(draw [width height] (lambda (w h) ...))</a></h3><p>Make a drawing. The procedure is given the width and height, 200 by 200 unless you say otherwise, and calls commands such as line and circle. 0, 0 is the top left, and y goes down. It starts with black outlines and no fill.</p></section>
+<section class=entry id="drawing-&gt;svg"><h3><a href="scheme.html#drawing-%3Esvg">(drawing-&gt;svg drawing)</a></h3><p>The drawing as SVG text.</p></section>
+<section class=entry id="drawing-height"><h3><a href="scheme.html#drawing-height">(drawing-height drawing)</a></h3><p>How tall a drawing is.</p></section>
+<section class=entry id="drawing-width"><h3><a href="scheme.html#drawing-width">(drawing-width drawing)</a></h3><p>How wide a drawing is.</p></section>
+<section class=entry id="drawing?"><h3><a href="scheme.html#drawing%3F">(drawing? value)</a></h3><p>Is it a drawing?</p></section>
+<section class=entry id="save-svg"><h3><a href="scheme.html#save-svg">(save-svg drawing &quot;name.svg&quot;)</a></h3><p>Save a drawing as an SVG file, replacing any there already. Without a folder in its name, it goes where Glider was started. In the panel, (save-svg (value 'view-1) &quot;picture.svg&quot;) saves what a view is showing.</p></section>
+<h2 id="about-shapes">Shapes</h2>
+<section class=entry id="arc"><h3><a href="scheme.html#arc">(arc x y radius start end)</a></h3><p>Draw part of a circle. The angles are in radians, clockwise from three o'clock.</p></section>
+<section class=entry id="begin-shape"><h3><a href="scheme.html#begin-shape">(begin-shape)</a></h3><p>Start a shape made of points. Call (vertex x y) for each one, then (end-shape). Handy in a loop.</p></section>
+<section class=entry id="bezier"><h3><a href="scheme.html#bezier">(bezier x1 y1 cx1 cy1 cx2 cy2 x2 y2)</a></h3><p>Draw a curve from x1, y1 to x2, y2, pulled towards two control points on the way.</p></section>
+<section class=entry id="circle"><h3><a href="scheme.html#circle">(circle x y radius)</a></h3><p>Draw a circle around the point x, y.</p></section>
+<section class=entry id="curve"><h3><a href="scheme.html#curve">(curve points [closed? [tension]])</a></h3><p>Draw a smooth curve THROUGH a list of points. A tension of 0 gives straight lines, 0.5 is usual, and more bulges.</p></section>
+<section class=entry id="draw-grid"><h3><a href="scheme.html#draw-grid">(draw-grid grid x y width height)</a></h3><p>Draw a grid, stretched to this size. Cells that are 0 or #f are left clear, and fractions between 0 and 1 are faint. Anything else is filled in.</p></section>
+<section class=entry id="ellipse"><h3><a href="scheme.html#ellipse">(ellipse x y radius-x radius-y)</a></h3><p>Draw an ellipse around the point x, y.</p></section>
+<section class=entry id="end-shape"><h3><a href="scheme.html#end-shape">(end-shape [closed?])</a></h3><p>Draw the shape made since (begin-shape). (end-shape #t) joins its end to its start.</p></section>
+<section class=entry id="line"><h3><a href="scheme.html#line">(line x1 y1 x2 y2)</a></h3><p>Draw a line. x goes right and y goes down. Like every other shape, it takes points as well: (line '(0 0) '(9 9)).</p></section>
+<section class=entry id="point"><h3><a href="scheme.html#point">(point x y)</a></h3><p>Draw a dot as wide as the stroke-weight.</p></section>
+<section class=entry id="polygon"><h3><a href="scheme.html#polygon">(polygon points)</a></h3><p>Draw a closed shape with these corners.</p></section>
+<section class=entry id="polyline"><h3><a href="scheme.html#polyline">(polyline points)</a></h3><p>Draw a line through a list of points, such as ((0 0) (10 5) (20 0)).</p></section>
+<section class=entry id="quad-bezier"><h3><a href="scheme.html#quad-bezier">(quad-bezier x1 y1 cx cy x2 y2)</a></h3><p>Draw a curve pulled towards one control point.</p></section>
+<section class=entry id="rect"><h3><a href="scheme.html#rect">(rect x y width height)</a></h3><p>Draw a rectangle from its top left corner.</p></section>
+<section class=entry id="regular-polygon"><h3><a href="scheme.html#regular-polygon">(regular-polygon x y radius sides [rotation])</a></h3><p>Draw a triangle, square, pentagon and so on, around the point x, y. The first corner is at the top.</p></section>
+<section class=entry id="rounded-rect"><h3><a href="scheme.html#rounded-rect">(rounded-rect x y width height radius)</a></h3><p>Draw a rectangle with rounded corners.</p></section>
+<section class=entry id="stamp"><h3><a href="scheme.html#stamp">(stamp drawing [x y])</a></h3><p>Put a whole drawing inside this one, with its top left corner at x, y. It follows translate, rotate and scale, but keeps its own colours.</p></section>
+<section class=entry id="text"><h3><a href="scheme.html#text">(text string x y [size])</a></h3><p>Write some text with its top left corner at x, y. It's in the fill colour, or ink if there's none.</p></section>
+<section class=entry id="text-align"><h3><a href="scheme.html#text-align">(text-align 'centre)</a></h3><p>Which part of the text goes at the x you give: 'left, 'centre or 'right.</p></section>
+<section class=entry id="text-size"><h3><a href="scheme.html#text-size">(text-size size)</a></h3><p>How tall the text that follows is.</p></section>
+<section class=entry id="vertex"><h3><a href="scheme.html#vertex">(vertex x y)</a></h3><p>Add a point to the shape started by (begin-shape).</p></section>
+<h2 id="about-colours-and-lines">Colours and lines</h2>
+<section class=entry id="background"><h3><a href="scheme.html#background">(background colour)</a></h3><p>Cover the whole drawing with a colour.</p></section>
+<section class=entry id="fill"><h3><a href="scheme.html#fill">(fill colour)</a></h3><p>Fill in the shapes that follow. The colour is ink, grey, paper, (rgb r g b) or (hsv h s v). (fill r g b) works too.</p></section>
+<section class=entry id="grey"><h3><a href="scheme.html#grey">grey</a></h3><p>A colour for drawing, quieter than ink.</p></section>
+<section class=entry id="hsv"><h3><a href="scheme.html#hsv">(hsv hue saturation value [alpha])</a></h3><p>A colour by its hue, how strong it is, and how bright. Each goes from 0 to 1, and the hue goes round and round, so it can just keep increasing.</p></section>
+<section class=entry id="ink"><h3><a href="scheme.html#ink">ink</a></h3><p>A colour for drawing: black, or white in dark mode.</p></section>
+<section class=entry id="no-fill"><h3><a href="scheme.html#no-fill">(no-fill)</a></h3><p>Leave the shapes that follow empty.</p></section>
+<section class=entry id="no-stroke"><h3><a href="scheme.html#no-stroke">(no-stroke)</a></h3><p>Draw the shapes that follow without an outline.</p></section>
+<section class=entry id="paper"><h3><a href="scheme.html#paper">paper</a></h3><p>A colour for drawing: that of the background.</p></section>
+<section class=entry id="rgb"><h3><a href="scheme.html#rgb">(rgb red green blue [alpha])</a></h3><p>A colour. Each part goes from 0 to 1. alpha is how solid it is: 1 unless you say otherwise.</p></section>
+<section class=entry id="stroke"><h3><a href="scheme.html#stroke">(stroke colour)</a></h3><p>Outline the shapes that follow in this colour. See <a href="scheme.html#fill"><code>fill</code></a>.</p></section>
+<section class=entry id="stroke-weight"><h3><a href="scheme.html#stroke-weight">(stroke-weight width)</a></h3><p>How thick lines are. They get thicker as you scale up.</p></section>
+<h2 id="about-moving-and-turning">Moving and turning</h2>
+<section class=entry id="pop"><h3><a href="scheme.html#pop">(pop)</a></h3><p>Go back to how things were at the last (push).</p></section>
+<section class=entry id="push"><h3><a href="scheme.html#push">(push)</a></h3><p>Remember the position, rotation, scale, colours and line thickness, until the matching (pop).</p></section>
+<section class=entry id="reset-matrix"><h3><a href="scheme.html#reset-matrix">(reset-matrix)</a></h3><p>Forget any translate, rotate and scale.</p></section>
+<section class=entry id="rotate"><h3><a href="scheme.html#rotate">(rotate angle)</a></h3><p>Turn everything that follows around 0, 0, clockwise. The angle is in radians: use (deg 45) for degrees.</p></section>
+<section class=entry id="scale"><h3><a href="scheme.html#scale">(scale by) or (scale x y)</a></h3><p>Make everything that follows bigger or smaller. A negative number flips it over.</p></section>
+<section class=entry id="translate"><h3><a href="scheme.html#translate">(translate x y)</a></h3><p>Move 0, 0 to this point, for what follows.</p></section>
+<h2 id="about-sound">Sound</h2>
+<section class=entry id="*~"><h3><a href="scheme.html#*~">(*~ a b ...)</a></h3><p>Multiplies sounds, or numbers. (*~ 0.5 sound) makes it half as loud.</p></section>
+<section class=entry id="+~"><h3><a href="scheme.html#%2B~">(+~ a b ...)</a></h3><p>Adds sounds, or numbers. Adding sounds together mixes them.</p></section>
+<section class=entry id="-~"><h3><a href="scheme.html#-~">(-~ a b ...)</a></h3><p>Subtracts sounds, or numbers. With only one, turns it upside down.</p></section>
+<section class=entry id="chaos~"><h3><a href="scheme.html#chaos~">(chaos~ rate)</a></h3><p>A list of three signals that wander from about -1 to 1 and never repeat. The rate is roughly how many times a second they go round: try 0.01.</p></section>
+<section class=entry id="chorus~"><h3><a href="scheme.html#chorus~">(chorus~ sound [#:amount 0.5] [#:depth 0.5])</a></h3><p>Adds gently detuned copies in stereo. Depth controls the pitch sweep.</p></section>
+<section class=entry id="clip~"><h3><a href="scheme.html#clip~">(clip~ sound [drive])</a></h3><p>Rounds off anything louder than 1. The drive turns it up first, for a warm distortion.</p></section>
+<section class=entry id="compressor~"><h3><a href="scheme.html#compressor~">(compressor~ sound [#:threshold -12] [#:ratio 4] [#:attack 0.002] [#:release 0.15] [#:makeup 0] [#:knee 'hard] [#:sidechain sound] [#:out 'out])</a></h3><p>Turns down sounds above threshold. Threshold and makeup are in dB, attack and release in seconds. Knee can be hard or soft. Use a sidechain to control one sound with another, or #:out 'reduction for the dB taken off.</p></section>
+<section class=entry id="crossfade~"><h3><a href="scheme.html#crossfade~">(crossfade~ a b position)</a></h3><p>From all of a, when the position is 0, to all of b, when it's 1.</p></section>
+<section class=entry id="decimate~"><h3><a href="scheme.html#decimate~">(decimate~ sound [rate])</a></h3><p>Hold samples at a lower rate in Hz (default 8000). Try (decimate~ (wander~ 1) 6) for stepped modulation. At 48000 the signal is unchanged.</p></section>
+<section class=entry id="delay~"><h3><a href="scheme.html#delay~">(delay~ sound seconds [feedback] [#:amount 0.5] [#:dry 1] [#:tone 1])</a></h3><p>Echoes. Use #:dry 0 for the echoes alone, and a lower tone to make each duller than the last.</p></section>
+<section class=entry id="dust~"><h3><a href="scheme.html#dust~">(dust~ [density])</a></h3><p>Random clicks of varying height, averaging 8 per second. Try (resonator~ (dust~ 5) 330).</p></section>
+<section class=entry id="envelope~"><h3><a href="scheme.html#envelope~">(envelope~ [gate] [#:attack 0.005] [#:decay 0.2] [#:sustain 0.5] [#:release 0.3])</a></h3><p>Rises and falls from 0 to 1 for each note. Multiply by it: (*~ (osc~ pitch~) (envelope~)).</p></section>
+<section class=entry id="filter~"><h3><a href="scheme.html#filter~">(filter~ sound cutoff [resonance] [#:kind 'low])</a></h3><p>Takes away what's above the cutoff, in Hz. Resonance is 0 to 1. The kind is low, high, band, moog or ms-20.</p></section>
+<section class=entry id="fold~"><h3><a href="scheme.html#fold~">(fold~ sound [amount] [#:curve 'smooth])</a></h3><p>Folds peaks back on themselves. Try (fold~ (osc~ 110 #:shape 'sine) 0.4 #:curve 'analog).</p></section>
+<section class=entry id="follow~"><h3><a href="scheme.html#follow~">(follow~ sound [output])</a></h3><p>A signal following the level or brightness of a sound. Use (follow~ in~) for level or (follow~ in~ 'bright) for brightness.</p></section>
+<section class=entry id="gate~"><h3><a href="scheme.html#gate~">gate~</a></h3><p>The input called gate: 1 while a note is held, and otherwise 0. Envelopes and drums listen to it unless you give them something else.</p></section>
+<section class=entry id="harmonic~"><h3><a href="scheme.html#harmonic~">(harmonic~ freq weights)</a></h3><p>Add up to 32 harmonics. The first weight is the fundamental. Try (harmonic~ 220 '(0.6 0 0.2 0 0.12)).</p></section>
+<section class=entry id="hihat~"><h3><a href="scheme.html#hihat~">(hihat~ [hit] [#:freq 400] [#:tone 0.6] [#:decay 0.3] [#:noisy 0.2])</a></h3><p>A hi-hat. See kick~.</p></section>
+<section class=entry id="hold~"><h3><a href="scheme.html#hold~">(hold~ [rate])</a></h3><p>Holds each random value until the next step. Four steps per second by default.</p></section>
+<section class=entry id="in~"><h3><a href="scheme.html#in~">in~</a></h3><p>The sound arriving at the play box, in stereo: (reverb~ in~).</p></section>
+<section class=entry id="kick~"><h3><a href="scheme.html#kick~">(kick~ [hit] [#:freq 50] [#:tone 0.5] [#:decay 0.5] [#:punch 0.5])</a></h3><p>A bass drum, hit by gate~, or by any signal that jumps above 0.5: (kick~ (osc~ 2 #:shape 'square)).</p></section>
+<section class=entry id="left~"><h3><a href="scheme.html#left~">(left~ sound)</a></h3><p>The left side of a stereo sound.</p></section>
+<section class=entry id="limit~"><h3><a href="scheme.html#limit~">(limit~ signal low high)</a></h3><p>Keeps a signal between two values.</p></section>
+<section class=entry id="lpg~"><h3><a href="scheme.html#lpg~">(lpg~ sound [hit] [#:decay 0.5] [#:colour 0.5])</a></h3><p>Each hit opens a low-pass gate, then the sound fades and darkens. Uses gate~ unless given a trigger signal.</p></section>
+<section class=entry id="noise~"><h3><a href="scheme.html#noise~">(noise~ ['pink])</a></h3><p>A hiss. Pink is softer, more like the sea.</p></section>
+<section class=entry id="onset~"><h3><a href="scheme.html#onset~">(onset~ sound)</a></h3><p>A pulse at the start of each detected note or hit. Try (kick~ (onset~ in~)).</p></section>
+<section class=entry id="osc~"><h3><a href="scheme.html#osc~">(osc~ freq [#:shape 'saw] [#:pulse 0.5])</a></h3><p>A steady tone, or if it's slow, something to move other things with. The shape is sine, triangle, saw, square, dark, slope, noise or pink.</p></section>
+<section class=entry id="pan~"><h3><a href="scheme.html#pan~">(pan~ sound position)</a></h3><p>Puts a sound somewhere from -1, the left, to 1, the right. The position can be a slow sound, to make it wander.</p></section>
+<section class=entry id="particle~"><h3><a href="scheme.html#particle~">(particle~ [freq] [#:density 12] [#:spread 12] [#:q 100])</a></h3><p>Random pings around freq (880 Hz). Density is pings per second, spread is in semitones either way. Higher q rings longer.</p></section>
+<section class=entry id="pitch~"><h3><a href="scheme.html#pitch~">pitch~</a></h3><p>The input called freq: the pitch, in Hz, that last arrived at the play box. (osc~ pitch~)</p></section>
+<section class=entry id="pluck~"><h3><a href="scheme.html#pluck~">(pluck~ [pitch~] [#:decay 0.7] [#:bright 0.5])</a></h3><p>Plucked strings, played by each number that arrives at an input. Up to eight ring at once.</p></section>
+<section class=entry id="read~"><h3><a href="scheme.html#read~">(read~ b frame [#:mode 'clamp])</a></h3><p>Read at a fractional frame number, which can itself be a signal. Use mode loop to wrap around either end.</p></section>
+<section class=entry id="resonator~"><h3><a href="scheme.html#resonator~">(resonator~ sound [freq] [#:structure 0.3] [#:bright 0.6] [#:decay 0.5] [#:position 0.2])</a></h3><p>Set a body ringing at freq (220 Hz). Structure goes from bells through strings to metal plates. Position moves the pickup.</p></section>
+<section class=entry id="reverb~"><h3><a href="scheme.html#reverb~">(reverb~ sound [#:amount 0.3] [#:decay 0.7] [#:bright 0.6] [#:size 'large])</a></h3><p>The sound of a room, in stereo. The size is large or small.</p></section>
+<section class=entry id="right~"><h3><a href="scheme.html#right~">(right~ sound)</a></h3><p>The right side of a stereo sound.</p></section>
+<section class=entry id="samplehold~"><h3><a href="scheme.html#samplehold~">(samplehold~ sound [hit])</a></h3><p>Holds the input sample taken at each hit. Try (samplehold~ (wander~ 2) (slope~ 8 #:out 'end)). Uses gate~ by default.</p></section>
+<section class=entry id="sample~"><h3><a href="scheme.html#sample~">(sample~ b [#:speed 1] [#:mode 'once] [#:hit gate~])</a></h3><p>Play a buffer on arrival and retrigger it on hits. Use mode loop to repeat, or speed -1 to play backwards.</p></section>
+<section class=entry id="scale~"><h3><a href="scheme.html#scale~">(scale~ signal low high)</a></h3><p>Stretches a signal that goes from -1 to 1 so that it goes from low to high: (filter~ x (scale~ (osc~ 0.2) 200 2000)).</p></section>
+<section class=entry id="shift~"><h3><a href="scheme.html#shift~">(shift~ sound [semitones] [#:size 0.8])</a></h3><p>Transpose a live sound without changing its tempo. The default is up an octave. Try (shift~ in~ -12) for an octave down. Size controls the delay window from 0 to 1.</p></section>
+<section class=entry id="slope~"><h3><a href="scheme.html#slope~">(slope~ [rate] [#:mode 'loop] [#:gate gate~] [#:rise 0.5] [#:shape 0.5] [#:smooth 0.5] [#:out 'wave])</a></h3><p>A rising and falling wave at rate Hz (default 1). Modes loop and audio repeat, ad runs once per hit and ar sustains while held. Select wave, peak or end with #:out.</p></section>
+<section class=entry id="smooth~"><h3><a href="scheme.html#smooth~">(smooth~ signal seconds)</a></h3><p>Turns jumps into slides: (osc~ (smooth~ pitch~ 0.1)) glides from note to note.</p></section>
+<section class=entry id="snare~"><h3><a href="scheme.html#snare~">(snare~ [hit] [#:freq 180] [#:tone 0.5] [#:decay 0.5] [#:snappy 0.6])</a></h3><p>A snare drum. See kick~.</p></section>
+<section class=entry id="sound?"><h3><a href="scheme.html#sound%3F">(sound? value)</a></h3><p>Is it a sound?</p></section>
+<section class=entry id="stereo~"><h3><a href="scheme.html#stereo~">(stereo~ left right)</a></h3><p>Two sounds side by side. Filters and so on then work on each.</p></section>
+<section class=entry id="wander~"><h3><a href="scheme.html#wander~">(wander~ [rate])</a></h3><p>Glides between random values from -1 to 1, choosing a new target once a second by default.</p></section>
+<section class=entry id="wavetable~"><h3><a href="scheme.html#wavetable~">(wavetable~ freq waves [morph])</a></h3><p>Play one cycle or morph across equal-length cycles. Each channel of a buffer is a cycle. Morph runs from 0 to 1.</p></section>
+<h2 id="about-audio-buffers">Audio buffers</h2>
+<section class=entry id="buffer"><h3><a href="scheme.html#buffer">(buffer samples [#:rate 48000])</a></h3><p>A list or vector of samples, or one per channel. For stereo try (buffer '((0 1 0) (0 -1 0))).</p></section>
+<section class=entry id="buffer-&gt;vector"><h3><a href="scheme.html#buffer-%3Evector">(buffer-&gt;vector b [channel])</a></h3><p>Copy one channel into a vector, starting with channel 0. Use buffer-rate to keep the original rate when rebuilding.</p></section>
+<section class=entry id="buffer-build"><h3><a href="scheme.html#buffer-build">(buffer-build frames function [#:rate 48000])</a></h3><p>Make a mono buffer by calling function with each frame number from 0. Try (buffer-build 256 (lambda (i) (sin (* tau (/ i 256))))).</p></section>
+<section class=entry id="buffer-channels"><h3><a href="scheme.html#buffer-channels">(buffer-channels b)</a></h3><p>Number of channels, starting with the left.</p></section>
+<section class=entry id="buffer-length"><h3><a href="scheme.html#buffer-length">(buffer-length b)</a></h3><p>Number of frames in each channel.</p></section>
+<section class=entry id="buffer-rate"><h3><a href="scheme.html#buffer-rate">(buffer-rate b)</a></h3><p>Frames per second in this buffer.</p></section>
+<section class=entry id="buffer-ref"><h3><a href="scheme.html#buffer-ref">(buffer-ref b frame [channel])</a></h3><p>Read one sample. Both indices start at zero.</p></section>
+<section class=entry id="buffer-set"><h3><a href="scheme.html#buffer-set">(buffer-set b frame value [channel])</a></h3><p>Return a buffer with one sample changed. The original stays the same.</p></section>
+<section class=entry id="buffer?"><h3><a href="scheme.html#buffer%3F">(buffer? value)</a></h3><p>Is this an audio buffer?</p></section>
+<section class=entry id="load-wav"><h3><a href="scheme.html#load-wav">(load-wav &quot;recordings/take.wav&quot;)</a></h3><p>Load a WAV file as a buffer, keeping its channels and sample rate.</p></section>
+<section class=entry id="vector-&gt;buffer"><h3><a href="scheme.html#vector-%3Ebuffer">(vector-&gt;buffer samples [#:rate 48000])</a></h3><p>Make a mono buffer from a vector. For multiple channels pass a vector of vectors to buffer.</p></section>
+<h2 id="about-the-canvas-from-the-listener-panel">The canvas, from the listener panel</h2>
+<section class=entry id="add-box"><h3><a href="scheme.html#add-box">(add-box 'type [x y])</a></h3><p>Add a box and return its name, so you can write (connect (add-box 'clock) 'life-1). Works for saved groups too. Panel only.</p></section>
+<section class=entry id="boxes"><h3><a href="scheme.html#boxes">(boxes) or (boxes 'group-1)</a></h3><p>The names of the boxes on the canvas on show, or inside a group box. Panel only.</p></section>
+<section class=entry id="connect"><h3><a href="scheme.html#connect">(connect 'from 'to), (connect 'from 'to 'input) or (connect 'from 'output 'to 'input)</a></h3><p>Join two boxes with a wire. Ports you don't name are the first ones. Panel only.</p></section>
+<section class=entry id="disconnect"><h3><a href="scheme.html#disconnect">(disconnect 'from 'to), and as for connect</a></h3><p>Remove a wire. Panel only.</p></section>
+<section class=entry id="move"><h3><a href="scheme.html#move">(move 'box x y)</a></h3><p>Put a box somewhere else on the canvas. Panel only.</p></section>
+<section class=entry id="remove-box"><h3><a href="scheme.html#remove-box">(remove-box 'box)</a></h3><p>Delete a box and its wires. Panel only.</p></section>
+<section class=entry id="rename"><h3><a href="scheme.html#rename">(rename 'box 'new-name)</a></h3><p>Give a box a name of your own. Its wires stay put. Panel only.</p></section>
+<section class=entry id="send"><h3><a href="scheme.html#send">(send 'box) or (send 'box 'input [value])</a></h3><p>Send a value to a box's input as if down a wire: the first input if you don't say which, and a bang if you don't give a value. Panel only.</p></section>
+<section class=entry id="set"><h3><a href="scheme.html#set">(set 'box 'setting value)</a></h3><p>Change a setting, just as if you had typed it on the box. Panel only.</p></section>
+<section class=entry id="value"><h3><a href="scheme.html#value">(value 'box ['port])</a></h3><p>The latest value at a box's output, input or setting. Without a name, its first output. #f if nothing has been there yet. Panel only.</p></section>
+<section class=entry id="wires"><h3><a href="scheme.html#wires">(wires)</a></h3><p>Every wire on the canvas on show, as (from-box output to-box input). Panel only.</p></section>
+<h2 id="about-finding-things-out">Finding things out</h2>
+<section class=entry id="apropos"><h3><a href="scheme.html#apropos">(apropos &quot;word&quot;)</a></h3><p>Everything with that word in its name or description: boxes on the canvas, kinds of box, and things you can call.</p></section>
+<section class=entry id="describe"><h3><a href="scheme.html#describe">(describe 'thing)</a></h3><p>Explains anything: a box on the canvas ('life-1), a kind of box ('life), or something you can call ('emit). Given a value instead, says what it is.</p></section>
+<section class=entry id="help"><h3><a href="scheme.html#help">(help)</a></h3><p>Where to start. The Help button, or F1, has the same and more, to browse and search.</p></section>
+<section class=entry id="source"><h3><a href="scheme.html#source">(source 'life)</a></h3><p>The Scheme file behind a box. Takes a kind of box, or in the panel, a box on the canvas.</p></section>
+<h2 id="about-scheme-the-basics">Scheme: the basics</h2>
+<section class=entry id="and"><h3><a href="scheme.html#and">(and a b ...)</a></h3><p>The last of them if all are true, or #f. It stops at the first that's false.</p></section>
+<section class=entry id="begin"><h3><a href="scheme.html#begin">(begin a b ...)</a></h3><p>Do several things in order, where only one would fit. The answer is the last.</p></section>
+<section class=entry id="case"><h3><a href="scheme.html#case">(case value ((this or-this) answer ...) ... (else answer ...))</a></h3><p>The answer beside the list that the value is in. The things in the lists are taken literally.</p></section>
+<section class=entry id="cond"><h3><a href="scheme.html#cond">(cond (test answer ...) ... (else answer ...))</a></h3><p>The answer beside the first test that's true.</p></section>
+<section class=entry id="define"><h3><a href="scheme.html#define">(define name value) or (define (name input ...) body ...)</a></h3><p>Gives something a name. With brackets round the name, it makes a function: (define (double x) (* 2 x)). The answer is whatever the last line of the body gives.</p></section>
+<section class=entry id="do"><h3><a href="scheme.html#do">(do ((i start next) ...) (finished? answer) body ...)</a></h3><p>A loop. (do ((i 0 (+ i 1))) ((= i 8)) ...) counts from 0 to 7.</p></section>
+<section class=entry id="eq?"><h3><a href="scheme.html#eq%3F">(eq? a b)</a></h3><p>Are they the very same thing? Good for symbols. Use = for numbers, and equal? for everything else.</p></section>
+<section class=entry id="equal?"><h3><a href="scheme.html#equal%3F">(equal? a b)</a></h3><p>Are they alike? Looks inside lists and text.</p></section>
+<section class=entry id="if"><h3><a href="scheme.html#if">(if test then else)</a></h3><p>One thing or the other. Only #f counts as false: 0 and the empty list are true.</p></section>
+<section class=entry id="lambda"><h3><a href="scheme.html#lambda">(lambda (input ...) body ...)</a></h3><p>A function without a name, handy for giving to another function: (map (lambda (x) (* x x)) '(1 2 3)). (lambda (first . others) ...) takes any number of inputs, and others is a list.</p></section>
+<section class=entry id="let"><h3><a href="scheme.html#let">(let ((name value) ...) body ...)</a></h3><p>Names that exist only inside these brackets. The values can't refer to one another: see let*. With a name first, (let loop ((i 0)) ...), it's a loop: call (loop (+ i 1)) to go round again.</p></section>
+<section class=entry id="let*"><h3><a href="scheme.html#let*">(let* ((name value) ...) body ...)</a></h3><p>Like let, but each value can use the names before it.</p></section>
+<section class=entry id="not"><h3><a href="scheme.html#not">(not value)</a></h3><p>#t if it's #f, and #f if it's anything else.</p></section>
+<section class=entry id="or"><h3><a href="scheme.html#or">(or a b ...)</a></h3><p>The first that's true, or #f if none are.</p></section>
+<section class=entry id="quote"><h3><a href="scheme.html#quote">'something, or (quote something)</a></h3><p>Exactly this, without working it out: '(1 2 3) is a list, and 'saw is a symbol.</p></section>
+<section class=entry id="set!"><h3><a href="scheme.html#set!">(set! name value)</a></h3><p>Change what a name stands for.</p></section>
+<section class=entry id="unless"><h3><a href="scheme.html#unless">(unless test body ...)</a></h3><p>Do all of these, but only if the test is false.</p></section>
+<section class=entry id="when"><h3><a href="scheme.html#when">(when test body ...)</a></h3><p>Do all of these, but only if the test is true.</p></section>
+<h2 id="about-scheme-lists">Scheme: lists</h2>
+<section class=entry id="append"><h3><a href="scheme.html#append">(append list ...)</a></h3><p>The lists joined end to end.</p></section>
+<section class=entry id="apply"><h3><a href="scheme.html#apply">(apply f list)</a></h3><p>Calls f with the things in the list as its inputs. (apply + '(1 2 3)) is 6.</p></section>
+<section class=entry id="assq-ref"><h3><a href="scheme.html#assq-ref">(assq-ref list key)</a></h3><p>Looks up a symbol in a list of pairs: (assq-ref '((a . 1) (b . 2)) 'b) is 2.</p></section>
+<section class=entry id="car"><h3><a href="scheme.html#car">(car list)</a></h3><p>The first thing in a list. The same as first.</p></section>
+<section class=entry id="cdr"><h3><a href="scheme.html#cdr">(cdr list)</a></h3><p>Everything in a list but the first. Say it &quot;could-er&quot;.</p></section>
+<section class=entry id="cons"><h3><a href="scheme.html#cons">(cons first rest)</a></h3><p>A list with one more thing on the front.</p></section>
+<section class=entry id="filter"><h3><a href="scheme.html#filter">(filter test list)</a></h3><p>Only the things for which the test is true.</p></section>
+<section class=entry id="first"><h3><a href="scheme.html#first">(first list)</a></h3><p>The first thing in a list. There's second, third and so on, up to tenth.</p></section>
+<section class=entry id="fold"><h3><a href="scheme.html#fold">(fold f start list)</a></h3><p>Boils a list down to one thing: f gets each item and the answer so far, and gives the new answer. (fold + 0 '(1 2 3)) is 6.</p></section>
+<section class=entry id="for-each"><h3><a href="scheme.html#for-each">(for-each f list ...)</a></h3><p>Gives each thing to f, for what it does and not for its answers.</p></section>
+<section class=entry id="iota"><h3><a href="scheme.html#iota">(iota count [start [step]])</a></h3><p>A list of numbers: (iota 4) is (0 1 2 3).</p></section>
+<section class=entry id="last"><h3><a href="scheme.html#last">(last list)</a></h3><p>The last thing in a list.</p></section>
+<section class=entry id="length"><h3><a href="scheme.html#length">(length list)</a></h3><p>How many things are in a list.</p></section>
+<section class=entry id="list"><h3><a href="scheme.html#list">(list a b ...)</a></h3><p>A list of these.</p></section>
+<section class=entry id="list-ref"><h3><a href="scheme.html#list-ref">(list-ref list n)</a></h3><p>The thing at position n, counting from 0.</p></section>
+<section class=entry id="map"><h3><a href="scheme.html#map">(map f list ...)</a></h3><p>Gives each thing to f, and makes a list of the answers. With several lists, f gets one from each.</p></section>
+<section class=entry id="member"><h3><a href="scheme.html#member">(member thing list)</a></h3><p>Is it in the list? Gives the rest of the list from there, or #f.</p></section>
+<section class=entry id="null?"><h3><a href="scheme.html#null%3F">(null? list)</a></h3><p>Is it the empty list?</p></section>
+<section class=entry id="pair?"><h3><a href="scheme.html#pair%3F">(pair? value)</a></h3><p>Is it a list with something in it?</p></section>
+<section class=entry id="reverse"><h3><a href="scheme.html#reverse">(reverse list)</a></h3><p>The list backwards.</p></section>
+<section class=entry id="vector"><h3><a href="scheme.html#vector">(vector a b ...)</a></h3><p>Like a list, but it's quick to get at any part. You can write one as #(1 2 3).</p></section>
+<section class=entry id="vector-ref"><h3><a href="scheme.html#vector-ref">(vector-ref vector n)</a></h3><p>The thing at position n, counting from 0.</p></section>
+<section class=entry id="vector-set!"><h3><a href="scheme.html#vector-set!">(vector-set! vector n value)</a></h3><p>Changes the thing at position n.</p></section>
+<h2 id="about-scheme-numbers">Scheme: numbers</h2>
+<section class=entry id="*"><h3><a href="scheme.html#*">(* a b ...)</a></h3><p>Multiply. For sounds, use *~.</p></section>
+<section class=entry id="+"><h3><a href="scheme.html#%2B">(+ a b ...)</a></h3><p>Add. For sounds, use +~.</p></section>
+<section class=entry id="-"><h3><a href="scheme.html#-">(- a b ...)</a></h3><p>Take away. (- a) is minus a.</p></section>
+<section class=entry id="/"><h3><a href="scheme.html#%2F">(/ a b ...)</a></h3><p>Divide. (/ 1 3) is exactly a third. Write (/ 1 3.) for 0.333, which is quicker to work with.</p></section>
+<section class=entry id="&lt;"><h3><a href="scheme.html#%3C">(&lt; a b ...)</a></h3><p>Is each smaller than the next? There's also &gt;, &lt;= and &gt;=.</p></section>
+<section class=entry id="="><h3><a href="scheme.html#%3D">(= a b ...)</a></h3><p>Are the numbers equal?</p></section>
+<section class=entry id="abs"><h3><a href="scheme.html#abs">(abs x)</a></h3><p>Without the minus sign.</p></section>
+<section class=entry id="cos"><h3><a href="scheme.html#cos">(cos angle)</a></h3><p>Like sin, but starts at 1.</p></section>
+<section class=entry id="exact-&gt;inexact"><h3><a href="scheme.html#exact-%3Einexact">(exact-&gt;inexact x)</a></h3><p>Turns 1/3 into 0.333.</p></section>
+<section class=entry id="expt"><h3><a href="scheme.html#expt">(expt a b)</a></h3><p>a to the power b.</p></section>
+<section class=entry id="floor"><h3><a href="scheme.html#floor">(floor x)</a></h3><p>The whole number below. 2.7 gives 2.0: see inexact-&gt;exact.</p></section>
+<section class=entry id="inexact-&gt;exact"><h3><a href="scheme.html#inexact-%3Eexact">(inexact-&gt;exact x)</a></h3><p>Turns 2.0 into 2, which counting and list-ref insist on.</p></section>
+<section class=entry id="logbit?"><h3><a href="scheme.html#logbit%3F">(logbit? n number)</a></h3><p>Is bit n of the number a 1? Bit 0 is the units, bit 1 the twos, bit 2 the fours.</p></section>
+<section class=entry id="max"><h3><a href="scheme.html#max">(max a b ...)</a></h3><p>The largest.</p></section>
+<section class=entry id="min"><h3><a href="scheme.html#min">(min a b ...)</a></h3><p>The smallest.</p></section>
+<section class=entry id="modulo"><h3><a href="scheme.html#modulo">(modulo a b)</a></h3><p>What's left over, going round like a clock: (modulo -1 12) is 11.</p></section>
+<section class=entry id="quotient"><h3><a href="scheme.html#quotient">(quotient a b)</a></h3><p>How many whole times b goes into a.</p></section>
+<section class=entry id="random"><h3><a href="scheme.html#random">(random n)</a></h3><p>A random number from 0 up to, but not including, n. (random 10) is a whole number, and (random 1.0) a fraction.</p></section>
+<section class=entry id="remainder"><h3><a href="scheme.html#remainder">(remainder a b)</a></h3><p>What's left over from that. It has the same sign as a.</p></section>
+<section class=entry id="round"><h3><a href="scheme.html#round">(round x)</a></h3><p>The nearest whole number.</p></section>
+<section class=entry id="sin"><h3><a href="scheme.html#sin">(sin angle)</a></h3><p>Goes from 0 up to 1, down to -1 and back in one turn. Angles are in radians: see deg.</p></section>
+<section class=entry id="sqrt"><h3><a href="scheme.html#sqrt">(sqrt x)</a></h3><p>Square root.</p></section>
+<h2 id="about-scheme-text">Scheme: text</h2>
+<section class=entry id="display"><h3><a href="scheme.html#display">(display value)</a></h3><p>Prints it. In a notebook, it appears under the cell.</p></section>
+<section class=entry id="format"><h3><a href="scheme.html#format">(format #f &quot;text ~a&quot; value ...)</a></h3><p>Text with values put in it, one for each ~a. ~,2f is a number with two places after the point.</p></section>
+<section class=entry id="number-&gt;string"><h3><a href="scheme.html#number-%3Estring">(number-&gt;string n)</a></h3><p>A number as text.</p></section>
+<section class=entry id="string-&gt;symbol"><h3><a href="scheme.html#string-%3Esymbol">(string-&gt;symbol text)</a></h3><p>Text as a symbol: &quot;saw&quot; gives saw.</p></section>
+<section class=entry id="string-append"><h3><a href="scheme.html#string-append">(string-append a b ...)</a></h3><p>Pieces of text joined together.</p></section>
+<section class=entry id="symbol-&gt;string"><h3><a href="scheme.html#symbol-%3Estring">(symbol-&gt;string symbol)</a></h3><p>A symbol as text.</p></section>
+</article>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

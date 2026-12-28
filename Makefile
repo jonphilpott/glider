@@ -1,6 +1,7 @@
 # make          build everything
 # make run      build and start it
 # make test     build and run the tests (no window needed)
+# make docs     write the HTML documentation again (open docs/index.html)
 # make clean    delete everything that was built
 
 CXX      ?= g++
@@ -59,9 +60,18 @@ test: build/tests $(SCHEME)
 	@pids=; for part in $(TEST_PARTS); do ./build/tests $$part & pids="$$pids $$!"; done; \
 	failed=0; for pid in $$pids; do wait $$pid || failed=1; done; exit $$failed
 
+# The docs are gathered from the program itself, so this is most of the program with a
+# different main. What it writes is kept in git, so that you can read it without building.
+build/make_docs.o: docs/make.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+build/make_docs: build/make_docs.o $(CORE_OBJ) | $(SCHEME)
+	$(CXX) $^ -o $@ $(GUILE_LIBS) -lm
+docs: build/make_docs $(SCHEME)
+	./build/make_docs
+
 clean:
 	rm -rf build glider
 
 .DEFAULT_GOAL := all
-.PHONY: all run test clean
+.PHONY: all run test docs clean
 -include $(wildcard build/*.d)

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>How documents behave - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html" aria-current=page>How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>how-documents-behave</i></div>
+<h1>How documents behave</h1>
+<ul>
+<li>Any input runs a box, unless the box marks it &quot;store only&quot; (grey ring).
+</li>
+<li>A change that reaches a box by two routes runs it once.
+</li>
+<li><strong>Values and events.</strong> With a value (a slider), only the latest matters. With an
+event (a bang, a note), every one matters: three notes sent at once make the
+next box run three times. An output can declare which it sends. If it doesn't,
+a box run by an event sends events, so a chord can pass through <a href="boxes.html#add"><code>add</code></a> and stay
+a chord. Cables from outputs that declare events are dotted.
+</li>
+<li><strong>Time.</strong> Clock ticks happen at their exact due time, even several between two
+screen refreshes, and boxes are told that time. If the program is held up for
+more than a quarter of a second, everything pauses instead of racing to catch up.
+</li>
+<li>A loop is allowed; the value going round arrives at the next tick or frame.
+</li>
+<li><code>in</code> and <code>out</code> ports are ordered left to right by their position.
+</li>
+<li>Editing a library group updates every open copy at once, but the library file is
+only written when you save.
+</li>
+<li>A file that mentions an unknown box or a missing library group still opens. A
+stand-in keeps its wires and details, so saving again loses nothing.
+</li>
+<li>Undo covers library groups too, and never restarts boxes that didn't change.
+</li>
+<li>A value changed through a face shown on the parent belongs to that copy only,
+and for library groups it is not saved.
+</li>
+</ul>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="if-glider-stops-suddenly.html"><div class="ports in"><span class=port></span></div><small>next</small><span>If Glider stops suddenly</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

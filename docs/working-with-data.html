@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Working with data - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html" aria-current=page>Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>working-with-data</i></div>
+<h1>Working with data</h1>
+<p>Open <a href="examples.html#data"><code>examples/data.glider</code></a> and press <strong>Run</strong>. Draw across the curve, then try
+changing the smoothing radius in the notebook. Move the slider on the right to
+compare a drawn line with a trace collected over time.</p>
+<ul>
+<li><a href="boxes.html#history"><code>history</code></a> collects the latest numbers and sends a list, oldest first. Right-click
+to set <strong>length</strong> (1 to 16384, initially 128). Click <strong>clear</strong> or send a bang to
+the second input to start again. The history starts empty each time you open a file.
+</li>
+<li><a href="boxes.html#plot"><code>plot</code></a> fits a list of finite numbers to its height. Rest the pointer over it to
+read a sample's index and value. For dense data it draws the minimum and maximum
+in each column so short peaks remain visible.
+</li>
+<li><a href="boxes.html#curve"><code>curve</code></a> sends a list when loaded, edited or triggered. Drag across it to draw
+between −1 and 1. A new curve has 64 points. Right-click and edit <strong>points</strong>
+to specify another sequence, e.g. <code>0 1 0 -1 0</code> (up to 4096 values). The points
+are saved in the document. One drag is one undo step.
+</li>
+</ul>
+<p>Drag the corner of a plot or curve to resize it. Both work with ordinary numbers
+on the canvas. For a continuous audio signal use <a href="boxes.html#scope"><code>scope</code></a>.</p>
+<h2 id="sequences-in-scheme">Sequences in Scheme</h2>
+<p>These operations take lists or vectors and leave the original alone. Sequence
+results keep the input form. On a wire a Scheme vector travels as a list.</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span>interpolate #<span class=p>(</span>0 10 20<span class=p>)</span> 1.5<span class=p>)</span>     <span class=c>; 15.0, at a fractional index</span>
+<span class=p>(</span>resample '<span class=p>(</span>0 2 0<span class=p>)</span> 5<span class=p>)</span>            <span class=c>; (0 1 2 1 0)</span>
+<span class=p>(</span>normalize '<span class=p>(</span>-4 2 0<span class=p>))</span>            <span class=c>; (-1 1/2 0)</span>
+<span class=p>(</span>smooth '<span class=p>(</span>0 6 0<span class=p>)</span> 1<span class=p>)</span>              <span class=c>; (3 2 3)</span>
+<span class=p>(</span>rotate-data #<span class=p>(</span>1 2 3<span class=p>)</span> -1<span class=p>)</span>        <span class=c>; #(3 1 2)</span></pre></div>
+<p>Interpolation clamps at the ends. Resampling uses linear interpolation between
+the first and last points. Use it for shapes and tables. It does no anti-alias
+filtering. Normalization sets the peak magnitude to 1 or an optional target.
+Smoothing averages a sample with its neighbours within the given radius.</p>
+<p>Use <code>(grid-row g y)</code> or <code>(grid-column g x)</code> to get a list, with the same wrapping
+as <a href="scheme.html#grid-ref"><code>grid-ref</code></a>. To work on a buffer, copy a channel to a vector. Channel 0 is the
+default. Keep the original rate when putting the result back into a mono buffer.</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span>vector-&gt;buffer <span class=p>(</span>normalize <span class=p>(</span>buffer-&gt;vector b 0<span class=p>)</span> 0.8<span class=p>)</span>
+                #:rate <span class=p>(</span>buffer-rate b<span class=p>))</span></pre></div>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="inspecting-a-running-patch.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Inspecting a running patch</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Inspecting a running patch - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html" aria-current=page>Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>inspecting-a-running-patch</i></div>
+<h1>Inspecting a running patch</h1>
+<p>Open <a href="examples.html#trace"><code>examples/trace.glider</code></a> to try the two counters side by side.</p>
+<p><strong>Rest the pointer on a wire</strong> to see its source and destination, including the
+source inside a group. Numbers show a short history. Events show recent times in
+document seconds, newest first. A list of numbers, a grid or the first channel
+of a buffer has a small preview. A signal wire shows a live 256-sample scope.</p>
+<p>For an ordinary output the tooltip shows its latest value and the wave that
+produced it. When inputs arrived for that computation, it lists their sources
+and any numbers or bangs they carried. This records delivery, including through
+group boundaries. It cannot tell which inputs a Scheme expression actually used.
+<strong>Ctrl+click</strong> an ordinary wire to keep the value open in the inspector.
+The last 64 observations per output are kept in memory. Saving the document
+leaves the trace behind.</p>
+<p><strong>Pause</strong> or <strong>F6</strong> stops ordinary computation. The extra row shows document
+time and the number of waves processed. A wave delivers pending values, runs
+the boxes they reach and holds feedback over until the next wave.</p>
+<ul>
+<li><strong>Wave</strong> or <strong>F7</strong> processes pending controls, listener sends and feedback
+once without advancing time. With nothing pending it does nothing.
+</li>
+<li><strong>Event</strong> or <strong>F8</strong> processes pending controls first if there are any.
+Otherwise it jumps to the next scheduled time. All boxes due together run
+in one wave, preserving simultaneous events.
+</li>
+<li><strong>Advance</strong> runs everything due in an interval of 1 to 1000 milliseconds.
+Drag the millisecond value to change it.
+</li>
+<li><strong>Resume</strong> or <strong>F6</strong> continues from the current document time.
+</li>
+</ul>
+<p>Audio keeps running while paused. Readings from audio converters during the
+pause are discarded so they won't play back as a burst on resume. You can
+still edit the canvas and explicitly run Scheme. Opening or creating a document
+starts it unpaused.</p>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="the-listener-panel.html"><div class="ports in"><span class=port></span></div><small>next</small><span>The listener panel</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

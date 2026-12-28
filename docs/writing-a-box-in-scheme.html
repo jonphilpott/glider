@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Writing a box in Scheme - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html" aria-current=page>Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>writing-a-box-in-scheme</i></div>
+<h1>Writing a box in Scheme</h1>
+<p>The code can be in a notebook, as above, or in the library, which is a folder of files:
+<code>library/transpose.scm</code> is a box called <code>transpose</code>. It's the same language in both.</p>
+<p><strong>Double-click the title</strong> of a library box to see and change its code. Shift+Enter (or
+Ctrl+S) saves it, and every running copy changes at once, keeping its state and wires. If
+there's a mistake, the page says what and on which line, and the last working version carries
+on. Any other editor will do as well: Glider notices when a file changes.</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span>doc <span class=s>&quot;Moves a note up or down.&quot;</span><span class=p>)</span>
+<span class=p>(</span>in note number <span class=s>&quot;the note to move&quot;</span><span class=p>)</span>
+<span class=p>(</span>setting amount 12 <span class=s>&quot;how far, in semitones&quot;</span><span class=p>)</span>
+<span class=p>(</span>out result number <span class=s>&quot;the moved note&quot;</span><span class=p>)</span>
+<span class=p>(</span>on note <span class=p>(</span>emit result <span class=p>(</span>+ note amount<span class=p>)))</span></pre></div>
+<p><strong>What you can say</strong></p>
+<ul>
+<li><code>(doc &quot;words&quot;)</code>: what the box does. Inputs, outputs and settings can also end with a
+description. (For a <a href="scheme.html#text"><code>text</code></a> input, give a start value first, so it's clear which is
+which.)
+</li>
+<li><code>(in name type)</code> or <code>(in name type start-value)</code>: an input. Its name is a variable
+holding the latest value (<code>#f</code> if nothing has arrived and there's no start value).
+</li>
+<li><code>(out name type)</code>: an output. Add <code>event</code> or <a href="scheme.html#value"><code>value</code></a> on the end to declare which it
+sends (see below); otherwise it follows whatever ran the box.
+</li>
+<li>Types: <code>any</code>, <a href="scheme.html#bang"><code>bang</code></a>, <a href="boxes.html#number"><code>number</code></a>, <a href="scheme.html#text"><code>text</code></a>, <a href="scheme.html#list"><code>list</code></a>, <code>grid</code>, <code>drawing</code>, <code>signal</code> (sound, see
+below). Use <code>any</code> for
+everything else, such as procedures.
+</li>
+<li><code>(setting name start-value)</code>: a number or text, editable on the box and saved with
+the document. Add <code>hidden</code> to save it without showing it.
+</li>
+<li><code>(state name start-value)</code>: a private variable. It survives edits to the code, but
+is not saved with the document. (In a notebook, changing this line itself starts it afresh, and
+so does Run all.) Change it with <code>(set! name value)</code>.
+</li>
+<li><code>(define ...)</code>: helpers, which can use all of the above.
+</li>
+<li><code>(on name ...)</code> or <code>(on (name name) ...)</code>: do this when that input or setting
+changes. <code>(on-input ...)</code>: do this when any input arrives. An input nobody is waiting
+for is just stored, and gets a grey ring.
+</li>
+<li><code>(on-start ...)</code>: when the box is created, opened or restarted (not on reload).
+</li>
+<li><code>(on-wake ...)</code>: when a time asked for with <a href="scheme.html#wake-in"><code>wake-in</code></a> or <a href="scheme.html#wake-at"><code>wake-at</code></a> comes round.
+</li>
+<li><code>(on-press (x y) ...)</code>, <code>(on-drag (x y) ...)</code>, <code>(on-release (x y) ...)</code>: the mouse, on
+the box's face. These may set a setting, which is then saved.
+</li>
+<li><code>(face width height ...)</code>: draw the inside of the box. It is redrawn after the box
+runs.
+</li>
+</ul>
+<p>Every name must be different: an input and an output can't both be <code>cells</code>.</p>
+<p><strong>Boxes that make sound</strong></p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span>doc <span class=s>&quot;A siren.&quot;</span><span class=p>)</span>
+<span class=p>(</span>in speed signal 0.5 <span class=s>&quot;how fast it wails&quot;</span><span class=p>)</span>     <span class=c>; the start value gives it a knob</span>
+<span class=p>(</span>out out signal <span class=s>&quot;the sound&quot;</span><span class=p>)</span>
+<span class=p>(</span>setting shape <span class=s>&quot;saw&quot;</span> <span class=s>&quot;saw, square, sine...&quot;</span><span class=p>)</span>
+<span class=p>(</span>sound out <span class=p>(</span>osc~ <span class=p>(</span>scale~ <span class=p>(</span>osc~ speed<span class=p>)</span> 400 900<span class=p>)</span> #:shape <span class=p>(</span>string-&gt;symbol shape<span class=p>)))</span></pre></div>
+<ul>
+<li><code>(sound output what-to-play)</code>, or <code>(sound (left right) what-to-play)</code> for stereo. It
+describes the sound, in the language above, and is worked out again whenever an input or a
+setting changes. Only what's different changes, so you can edit the file while it plays.
+</li>
+<li><code>(in name signal)</code> is a sound arriving. Numbers and bangs can be sent there as well, and
+don't trouble Scheme. Give one to an <a href="scheme.html#envelope~"><code>envelope~</code></a>, <a href="scheme.html#pluck~"><code>pluck~</code></a> or drum and it plays a note for
+each number that arrives.
+</li>
+<li><code>(emit output sound)</code> works too, if you'd rather decide when.
+</li>
+<li><a href="boxes.html#acid"><code>acid</code></a>, in the library, is an instrument, and <a href="boxes.html#wah"><code>wah</code></a> an effect. <a href="examples.html#instruments"><code>examples/instruments.glider</code></a>
+has both on the canvas.
+</li>
+</ul>
+<p><strong>What you can call</strong></p>
+<ul>
+<li><code>(emit output value)</code>, or <code>(emit output)</code> for a bang.
+</li>
+<li><code>(now)</code>, <code>(wake-in seconds)</code>, <code>(wake-at time)</code>: exact times, good for rhythm.
+</li>
+<li>Grids: <code>(make-grid w h)</code>, <code>(grid-build w h (lambda (x y) ...))</code>, <code>(grid-ref g x y)</code>,
+<code>(grid-set! g x y v)</code>, <code>(grid-copy g)</code>, <code>(neighbours g x y)</code> (sum of the eight around it),
+<a href="scheme.html#grid-width"><code>grid-width</code></a>, <a href="scheme.html#grid-height"><code>grid-height</code></a>, <a href="scheme.html#grid-cells"><code>grid-cells</code></a>, <code>(rows-&gt;grid rows)</code>, <code>(grid-&gt;rows g)</code>. A cell can
+hold anything, and edges wrap round. When drawn, 0 and <code>#f</code> are clear, fractions up to 1 are
+shades of grey, and anything else is solid.
+</li>
+<li>Automata: <a href="scheme.html#evolve"><code>evolve</code></a> and <a href="scheme.html#iterate"><code>iterate</code></a>. See below.
+</li>
+<li>Drawing: see below.
+</li>
+<li><code>(clamp value low high)</code>, and everything in Guile, including its list library
+(SRFI-1) and pattern matching. <code>(display x)</code> prints to the terminal.
+</li>
+</ul>
+<p><strong>Automata, and anything else that goes step by step</strong></p>
+<p>Try <a href="examples.html#automata"><code>examples/automata.glider</code></a>, which makes all 256 of Wolfram's rules, Life and Langton's
+ant.</p>
+<ul>
+<li><code>(evolve world view rule)</code> is one generation. The world is a list, a vector or a grid.
+The view is a list of the cells that each one sees, as steps away from itself. The rule is
+given what's in them, in the same order, and says what the cell becomes.
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span>evolve '<span class=p>(</span>0 0 1 0 0<span class=p>)</span> '<span class=p>(</span>-1 1<span class=p>)</span>                 <span class=c>; each sees left and right</span>
+  <span class=p>(</span><b>lambda</b> <span class=p>(</span>left right<span class=p>)</span> <span class=p>(</span><b>if</b> <span class=p>(</span>= left right<span class=p>)</span> 0 1<span class=p>)))</span>
+<span class=c>; (0 1 0 1 0)</span></pre></div>
+</li>
+<li>In a grid the steps are <code>(across down)</code>. <a href="scheme.html#around"><code>around</code></a> is the cell itself and the eight around it.
+</li>
+<li>The edges wrap round. Add <code>#:edge 0</code> to have a 0 outside instead, or anything you like.
+</li>
+<li><code>(iterate step start n)</code> is a list: <code>start</code>, then what <code>step</code> makes of it, then what it makes
+of that, <code>n</code> times. It works on anything. <code>(rows-&gt;grid (iterate ...))</code> is a picture of the
+history of a row, and <code>(last (iterate ...))</code> is just the end.
+</li>
+<li>A rule that names its neighbours, <code>(lambda (me a b c d e f g h) ...)</code>, runs about twice as
+fast as <code>(lambda (me . others) (apply + others))</code>.
+</li>
+</ul>
+<p><strong>Drawing</strong></p>
+<p>In the style of Processing, phosphor and luaplot. Try <a href="examples.html#drawing"><code>examples/drawing.glider</code></a>.</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span>draw 300 300
+  <span class=p>(</span><b>lambda</b> <span class=p>(</span>w h<span class=p>)</span>
+    <span class=p>(</span>translate <span class=p>(</span>/ w 2<span class=p>)</span> <span class=p>(</span>/ h 2<span class=p>))</span>
+    <span class=p>(</span>rotate <span class=p>(</span>deg 45<span class=p>))</span>
+    <span class=p>(</span>fill <span class=p>(</span>hsv 0.6 0.5 1<span class=p>))</span>
+    <span class=p>(</span>rect -50 -50 100 100<span class=p>)))</span></pre></div>
+<p>A drawing is a value like any other. In a notebook it appears under the cell, and it can
+go down a wire: a <a href="boxes.html#view"><code>view</code></a> shows it, or another box can <a href="scheme.html#stamp"><code>stamp</code></a> it into a drawing of its own
+(see <code>library/kaleidoscope.scm</code>). The size is 200 by 200 if you leave it out. <code>(face ...)</code>
+in a Scheme box uses the same commands, without the <a href="scheme.html#draw"><code>draw</code></a>.</p>
+<ul>
+<li>Moving about: <a href="scheme.html#push"><code>push</code></a>, <a href="scheme.html#pop"><code>pop</code></a>, <a href="scheme.html#translate"><code>translate</code></a>, <a href="scheme.html#rotate"><code>rotate</code></a>, <a href="boxes.html#scale"><code>scale</code></a>, <a href="scheme.html#reset-matrix"><code>reset-matrix</code></a>. <a href="scheme.html#push"><code>push</code></a>
+remembers the colours and line thickness as well.
+</li>
+<li>Shapes: <a href="scheme.html#point"><code>point</code></a>, <a href="scheme.html#line"><code>line</code></a>, <a href="scheme.html#rect"><code>rect</code></a>, <a href="scheme.html#rounded-rect"><code>rounded-rect</code></a>, <a href="scheme.html#circle"><code>circle</code></a>, <a href="scheme.html#ellipse"><code>ellipse</code></a>, <a href="scheme.html#arc"><code>arc</code></a>,
+<a href="scheme.html#polyline"><code>polyline</code></a>, <a href="scheme.html#polygon"><code>polygon</code></a>, <a href="scheme.html#regular-polygon"><code>regular-polygon</code></a>, <a href="scheme.html#bezier"><code>bezier</code></a>, <a href="scheme.html#quad-bezier"><code>quad-bezier</code></a>, <a href="boxes.html#curve"><code>curve</code></a>, and
+<a href="scheme.html#begin-shape"><code>begin-shape</code></a>, <a href="scheme.html#vertex"><code>vertex</code></a>, <a href="scheme.html#end-shape"><code>end-shape</code></a>. Anywhere that takes x and y also takes a point,
+such as <code>'(10 20)</code>.
+</li>
+<li>Also: <code>(text &quot;hi&quot; x y [size])</code>, <a href="scheme.html#text-size"><code>text-size</code></a>, <a href="scheme.html#text-align"><code>text-align</code></a>, <code>(draw-grid g x y w h)</code>,
+<code>(stamp drawing [x y])</code>.
+</li>
+<li>Colours: <a href="scheme.html#fill"><code>fill</code></a>, <a href="scheme.html#no-fill"><code>no-fill</code></a>, <a href="scheme.html#stroke"><code>stroke</code></a>, <a href="scheme.html#no-stroke"><code>no-stroke</code></a>, <a href="scheme.html#stroke-weight"><code>stroke-weight</code></a>, <a href="scheme.html#background"><code>background</code></a>. A
+colour is <a href="scheme.html#ink"><code>ink</code></a>, <a href="scheme.html#grey"><code>grey</code></a> or <a href="scheme.html#paper"><code>paper</code></a>, which follow dark mode, or <code>(rgb r g b [a])</code> or
+<code>(hsv h s v [a])</code>, with every part from 0 to 1.
+</li>
+<li>Helpers: <a href="scheme.html#lerp"><code>lerp</code></a>, <a href="scheme.html#remap"><code>remap</code></a>, <a href="scheme.html#dist"><code>dist</code></a>, <a href="scheme.html#clamp"><code>clamp</code></a>, <a href="scheme.html#pi"><code>pi</code></a>, <a href="scheme.html#tau"><code>tau</code></a>.
+</li>
+<li><strong>Smooth randomness</strong>: <code>(noise x y)</code> or <code>(noise x y z)</code> is between 0 and 1, and nearby
+points get similar values. Move in small steps, such as <code>(noise (* 0.02 x) (* 0.02 y))</code>.
+It never changes from one run to the next. Try <a href="examples.html#flow"><code>examples/flow.glider</code></a>, which turns it into
+a wind. (For the hiss, see <a href="scheme.html#noise~"><code>noise~</code></a>.)
+</li>
+<li><strong>Saving as SVG</strong>: right-click a box that's showing or sending a drawing, or click a
+drawing in a notebook to inspect it. Files go in <code>drawings/</code> unless you type somewhere
+else. Or in Scheme: <code>(save-svg drawing &quot;flower.svg&quot;)</code>. Curves are saved as real curves.
+Ink is always dark in a file, even in dark mode, and the background is clear unless you
+use <a href="scheme.html#background"><code>background</code></a>.
+</li>
+<li><strong>Angles are in radians</strong>, as in Processing, phosphor and Scheme's own <a href="scheme.html#sin"><code>sin</code></a>. luaplot's
+are in degrees: use <code>(rotate (deg 45))</code>.
+</li>
+</ul>
+<p><strong>Good to know</strong></p>
+<ul>
+<li>Library files used to have <code>(box ...)</code> round everything. Those still work.
+</li>
+<li>Whole numbers arrive as exact integers, so <code>(vector-ref v n)</code> just works.
+</li>
+<li>A box that runs for more than a second is stopped, and stays stopped until you save
+the file or choose &quot;restart&quot;.
+</li>
+<li>Port names are saved in the files, so reordering ports is safe, but renaming one
+drops its wires.
+</li>
+<li>Scheme boxes are ordinary programs and can do anything you can. Only put <code>.scm</code> files
+you trust in <code>library/</code>. Opening a document only runs boxes that are in there. Scheme in
+its notebooks waits until you press Run.
+</li>
+</ul>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="sound.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Sound</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

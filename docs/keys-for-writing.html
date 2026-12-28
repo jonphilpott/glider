@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Keys for writing - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html" aria-current=page>Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>keys-for-writing</i></div>
+<h1>Keys for writing</h1>
+<p>A useful few of Emacs's keys work in notebook cells, in library code and in the listener.</p>
+<p><strong>Moving</strong></p>
+<ul>
+<li><strong>Ctrl+F</strong>, <strong>Ctrl+B</strong>: forward or back a letter. <strong>Alt+F</strong>, <strong>Alt+B</strong>: a word.
+</li>
+<li><strong>Ctrl+N</strong>, <strong>Ctrl+P</strong>: next or previous line, and on into the next cell. In the listener,
+later or earlier lines.
+</li>
+<li><strong>Ctrl+A</strong>, <strong>Ctrl+E</strong>: the start or end of the line.
+</li>
+<li><strong>Alt+&lt;</strong>, <strong>Alt+&gt;</strong>: the start or end of the cell.
+</li>
+<li><strong>Ctrl+Alt+F</strong>, <strong>Ctrl+Alt+B</strong>: over a whole expression, such as everything from a bracket
+to its partner. In a text cell, these go by words.
+</li>
+</ul>
+<p><strong>Cutting and putting back</strong></p>
+<ul>
+<li><strong>Ctrl+D</strong>: delete a letter. This isn't kept, but everything below is.
+</li>
+<li><strong>Ctrl+K</strong>: cut to the end of the line, or if you're there already, join the next one on.
+</li>
+<li><strong>Alt+D</strong>, <strong>Alt+Backspace</strong>: cut the next or previous word.
+</li>
+<li><strong>Ctrl+Alt+K</strong>: cut the next expression.
+</li>
+<li><strong>Ctrl+Y</strong>: put back what you last cut or copied, here or in any other program.
+</li>
+<li><strong>Alt+Y</strong>, straight after Ctrl+Y: swap it for the one before, and so on.
+</li>
+<li>Several cuts in a row are put back as one piece.
+</li>
+</ul>
+<p><strong>Selecting</strong></p>
+<ul>
+<li><strong>Ctrl+Space</strong>: from here on, moving selects. <strong>Ctrl+G</strong>: never mind.
+</li>
+<li><strong>Ctrl+Alt+Space</strong>: select the next expression. Press it again for one more.
+</li>
+<li><strong>Ctrl+W</strong>, <strong>Alt+W</strong>: cut or copy what's selected. As in most programs, typing replaces it.
+</li>
+</ul>
+<p><strong>Ctrl+/</strong> is undo, as is Ctrl+Z. Redo is Ctrl+Shift+Z.</p>
+<p>While you're writing, Ctrl+A, Ctrl+N, Ctrl+D and Ctrl+Y do the above. Press Escape, and they're
+back to choosing every box, starting a new document, going dark, and redo.</p>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="writing-a-box-in-scheme.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Writing a box in Scheme</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

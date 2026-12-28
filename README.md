@@ -24,9 +24,14 @@ the canvas.
     ./glider examples/garden.glider   # the columns of Life become overtones
     ./glider examples/attractor.glider # a strange attractor, drawn one dot at a time
     ./glider examples/flow.glider     # leaves in the wind: a flow field made from noise
+    ./glider examples/island.glider   # five notebooks make one world: land, weather, life, a map and a song
     ./glider examples/trace.glider    # follow values down the wires, one step at a time
-    ./glider examples/demo.glider
+    ./glider examples/data.glider     # draw a line and soften it, or collect a trail of values
+    ./glider examples/drone.glider    # a whole instrument on one page, with nothing but sliders
+    ./glider examples/listener.glider # change a patch by typing, from the listener panel
+    ./glider examples/demo.glider     # a few small patches to begin with
     make test
+    make docs                         # write these pages as HTML: open docs/index.html
 
 Run it from this folder, as paths are relative to where you start it.
 
@@ -534,8 +539,8 @@ them can't be made, none are.
 - Or ask in Scheme: `(help)`, `(describe 'life)`, `(describe 'life-1)`, `(describe 'emit)`,
   `(apropos "grid")`, `(source 'life)`.
 
-Your own boxes join in if you describe them, as below. Guile's own functions are covered too.
-The guides in the Help window are chapters of this file.
+Your own boxes join in if you describe them: see "Writing a box in Scheme". Guile's own functions are covered too.
+The guides in the Help window, and in the HTML docs, are chapters of `README.md`.
 
 ## Writing a box in Scheme
 

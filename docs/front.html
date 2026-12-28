@@ -1,0 +1,55 @@
+<!-- The front page, without its top bar. docs/make.cpp turns it into index.html. -->
+<div class=hero>
+<h1>Think by making things</h1>
+<p>Glider is an endless canvas of boxes: pages of notes and live Scheme, controls, pictures and sounds, with wires between them. Any page can become a box, and everything is made without leaving the canvas.</p>
+<a class=pill href=start.html>First steps</a>
+</div>
+<div class=canvas>
+<svg class=wires aria-hidden=true></svg>
+
+<div class=box id=clock>
+<div class=title>clock</div>
+<label><input type=number id=seconds value=0.12 min=0.03 max=5 step=0.01> seconds</label><br>
+<label class=tick><input type=checkbox id=running checked>running</label>
+<div class="ports out"><span class=port></span></div>
+</div>
+
+<div class=box id=tuning>
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>tuning</i></div>
+<h2>Tune an automaton</h2>
+<pre><span class=p>(</span><b>define</b> born <span class=p>(</span>slider 1 8 3 1<span class=p>))</span></pre>
+<div class=slide><input type=range name=born min=1 max=8 value=3 aria-label=born><span>3</span></div>
+<pre><span class=p>(</span><b>define</b> fewest <span class=p>(</span>slider 0 8 2 1<span class=p>))</span></pre>
+<div class=slide><input type=range name=fewest min=0 max=8 value=2 aria-label=fewest><span>2</span></div>
+<pre><span class=p>(</span><b>define</b> most <span class=p>(</span>slider 0 8 3 1<span class=p>))</span></pre>
+<div class=slide><input type=range name=most min=0 max=8 value=3 aria-label=most><span>3</span></div>
+<div class="ports out"><span class=port></span></div>
+</div>
+
+<div class=box id=life>
+<div class="ports in"><span class=port></span><span class=port></span></div>
+<div class=title>life</div>
+<div class=knob><span>40</span><span>size</span></div>
+<div class="ports out"><span class=port></span></div>
+</div>
+
+<div class=box id=view>
+<div class="ports in"><span class=port></span></div>
+<div class=title>view</div>
+<canvas width=280 height=280 role=img aria-label="Conway's Game of Life, running"></canvas>
+</div>
+
+<div class=box id=hint style="background: var(--yellow); width: 250px">
+<div class=title>note</div>
+<p>This is an imitation, but it works. Drag the boxes, move the sliders, and draw in the view.</p>
+<p>The real one is <a href="examples.html#notebook">examples/notebook</a>.</p>
+</div>
+</div>
+
+<div class=doors>
+<a class="box door" href=start.html style="background: var(--blue)"><h2>First steps</h2><p>From one tone to a box of your own, in four small patches.</p></a>
+<a class="box door" href=examples.html><h2>Examples</h2><p>An island, a garden of overtones, a strange attractor, and more to take apart.</p></a>
+<a class="box door" href=boxes.html><h2>Boxes</h2><p>Every kind of box, with its ports and settings.</p></a>
+<a class="box door" href=scheme.html><h2>Scheme</h2><p>Grids, drawing, sound and everything else you can call.</p></a>
+</div>

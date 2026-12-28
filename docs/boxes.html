@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Boxes - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html" aria-current=page>Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html" aria-current=page>Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>boxes</i></div>
+<h1>Boxes</h1>
+<div class=jump><a class=pill href="#shelf-control">control</a>
+<a class=pill href="#shelf-time">time</a>
+<a class=pill href="#shelf-values">values</a>
+<a class=pill href="#shelf-pages">pages</a>
+<a class=pill href="#shelf-groups">groups</a>
+<a class=pill href="#shelf-sound-sources">sound: sources</a>
+<a class=pill href="#shelf-data">data</a>
+<a class=pill href="#shelf-sound-effects">sound: effects</a>
+<a class=pill href="#shelf-sound-mixing-and-sums">sound: mixing and sums</a>
+<a class=pill href="#shelf-sound-listening">sound: listening</a>
+<a class=pill href="#shelf-sound-samples">sound: samples</a>
+<a class=pill href="#shelf-library">library</a>
+</div>
+<p>Every kind of box, as it looks when you add it. Inputs are along the top and outputs along the bottom. A grey ring marks an input that is only stored: a value arriving there doesn't run the box.</p>
+<h2 id="shelf-control">control</h2>
+<section class="entry kind" id="button">
+<div class="box model"><div class="ports in"><span class="port" title="in: press the button"></span></div><div class=title><a href="#button">button</a></div><div class="ports out"><span class="port" title="bang: one for every press"></span></div></div>
+<div class=words><p>Sends a bang when you press it, or when anything arrives.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>bang</small></dt><dd>press the button</dd>
+<dt class=group>out</dt><dt>bang<small>bang</small></dt><dd>one for every press</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="number">
+<div class="box model"><div class="ports in"><span class="port" title="set: a number replaces this one; anything else sends it again"></span></div><div class=title><a href="#number">number</a></div><div class=knob><span>0</span><span>value</span></div><div class="ports out"><span class="port" title="value: the number, whenever it changes"></span></div></div>
+<div class=words><p>A number you can drag, or double-click to type.</p>
+<dl class=plugs><dt class=group>in</dt><dt>set<small>any</small></dt><dd>a number replaces this one; anything else sends it again</dd>
+<dt class=group>out</dt><dt>value<small>number</small></dt><dd>the number, whenever it changes</dd>
+<dt class=group>settings</dt><dt>value</dt><dd>the number</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="toggle">
+<div class="box model"><div class="ports in"><span class="port" title="set: a number switches it on, or off if it's 0; a bang flips it"></span></div><div class=title><a href="#toggle">toggle</a></div><div class=knob><span>0</span><span>on</span></div><div class="ports out"><span class="port" title="on: 1 or 0"></span></div></div>
+<div class=words><p>A switch. Sends 1 when it goes on and 0 when it goes off.</p>
+<dl class=plugs><dt class=group>in</dt><dt>set<small>any</small></dt><dd>a number switches it on, or off if it's 0; a bang flips it</dd>
+<dt class=group>out</dt><dt>on<small>number</small></dt><dd>1 or 0</dd>
+<dt class=group>settings</dt><dt>on</dt><dd>1 for on, 0 for off</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="slider">
+<div class="box model"><div class="ports in"><span class="port" title="set: a number moves it there; anything else sends the value again"></span></div><div class=title><a href="#slider">slider</a></div><div class=knob><span>0.5</span><span>value</span></div><div class=knob><span>0</span><span>low</span></div><div class=knob><span>1</span><span>high</span></div><div class=knob><span>0</span><span>step</span></div><div class="ports out"><span class="port" title="value: from low to high"></span></div></div>
+<div class=words><p>A slider. Drag it to send a number. Its two ends can be changed underneath.</p>
+<dl class=plugs><dt class=group>in</dt><dt>set<small>any</small></dt><dd>a number moves it there; anything else sends the value again</dd>
+<dt class=group>out</dt><dt>value<small>number</small></dt><dd>from low to high</dd>
+<dt class=group>settings</dt><dt>value</dt><dd>where it is now</dd>
+<dt>low</dt><dd>the number at one end</dd>
+<dt>high</dt><dd>the number at the other end</dd>
+<dt>step</dt><dd>move in steps of this size, or 0 to move smoothly</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="knob">
+<div class="box model"><div class="ports in"><span class="port" title="set: a number moves it there; anything else sends the value again"></span></div><div class=title><a href="#knob">knob</a></div><div class=knob><span>0.5</span><span>value</span></div><div class=knob><span>0</span><span>low</span></div><div class=knob><span>1</span><span>high</span></div><div class=knob><span>0</span><span>step</span></div><div class="ports out"><span class="port" title="value: from low to high"></span></div></div>
+<div class=words><p>A knob. Drag it up and down to send a number, or hold Shift for fine changes.</p>
+<dl class=plugs><dt class=group>in</dt><dt>set<small>any</small></dt><dd>a number moves it there; anything else sends the value again</dd>
+<dt class=group>out</dt><dt>value<small>number</small></dt><dd>from low to high</dd>
+<dt class=group>settings</dt><dt>value</dt><dd>where it is now</dd>
+<dt>low</dt><dd>the number at one end</dd>
+<dt>high</dt><dd>the number at the other end</dd>
+<dt>step</dt><dd>move in steps of this size, or 0 to move smoothly</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="pad">
+<div class="box model"><div class="ports in"><span class="port" title="x: move it across"></span><span class="port" title="y: move it up or down"></span></div><div class=title><a href="#pad">pad</a></div><div class=knob><span>0.5</span><span>x</span></div><div class=knob><span>0.5</span><span>y</span></div><div class=knob><span>0</span><span>left</span></div><div class=knob><span>1</span><span>right</span></div><div class=knob><span>0</span><span>bottom</span></div><div class=knob><span>1</span><span>top</span></div><div class="ports out"><span class="port" title="x: how far across"></span><span class="port" title="y: how far up"></span></div></div>
+<div class=words><p>Two sliders in one: drag about inside the square. Right-click it to set the ranges.</p>
+<dl class=plugs><dt class=group>in</dt><dt>x<small>number</small></dt><dd>move it across</dd>
+<dt>y<small>number</small></dt><dd>move it up or down</dd>
+<dt class=group>out</dt><dt>x<small>number</small></dt><dd>how far across</dd>
+<dt>y<small>number</small></dt><dd>how far up</dd>
+<dt class=group>settings</dt><dt>x</dt><dd>how far across it is</dd>
+<dt>y</dt><dd>how far up it is</dd>
+<dt>left</dt><dd>x at the left edge</dd>
+<dt>right</dt><dd>x at the right edge</dd>
+<dt>bottom</dt><dd>y at the bottom</dd>
+<dt>top</dt><dd>y at the top</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="menu">
+<div class="box model"><div class="ports in"><span class="port" title="set: a number picks by position, counting from 0; text picks by name; a bang sends it again"></span></div><div class=title><a href="#menu">menu</a></div><div class=knob><span>0</span><span>position</span></div><div class="ports out"><span class="port" title="choice: what's chosen, as a number if it looks like one, or else as text"></span><span class="port" title="position: where it is in the list, counting from 0"></span></div></div>
+<div class=words><p>A menu of things to send. Right-click it to say what they are.</p>
+<dl class=plugs><dt class=group>in</dt><dt>set<small>any</small></dt><dd>a number picks by position, counting from 0; text picks by name; a bang sends it again</dd>
+<dt class=group>out</dt><dt>choice<small>any</small></dt><dd>what's chosen, as a number if it looks like one, or else as text</dd>
+<dt>position<small>number</small></dt><dd>where it is in the list, counting from 0</dd>
+<dt class=group>settings</dt><dt>position</dt><dd>which is chosen, counting from 0</dd>
+<dt>options</dt><dd>what to choose from, with commas in between</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="keyboard">
+<div class="box model"><div class=title><a href="#keyboard">keyboard</a></div><div class=knob><span>48</span><span>first</span></div><div class=knob><span>2</span><span>octaves</span></div><div class="ports out"><span class="port" title="note: the MIDI note of each key pressed: 60 is middle C"></span><span class="port" title="gate: 1 when a key goes down, and 0 when it's let go"></span></div></div>
+<div class=words><p>Piano keys. Send the note through mtof to a sound's freq, and the gate to an envelope.</p>
+<dl class=plugs><dt class=group>out</dt><dt>note<small>number</small></dt><dd>the MIDI note of each key pressed: 60 is middle C</dd>
+<dt>gate<small>number</small></dt><dd>1 when a key goes down, and 0 when it's let go</dd>
+<dt class=group>settings</dt><dt>first</dt><dd>the lowest note, which is rounded down to a C</dd>
+<dt>octaves</dt><dd>how many, from 1 to 6</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-time">time</h2>
+<section class="entry kind" id="clock">
+<div class="box model"><div class=title><a href="#clock">clock</a></div><div class=knob><span>0.5</span><span>seconds</span></div><div class=knob><span>1</span><span>running</span></div><div class="ports out"><span class="port" title="bang: one per tick"></span></div></div>
+<div class=words><p>Sends a bang at regular intervals, with exact timing.</p>
+<dl class=plugs><dt class=group>out</dt><dt>bang<small>bang</small></dt><dd>one per tick</dd>
+<dt class=group>settings</dt><dt>seconds</dt><dd>the time between ticks</dd>
+<dt>running</dt><dd>1 to run, 0 to stop</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="counter">
+<div class="box model"><div class="ports in"><span class="port" title="count: add one"></span><span class="port" title="reset: back to 0"></span></div><div class=title><a href="#counter">counter</a></div><div class="ports out"><span class="port" title="n: the count so far"></span></div></div>
+<div class=words><p>Counts how many things have arrived.</p>
+<dl class=plugs><dt class=group>in</dt><dt>count<small>bang</small></dt><dd>add one</dd>
+<dt>reset<small>bang</small></dt><dd>back to 0</dd>
+<dt class=group>out</dt><dt>n<small>number</small></dt><dd>the count so far</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-values">values</h2>
+<section class="entry kind" id="add">
+<div class="box model"><div class="ports in"><span class="port" title="a: the first number"></span><span class="port" title="b: the second number"></span></div><div class=title><a href="#add">add</a></div><div class="ports out"><span class="port" title="sum: a + b"></span></div></div>
+<div class=words><p>Adds two numbers.</p>
+<dl class=plugs><dt class=group>in</dt><dt>a<small>number</small></dt><dd>the first number</dd>
+<dt>b<small>number</small></dt><dd>the second number</dd>
+<dt class=group>out</dt><dt>sum<small>number</small></dt><dd>a + b</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="mtof">
+<div class="box model"><div class="ports in"><span class="port" title="note: 60 is middle C, and each semitone is 1. Fractions are fine"></span></div><div class=title><a href="#mtof">mtof</a></div><div class="ports out"><span class="port" title="hz: its pitch: 69 is 440 Hz"></span></div></div>
+<div class=words><p>Turns a MIDI note number into a pitch in Hz.</p>
+<dl class=plugs><dt class=group>in</dt><dt>note<small>number</small></dt><dd>60 is middle C, and each semitone is 1. Fractions are fine</dd>
+<dt class=group>out</dt><dt>hz<small>number</small></dt><dd>its pitch: 69 is 440 Hz</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="noise">
+<div class="box model"><div class="ports in"><span class="port" title="go: make a new grid"></span></div><div class=title><a href="#noise">noise</a></div><div class=knob><span>16</span><span>size</span></div><div class=knob><span>0.4</span><span>density</span></div><div class="ports out"><span class="port" title="grid: the cells, each 0 or 1"></span></div></div>
+<div class=words><p>Makes a square grid of random cells.</p>
+<dl class=plugs><dt class=group>in</dt><dt>go<small>bang</small></dt><dd>make a new grid</dd>
+<dt class=group>out</dt><dt>grid<small>grid</small></dt><dd>the cells, each 0 or 1</dd>
+<dt class=group>settings</dt><dt>size</dt><dd>cells along each side, up to 128</dd>
+<dt>density</dt><dd>the share of cells that are alive, 0 to 1</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="view">
+<div class="box model"><div class="ports in"><span class="port" title="show: anything at all"></span></div><div class=title><a href="#view">view</a></div><div class=knob><span>274</span><span>width</span></div><div class=knob><span>0</span><span>height</span></div></div>
+<div class=words><p>Shows whatever arrives.</p>
+<dl class=plugs><dt class=group>in</dt><dt>show<small>any</small></dt><dd>anything at all</dd>
+<dt class=group>settings</dt><dt>width</dt><dd>how wide it can be on the canvas</dd>
+<dt>height</dt><dd>how tall it is, or 0 to suit what it's showing</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-pages">pages</h2>
+<section class="entry kind" id="region">
+<div class="box model"><div class=title><a href="#region">region</a></div><div class=knob><span>440</span><span>width</span></div><div class=knob><span>320</span><span>height</span></div><div class=knob><span>blue</span><span>colour</span></div></div>
+<div class=words><p>A named area behind boxes. Drag its lower right corner to resize.</p>
+<dl class=plugs><dt class=group>settings</dt><dt>width</dt><dd>width</dd>
+<dt>height</dt><dd>height</dd>
+<dt>colour</dt><dd>paper</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="notebook">
+<div class="box model"><div class="ports in"><span class="port" title="in: the value `in` stands for; also runs the live cells"></span></div><div class=title><a href="#notebook">notebook</a></div><div class=knob><span></span><span>cells</span></div><div class=knob><span>300</span><span>width</span></div><div class=knob><span>0</span><span>height</span></div><div class=knob><span>white</span><span>colour</span></div><div class=knob><span>page</span><span>shows</span></div><div class=knob><span></span><span>ports</span></div><div class="ports out"><span class="port" title="out: the result of each cell as it runs, or whatever (emit out value) sends"></span></div></div>
+<div class=words><p>A page of notes and Scheme. Double-click its title to open it fully. Shift+Enter runs a cell.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>any</small></dt><dd>the value <code>in</code> stands for; also runs the live cells</dd>
+<dt class=group>out</dt><dt>out<small>any</small></dt><dd>the result of each cell as it runs, or whatever (emit out value) sends</dd>
+<dt class=group>settings</dt><dt>cells</dt><dd>everything on the page</dd>
+<dt>width</dt><dd>how wide it is on the canvas</dd>
+<dt>height</dt><dd>how tall it is on the canvas, or 0 to suit what's on the page</dd>
+<dt>colour</dt><dd>the paper: white, yellow, green, pink or blue</dd>
+<dt>shows</dt><dd>what's on the canvas: the whole page, or folded, which leaves its controls and face</dd>
+<dt>ports</dt><dd>the ports that it declares</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="note">
+<div class="box model"><div class=title><a href="#note">note</a></div><div class=knob><span>((text &quot;&quot;))</span><span>cells</span></div><div class=knob><span>220</span><span>width</span></div><div class=knob><span>0</span><span>height</span></div><div class=knob><span>white</span><span>colour</span></div><div class=knob><span>page</span><span>shows</span></div><div class=knob><span></span><span>ports</span></div></div>
+<div class=words><p>A sticky note. Click it to write; it understands Markdown.</p>
+<dl class=plugs><dt class=group>settings</dt><dt>cells</dt><dd>everything on the page</dd>
+<dt>width</dt><dd>how wide it is on the canvas</dd>
+<dt>height</dt><dd>how tall it is on the canvas, or 0 to suit what's on the page</dd>
+<dt>colour</dt><dd>the paper: white, yellow, green, pink or blue</dd>
+<dt>shows</dt><dd>what's on the canvas: the whole page, or folded, which leaves its controls and face</dd>
+<dt>ports</dt><dd>the ports that it declares</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-groups">groups</h2>
+<section class="entry kind" id="group">
+<div class="box model"><div class=title><a href="#group">group</a></div></div>
+<div class=words><p>A box made of boxes. Double-click its title to open it.</p>
+</div>
+</section>
+<section class="entry kind" id="in">
+<div class="box model"><div class=title><a href="#in">in</a></div><div class=knob><span>in</span><span>name</span></div><div class="ports out"><span class="port" title="from outside: whatever reaches the group box here"></span></div></div>
+<div class=words><p>Inside a group: makes an input on the group box.</p>
+<dl class=plugs><dt class=group>out</dt><dt>from outside<small>any</small></dt><dd>whatever reaches the group box here</dd>
+<dt class=group>settings</dt><dt>name</dt><dd>what to call the input</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="out">
+<div class="box model"><div class="ports in"><span class="port" title="to outside: sent out of the group box here"></span></div><div class=title><a href="#out">out</a></div><div class=knob><span>out</span><span>name</span></div></div>
+<div class=words><p>Inside a group: makes an output on the group box.</p>
+<dl class=plugs><dt class=group>in</dt><dt>to outside<small>any</small></dt><dd>sent out of the group box here</dd>
+<dt class=group>settings</dt><dt>name</dt><dd>what to call the output</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="param">
+<div class="box model"><div class=title><a href="#param">param</a></div><div class=knob><span>param</span><span>name</span></div><div class=knob><span>0</span><span>default</span></div><div class="ports out"><span class="port" title="value: the setting, whenever it changes"></span></div></div>
+<div class=words><p>Inside a group: makes a setting on the group box, so each copy can differ.</p>
+<dl class=plugs><dt class=group>out</dt><dt>value<small>any</small></dt><dd>the setting, whenever it changes</dd>
+<dt class=group>settings</dt><dt>name</dt><dd>what to call the setting</dd>
+<dt>default</dt><dd>its value until someone changes it</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-sound-sources">sound: sources</h2>
+<section class="entry kind" id="beep">
+<div class="box model"><div class="ports in"><span class="port" title="note: play this MIDI note: 60 is middle C"></span></div><div class=title><a href="#beep">beep</a></div><div class=knob><span>0.3</span><span>seconds</span></div><div class=knob><span>0.3</span><span>volume</span></div></div>
+<div class=words><p>Plays a plain beep, with nothing to set up. For proper sound, start with pluck or osc, and a speaker.</p>
+<dl class=plugs><dt class=group>in</dt><dt>note<small>number</small></dt><dd>play this MIDI note: 60 is middle C</dd>
+<dt class=group>settings</dt><dt>seconds</dt><dd>how long a note lasts</dd>
+<dt>volume</dt><dd>0 to 1</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="osc">
+<div class="box model"><div class="ports in"><span class="port" title="freq: how many times a second it repeats, in Hz. mtof turns note numbers into this"></span><span class="port" title="pulse: for square and slope: how lopsided it is. 0.5 is even"></span></div><div class=title><a href="#osc">osc</a></div><div class=knob><span>220</span><span>freq</span></div><div class=knob><span>0.5</span><span>pulse</span></div><div class=knob><span>sine</span><span>shape</span></div><div class="ports out"><span class="port" title="out: the tone, from -1 to 1"></span></div></div>
+<div class=words><p>An oscillator: a steady tone. Below about 20 Hz it's too slow to hear, but good for moving other things.</p>
+<dl class=plugs><dt class=group>in</dt><dt>freq<small>signal</small></dt><dd>how many times a second it repeats, in Hz. mtof turns note numbers into this</dd>
+<dt>pulse<small>signal</small></dt><dd>for square and slope: how lopsided it is. 0.5 is even</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the tone, from -1 to 1</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>how many times a second it repeats, in Hz. mtof turns note numbers into this</dd>
+<dt>pulse</dt><dd>for square and slope: how lopsided it is. 0.5 is even</dd>
+<dt>shape</dt><dd>sine is the purest, saw and square are bright, and dark is a softer square. noise and pink have no pitch</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="pluck">
+<div class="box model"><div class="ports in"><span class="port" title="freq: a number plucks a string at that pitch, in Hz. A bang plucks the last one again"></span><span class="port" title="decay: 0 to 1: how long it rings"></span><span class="port" title="bright: 0 to 1: from nylon to wire"></span></div><div class=title><a href="#pluck">pluck</a></div><div class=knob><span>0.7</span><span>decay</span></div><div class=knob><span>0.5</span><span>bright</span></div><div class="ports out"><span class="port" title="out: the sound"></span></div></div>
+<div class=words><p>Plucked strings. Up to eight can ring at once, so it can play chords.</p>
+<dl class=plugs><dt class=group>in</dt><dt>freq<small>signal</small></dt><dd>a number plucks a string at that pitch, in Hz. A bang plucks the last one again</dd>
+<dt>decay<small>signal</small></dt><dd>0 to 1: how long it rings</dd>
+<dt>bright<small>signal</small></dt><dd>0 to 1: from nylon to wire</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sound</dd>
+<dt class=group>settings</dt><dt>decay</dt><dd>0 to 1: how long it rings</dd>
+<dt>bright</dt><dd>0 to 1: from nylon to wire</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="kick">
+<div class="box model"><div class="ports in"><span class="port" title="hit: a bang hits it. A number from 0 to 1 says how hard"></span><span class="port" title="freq: its pitch in Hz, usually 40 to 60"></span></div><div class=title><a href="#kick">kick</a></div><div class=knob><span>50</span><span>freq</span></div><div class=knob><span>0.5</span><span>tone</span></div><div class=knob><span>0.5</span><span>decay</span></div><div class=knob><span>0.5</span><span>punch</span></div><div class="ports out"><span class="port" title="out: the sound"></span></div></div>
+<div class=words><p>A bass drum, like that of the Roland TR-808.</p>
+<dl class=plugs><dt class=group>in</dt><dt>hit<small>signal</small></dt><dd>a bang hits it. A number from 0 to 1 says how hard</dd>
+<dt>freq<small>signal</small></dt><dd>its pitch in Hz, usually 40 to 60</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sound</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>its pitch in Hz, usually 40 to 60</dd>
+<dt>tone</dt><dd>0 to 1: from dull to bright</dd>
+<dt>decay</dt><dd>0 to 1: how long it rings</dd>
+<dt>punch</dt><dd>0 to 1: how much the pitch jumps when it's hit</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="snare">
+<div class="box model"><div class="ports in"><span class="port" title="hit: a bang hits it. A number from 0 to 1 says how hard"></span><span class="port" title="freq: its pitch in Hz, usually 150 to 250"></span></div><div class=title><a href="#snare">snare</a></div><div class=knob><span>180</span><span>freq</span></div><div class=knob><span>0.5</span><span>tone</span></div><div class=knob><span>0.5</span><span>decay</span></div><div class=knob><span>0.6</span><span>snappy</span></div><div class="ports out"><span class="port" title="out: the sound"></span></div></div>
+<div class=words><p>A snare drum, like that of the Roland TR-808.</p>
+<dl class=plugs><dt class=group>in</dt><dt>hit<small>signal</small></dt><dd>a bang hits it. A number from 0 to 1 says how hard</dd>
+<dt>freq<small>signal</small></dt><dd>its pitch in Hz, usually 150 to 250</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sound</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>its pitch in Hz, usually 150 to 250</dd>
+<dt>tone</dt><dd>0 to 1: from dull to bright</dd>
+<dt>decay</dt><dd>0 to 1: how long it rings</dd>
+<dt>snappy</dt><dd>0 to 1: from all drum to all rattle</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="hihat">
+<div class="box model"><div class="ports in"><span class="port" title="hit: a bang hits it. A number from 0 to 1 says how hard"></span><span class="port" title="freq: its pitch in Hz: 400 or so"></span></div><div class=title><a href="#hihat">hihat</a></div><div class=knob><span>400</span><span>freq</span></div><div class=knob><span>0.6</span><span>tone</span></div><div class=knob><span>0.3</span><span>decay</span></div><div class=knob><span>0.2</span><span>noisy</span></div><div class="ports out"><span class="port" title="out: the sound"></span></div></div>
+<div class=words><p>A hi-hat, like that of the Roland TR-808.</p>
+<dl class=plugs><dt class=group>in</dt><dt>hit<small>signal</small></dt><dd>a bang hits it. A number from 0 to 1 says how hard</dd>
+<dt>freq<small>signal</small></dt><dd>its pitch in Hz: 400 or so</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sound</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>its pitch in Hz: 400 or so</dd>
+<dt>tone</dt><dd>0 to 1: from dull to bright</dd>
+<dt>decay</dt><dd>0 to 1: how long it rings</dd>
+<dt>noisy</dt><dd>0 to 1: from metal to hiss</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="chaos">
+<div class="box model"><div class="ports in"><span class="port" title="rate: very roughly, how many times a second it goes round. Try 0.01 for a slow drift"></span></div><div class=title><a href="#chaos">chaos</a></div><div class=knob><span>0.1</span><span>rate</span></div><div class="ports out"><span class="port" title="x: swings from side to side, unpredictably"></span><span class="port" title="y: much like x, but livelier"></span><span class="port" title="z: rises and falls each time round"></span></div></div>
+<div class=words><p>Three signals that wander for ever and never repeat, from about -1 to 1. Use them to move other things.</p>
+<dl class=plugs><dt class=group>in</dt><dt>rate<small>signal</small></dt><dd>very roughly, how many times a second it goes round. Try 0.01 for a slow drift</dd>
+<dt class=group>out</dt><dt>x<small>signal</small></dt><dd>swings from side to side, unpredictably</dd>
+<dt>y<small>signal</small></dt><dd>much like x, but livelier</dd>
+<dt>z<small>signal</small></dt><dd>rises and falls each time round</dd>
+<dt class=group>settings</dt><dt>rate</dt><dd>very roughly, how many times a second it goes round. Try 0.01 for a slow drift</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="envelope">
+<div class="box model"><div class="ports in"><span class="port" title="gate: above 0 starts a note, and 0 lets go. A bang is a quick tap. A signal works too: above 0.5 is on"></span></div><div class=title><a href="#envelope">envelope</a></div><div class=knob><span>0.005</span><span>attack</span></div><div class=knob><span>0.2</span><span>decay</span></div><div class=knob><span>0.5</span><span>sustain</span></div><div class=knob><span>0.3</span><span>release</span></div><div class="ports out"><span class="port" title="out: the level, from 0 to 1"></span></div></div>
+<div class=words><p>Rises and falls once for each note, from 0 to 1. Plug it into a gain to shape the loudness, or through a gain into a filter's cutoff.</p>
+<dl class=plugs><dt class=group>in</dt><dt>gate<small>signal</small></dt><dd>above 0 starts a note, and 0 lets go. A bang is a quick tap. A signal works too: above 0.5 is on</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the level, from 0 to 1</dd>
+<dt class=group>settings</dt><dt>attack</dt><dd>seconds to rise</dd>
+<dt>decay</dt><dd>seconds to fall back to the sustain level</dd>
+<dt>sustain</dt><dd>0 to 1: the level to stay at while the note is held</dd>
+<dt>release</dt><dd>seconds to die away after letting go</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="play">
+<div class="box model"><div class="ports in"><span class="port" title="sound: what to play. If it's only a little different from the last, it changes smoothly"></span><span class="port" title="freq: a number plays a note at this pitch, in Hz. The description can use it as pitch~"></span><span class="port" title="gate: above 0 holds a note, 0 lets go, and a bang is a quick tap. The description can use it as gate~"></span><span class="port" title="left: a sound from elsewhere, or its left side. The description can use it as in~: (reverb~ in~)"></span><span class="port" title="right: the right side, if there is one"></span></div><div class=title><a href="#play">play</a></div><div class="ports out"><span class="port" title="left: the left side"></span><span class="port" title="right: the right side"></span></div></div>
+<div class=words><p>Plays a sound described in Scheme, such as (filter~ (osc~ 110) 800). A notebook is a good place to write one.</p>
+<dl class=plugs><dt class=group>in</dt><dt>sound<small>any</small></dt><dd>what to play. If it's only a little different from the last, it changes smoothly</dd>
+<dt>freq<small>signal</small></dt><dd>a number plays a note at this pitch, in Hz. The description can use it as pitch~</dd>
+<dt>gate<small>signal</small></dt><dd>above 0 holds a note, 0 lets go, and a bang is a quick tap. The description can use it as gate~</dd>
+<dt>left<small>signal</small></dt><dd>a sound from elsewhere, or its left side. The description can use it as in~: (reverb~ in~)</dd>
+<dt>right<small>signal</small></dt><dd>the right side, if there is one</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>the left side</dd>
+<dt>right<small>signal</small></dt><dd>the right side</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="dust">
+<div class="box model"><div class="ports in"><span class="port" title="density: average clicks per second"></span></div><div class=title><a href="#dust">dust</a></div><div class=knob><span>8</span><span>density</span></div><div class="ports out"><span class="port" title="out: brief impulses of random height, 0 to 1"></span></div></div>
+<div class=words><p>Random clicks, from a few drops of rain to a hiss. Try feeding a resonator.</p>
+<dl class=plugs><dt class=group>in</dt><dt>density<small>signal</small></dt><dd>average clicks per second</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>brief impulses of random height, 0 to 1</dd>
+<dt class=group>settings</dt><dt>density</dt><dd>average clicks per second</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="particle">
+<div class="box model"><div class="ports in"><span class="port" title="freq: centre pitch in Hz"></span><span class="port" title="density: average pings per second"></span><span class="port" title="spread: semitones either side of the centre pitch"></span><span class="port" title="q: how long each ping rings. 1 gives short clicks"></span></div><div class=title><a href="#particle">particle</a></div><div class=knob><span>880</span><span>freq</span></div><div class=knob><span>12</span><span>density</span></div><div class=knob><span>12</span><span>spread</span></div><div class=knob><span>100</span><span>q</span></div><div class="ports out"><span class="port" title="out: the pings"></span></div></div>
+<div class=words><p>Random pings scattered around a pitch, from single drops to a shimmering cloud.</p>
+<dl class=plugs><dt class=group>in</dt><dt>freq<small>signal</small></dt><dd>centre pitch in Hz</dd>
+<dt>density<small>signal</small></dt><dd>average pings per second</dd>
+<dt>spread<small>signal</small></dt><dd>semitones either side of the centre pitch</dd>
+<dt>q<small>signal</small></dt><dd>how long each ping rings. 1 gives short clicks</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the pings</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>centre pitch in Hz</dd>
+<dt>density</dt><dd>average pings per second</dd>
+<dt>spread</dt><dd>semitones either side of the centre pitch</dd>
+<dt>q</dt><dd>how long each ping rings. 1 gives short clicks</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="wander">
+<div class="box model"><div class="ports in"><span class="port" title="rate: new destinations per second"></span></div><div class=title><a href="#wander">wander</a></div><div class=knob><span>1</span><span>rate</span></div><div class="ports out"><span class="port" title="out: a smooth signal between -1 and 1"></span></div></div>
+<div class=words><p>Glides smoothly between random values. Try moving a filter or a pan.</p>
+<dl class=plugs><dt class=group>in</dt><dt>rate<small>signal</small></dt><dd>new destinations per second</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>a smooth signal between -1 and 1</dd>
+<dt class=group>settings</dt><dt>rate</dt><dd>new destinations per second</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="hold">
+<div class="box model"><div class="ports in"><span class="port" title="rate: new values per second. Turn it up for clocked noise"></span></div><div class=title><a href="#hold">hold</a></div><div class=knob><span>4</span><span>rate</span></div><div class="ports out"><span class="port" title="out: random steps between -1 and 1"></span></div></div>
+<div class=words><p>Chooses a random value at regular intervals and holds it until the next one.</p>
+<dl class=plugs><dt class=group>in</dt><dt>rate<small>signal</small></dt><dd>new values per second. Turn it up for clocked noise</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>random steps between -1 and 1</dd>
+<dt class=group>settings</dt><dt>rate</dt><dd>new values per second. Turn it up for clocked noise</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="slope">
+<div class="box model"><div class="ports in"><span class="port" title="gate: a bang restarts it. In ar mode send 1 to rise and hold, 0 to fall"></span><span class="port" title="rate: cycles per second, or 1 divided by the envelope length in seconds"></span><span class="port" title="rise: balance between rise and fall"></span><span class="port" title="shape: bends the curves"></span><span class="port" title="smooth: below halfway rounds corners, above folds the wave"></span></div><div class=title><a href="#slope">slope</a></div><div class=knob><span>1</span><span>rate</span></div><div class=knob><span>0.5</span><span>rise</span></div><div class=knob><span>0.5</span><span>shape</span></div><div class=knob><span>0.5</span><span>smooth</span></div><div class=knob><span>loop</span><span>mode</span></div><div class="ports out"><span class="port" title="out: the wave from -1 to 1, or the envelope from 0 to 1"></span><span class="port" title="peak: high when the rise has finished"></span><span class="port" title="end: high when the fall has finished"></span></div></div>
+<div class=words><p>A repeating rise and fall, an oscillator or a single envelope. The two gates can start other slopes.</p>
+<dl class=plugs><dt class=group>in</dt><dt>gate<small>signal</small></dt><dd>a bang restarts it. In ar mode send 1 to rise and hold, 0 to fall</dd>
+<dt>rate<small>signal</small></dt><dd>cycles per second, or 1 divided by the envelope length in seconds</dd>
+<dt>rise<small>signal</small></dt><dd>balance between rise and fall</dd>
+<dt>shape<small>signal</small></dt><dd>bends the curves</dd>
+<dt>smooth<small>signal</small></dt><dd>below halfway rounds corners, above folds the wave</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the wave from -1 to 1, or the envelope from 0 to 1</dd>
+<dt>peak<small>signal</small></dt><dd>high when the rise has finished</dd>
+<dt>end<small>signal</small></dt><dd>high when the fall has finished</dd>
+<dt class=group>settings</dt><dt>rate</dt><dd>cycles per second, or 1 divided by the envelope length in seconds</dd>
+<dt>rise</dt><dd>balance between rise and fall</dd>
+<dt>shape</dt><dd>bends the curves</dd>
+<dt>smooth</dt><dd>below halfway rounds corners, above folds the wave</dd>
+<dt>mode</dt><dd>loop or audio repeats, ad rises and falls once, ar holds until release</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="harmonic">
+<div class="box model"><div class="ports in"><span class="port" title="freq: fundamental in Hz"></span><span class="port" title="data: one weight per harmonic, starting with the fundamental"></span></div><div class=title><a href="#harmonic">harmonic</a></div><div class=knob><span>220</span><span>freq</span></div><div class="ports out"><span class="port" title="out: the sum of the harmonics"></span></div></div>
+<div class=words><p>Adds up to 32 harmonics of one pitch. Give it a list of their strengths.</p>
+<dl class=plugs><dt class=group>in</dt><dt>freq<small>signal</small></dt><dd>fundamental in Hz</dd>
+<dt>data<small>any</small></dt><dd>one weight per harmonic, starting with the fundamental</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sum of the harmonics</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>fundamental in Hz</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="wavetable">
+<div class="box model"><div class="ports in"><span class="port" title="freq: cycles per second"></span><span class="port" title="morph: from the first wave to the last"></span><span class="port" title="data: one cycle per channel, or a list of equal length lists"></span></div><div class=title><a href="#wavetable">wavetable</a></div><div class=knob><span>220</span><span>freq</span></div><div class=knob><span>0</span><span>morph</span></div><div class="ports out"><span class="port" title="out: the repeating wave"></span></div></div>
+<div class=words><p>Repeats a waveform. Send a list of samples or a bank of waves to blend between.</p>
+<dl class=plugs><dt class=group>in</dt><dt>freq<small>signal</small></dt><dd>cycles per second</dd>
+<dt>morph<small>signal</small></dt><dd>from the first wave to the last</dd>
+<dt>data<small>any</small></dt><dd>one cycle per channel, or a list of equal length lists</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the repeating wave</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>cycles per second</dd>
+<dt>morph</dt><dd>from the first wave to the last</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-data">data</h2>
+<section class="entry kind" id="history">
+<div class="box model"><div class="ports in"><span class="port" title="sample: append a number"></span><span class="port" title="clear: forget all samples before taking the next one"></span></div><div class=title><a href="#history">history</a></div><div class=knob><span>128</span><span>length</span></div><div class="ports out"><span class="port" title="values: oldest first"></span></div></div>
+<div class=words><p>Collects recent numbers in order. Connect the list to a plot.</p>
+<dl class=plugs><dt class=group>in</dt><dt>sample<small>number</small></dt><dd>append a number</dd>
+<dt>clear<small>bang</small></dt><dd>forget all samples before taking the next one</dd>
+<dt class=group>out</dt><dt>values<small>list</small></dt><dd>oldest first</dd>
+<dt class=group>settings</dt><dt>length</dt><dd>how many values to keep, from 1 to 16384</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="plot">
+<div class="box model"><div class="ports in"><span class="port" title="values: a sequence of finite numbers"></span></div><div class=title><a href="#plot">plot</a></div><div class=knob><span>270</span><span>width</span></div><div class=knob><span>120</span><span>height</span></div></div>
+<div class=words><p>Plots a list of numbers. Hover for the index and value.</p>
+<dl class=plugs><dt class=group>in</dt><dt>values<small>list</small></dt><dd>a sequence of finite numbers</dd>
+<dt class=group>settings</dt><dt>width</dt><dd>plot width</dd>
+<dt>height</dt><dd>plot height</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="curve">
+<div class="box model"><div class="ports in"><span class="port" title="send: send the curve again"></span></div><div class=title><a href="#curve">curve</a></div><div class=knob><span>270</span><span>width</span></div><div class=knob><span>120</span><span>height</span></div><div class=knob><span></span><span>points</span></div><div class="ports out"><span class="port" title="values: samples from left to right"></span></div></div>
+<div class=words><p>Draw a curve from -1 to 1. Its points are saved with the document.</p>
+<dl class=plugs><dt class=group>in</dt><dt>send<small>bang</small></dt><dd>send the curve again</dd>
+<dt class=group>out</dt><dt>values<small>list</small></dt><dd>samples from left to right</dd>
+<dt class=group>settings</dt><dt>width</dt><dd>plot width</dd>
+<dt>height</dt><dd>plot height</dd>
+<dt>points</dt><dd>space-separated values, up to 4096 points</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-sound-effects">sound: effects</h2>
+<section class="entry kind" id="filter">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound"></span><span class="port" title="cutoff: where it starts to take effect, in Hz. A signal here is added on"></span><span class="port" title="resonance: 0 to 1: how much to emphasise what's near the cutoff"></span></div><div class=title><a href="#filter">filter</a></div><div class=knob><span>1000</span><span>cutoff</span></div><div class=knob><span>0.2</span><span>resonance</span></div><div class=knob><span>low</span><span>kind</span></div><div class="ports out"><span class="port" title="out: what's left"></span></div></div>
+<div class=words><p>Takes away part of a sound: what's above the cutoff, below it, or all but what's near it.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound</dd>
+<dt>cutoff<small>signal</small></dt><dd>where it starts to take effect, in Hz. A signal here is added on</dd>
+<dt>resonance<small>signal</small></dt><dd>0 to 1: how much to emphasise what's near the cutoff</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>what's left</dd>
+<dt class=group>settings</dt><dt>cutoff</dt><dd>where it starts to take effect, in Hz. A signal here is added on</dd>
+<dt>resonance</dt><dd>0 to 1: how much to emphasise what's near the cutoff</dd>
+<dt>kind</dt><dd>low, high or band says which part to keep. moog and ms-20 are low too, modelled on those two synthesizers</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="clip">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound"></span><span class="port" title="drive: how much to turn it up first"></span></div><div class=title><a href="#clip">clip</a></div><div class=knob><span>1</span><span>drive</span></div><div class="ports out"><span class="port" title="out: the result, never beyond -1 to 1"></span></div></div>
+<div class=words><p>Rounds off anything louder than 1, gently. Turned up, it's a warm distortion.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound</dd>
+<dt>drive<small>signal</small></dt><dd>how much to turn it up first</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the result, never beyond -1 to 1</dd>
+<dt class=group>settings</dt><dt>drive</dt><dd>how much to turn it up first</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="delay">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound"></span><span class="port" title="time: seconds between echoes. Changing it bends their pitch, like a tape speeding up"></span><span class="port" title="feedback: 0 to 1: how much of each echo goes round again"></span></div><div class=title><a href="#delay">delay</a></div><div class=knob><span>0.375</span><span>time</span></div><div class=knob><span>0.4</span><span>feedback</span></div><div class=knob><span>0.5</span><span>amount</span></div><div class=knob><span>1</span><span>dry</span></div><div class=knob><span>1</span><span>tone</span></div><div class="ports out"><span class="port" title="out: the sound with its echoes"></span></div></div>
+<div class=words><p>Echoes.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound</dd>
+<dt>time<small>signal</small></dt><dd>seconds between echoes. Changing it bends their pitch, like a tape speeding up</dd>
+<dt>feedback<small>signal</small></dt><dd>0 to 1: how much of each echo goes round again</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sound with its echoes</dd>
+<dt class=group>settings</dt><dt>time</dt><dd>seconds between echoes. Changing it bends their pitch, like a tape speeding up</dd>
+<dt>feedback</dt><dd>0 to 1: how much of each echo goes round again</dd>
+<dt>amount</dt><dd>how loud the echoes are</dd>
+<dt>dry</dt><dd>how loud the sound itself is. 0 leaves only the echoes</dd>
+<dt>tone</dt><dd>0 to 1: lower makes each echo duller than the last</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="reverb">
+<div class="box model"><div class="ports in"><span class="port" title="left: the sound, or its left side"></span><span class="port" title="right: its right side, if there is one"></span></div><div class=title><a href="#reverb">reverb</a></div><div class=knob><span>0.3</span><span>amount</span></div><div class=knob><span>0.7</span><span>decay</span></div><div class=knob><span>0.6</span><span>bright</span></div><div class=knob><span>large</span><span>size</span></div><div class="ports out"><span class="port" title="left: the left side"></span><span class="port" title="right: the right side"></span></div></div>
+<div class=words><p>The sound of a room, from a cupboard to a cathedral. Stereo comes out even if only one side goes in.</p>
+<dl class=plugs><dt class=group>in</dt><dt>left<small>signal</small></dt><dd>the sound, or its left side</dd>
+<dt>right<small>signal</small></dt><dd>its right side, if there is one</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>the left side</dd>
+<dt>right<small>signal</small></dt><dd>the right side</dd>
+<dt class=group>settings</dt><dt>amount</dt><dd>0 is only the sound, 1 is only the room</dd>
+<dt>decay</dt><dd>0 to 1: how long it takes to die away</dd>
+<dt>bright</dt><dd>0 to 1: from soft furnishings to bare tiles</dd>
+<dt>size</dt><dd>large or small</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="resonator">
+<div class="box model"><div class="ports in"><span class="port" title="in: what sets it ringing"></span><span class="port" title="freq: lowest pitch in Hz"></span><span class="port" title="structure: from bells through strings (near 0.27) to stiff metal plates"></span><span class="port" title="bright: how long the higher tones last"></span><span class="port" title="decay: from a thud to a long ring"></span><span class="port" title="position: where to listen along the body"></span></div><div class=title><a href="#resonator">resonator</a></div><div class=knob><span>220</span><span>freq</span></div><div class=knob><span>0.3</span><span>structure</span></div><div class=knob><span>0.6</span><span>bright</span></div><div class=knob><span>0.5</span><span>decay</span></div><div class=knob><span>0.2</span><span>position</span></div><div class="ports out"><span class="port" title="out: the ringing sound"></span></div></div>
+<div class=words><p>A body that rings when struck. Feed it dust, a drum or any sound.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>what sets it ringing</dd>
+<dt>freq<small>signal</small></dt><dd>lowest pitch in Hz</dd>
+<dt>structure<small>signal</small></dt><dd>from bells through strings (near 0.27) to stiff metal plates</dd>
+<dt>bright<small>signal</small></dt><dd>how long the higher tones last</dd>
+<dt>decay<small>signal</small></dt><dd>from a thud to a long ring</dd>
+<dt>position<small>signal</small></dt><dd>where to listen along the body</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the ringing sound</dd>
+<dt class=group>settings</dt><dt>freq</dt><dd>lowest pitch in Hz</dd>
+<dt>structure</dt><dd>from bells through strings (near 0.27) to stiff metal plates</dd>
+<dt>bright</dt><dd>how long the higher tones last</dd>
+<dt>decay</dt><dd>from a thud to a long ring</dd>
+<dt>position</dt><dd>where to listen along the body</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="fold">
+<div class="box model"><div class="ports in"><span class="port" title="in: the wave to fold"></span><span class="port" title="amount: how far to push it into the folds"></span></div><div class=title><a href="#fold">fold</a></div><div class=knob><span>0.4</span><span>amount</span></div><div class=knob><span>smooth</span><span>curve</span></div><div class="ports out"><span class="port" title="out: the folded wave"></span></div></div>
+<div class=words><p>Folds the peaks of a wave back on themselves, adding harmonics. Try a sine.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the wave to fold</dd>
+<dt>amount<small>signal</small></dt><dd>how far to push it into the folds</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the folded wave</dd>
+<dt class=group>settings</dt><dt>amount</dt><dd>how far to push it into the folds</dd>
+<dt>curve</dt><dd>smooth for a bell-like sound, analog for a rougher one</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="lpg">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound to let through"></span><span class="port" title="hit: a bang, a positive number or a signal rising above 0.5 opens the gate"></span><span class="port" title="decay: how slowly it closes"></span><span class="port" title="colour: 0 changes mostly volume, 1 changes tone too"></span></div><div class=title><a href="#lpg">lpg</a></div><div class=knob><span>0.5</span><span>decay</span></div><div class=knob><span>0.5</span><span>colour</span></div><div class="ports out"><span class="port" title="out: the gated sound"></span></div></div>
+<div class=words><p>A low-pass gate. Each hit lets sound through, then it gets quieter and duller together.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound to let through</dd>
+<dt>hit<small>signal</small></dt><dd>a bang, a positive number or a signal rising above 0.5 opens the gate</dd>
+<dt>decay<small>signal</small></dt><dd>how slowly it closes</dd>
+<dt>colour<small>signal</small></dt><dd>0 changes mostly volume, 1 changes tone too</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the gated sound</dd>
+<dt class=group>settings</dt><dt>decay</dt><dd>how slowly it closes</dd>
+<dt>colour</dt><dd>0 changes mostly volume, 1 changes tone too</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="chorus">
+<div class="box model"><div class="ports in"><span class="port" title="left: the sound, or its left side"></span><span class="port" title="right: its right side, if there is one"></span><span class="port" title="amount: how much chorus to add"></span><span class="port" title="depth: how far the copies drift in pitch"></span></div><div class=title><a href="#chorus">chorus</a></div><div class=knob><span>0.5</span><span>amount</span></div><div class=knob><span>0.5</span><span>depth</span></div><div class="ports out"><span class="port" title="left: the left side"></span><span class="port" title="right: the right side"></span></div></div>
+<div class=words><p>Adds slightly detuned copies of a sound, spreading them across both speakers.</p>
+<dl class=plugs><dt class=group>in</dt><dt>left<small>signal</small></dt><dd>the sound, or its left side</dd>
+<dt>right<small>signal</small></dt><dd>its right side, if there is one</dd>
+<dt>amount<small>signal</small></dt><dd>how much chorus to add</dd>
+<dt>depth<small>signal</small></dt><dd>how far the copies drift in pitch</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>the left side</dd>
+<dt>right<small>signal</small></dt><dd>the right side</dd>
+<dt class=group>settings</dt><dt>amount</dt><dd>how much chorus to add</dd>
+<dt>depth</dt><dd>how far the copies drift in pitch</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="samplehold">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal to sample"></span><span class="port" title="hit: a bang, a positive number or a signal rising above 0.5 takes a sample"></span></div><div class=title><a href="#samplehold">samplehold</a></div><div class="ports out"><span class="port" title="out: the last sample"></span></div></div>
+<div class=words><p>Samples a signal at each trigger and holds that value as a signal until the next trigger.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal to sample</dd>
+<dt>hit<small>signal</small></dt><dd>a bang, a positive number or a signal rising above 0.5 takes a sample</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the last sample</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="compressor">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound to turn down"></span><span class="port" title="sidechain: optional signal to listen to instead of the main sound"></span><span class="port" title="threshold: level in dB above which compression starts"></span><span class="port" title="ratio: at 4, each 4 dB above threshold becomes 1 dB. At 1 there is no compression"></span><span class="port" title="attack: seconds to respond to a louder sound"></span><span class="port" title="release: seconds to recover when it gets quieter"></span><span class="port" title="makeup: gain in dB after compression"></span></div><div class=title><a href="#compressor">compressor</a></div><div class=knob><span>-12</span><span>threshold</span></div><div class=knob><span>4</span><span>ratio</span></div><div class=knob><span>0.002</span><span>attack</span></div><div class=knob><span>0.15</span><span>release</span></div><div class=knob><span>0</span><span>makeup</span></div><div class=knob><span>hard</span><span>knee</span></div><div class="ports out"><span class="port" title="out: the compressed sound"></span><span class="port" title="reduction: how many dB are being taken off, before makeup. Try snapshot into view"></span></div></div>
+<div class=words><p>Turns loud sounds down. Wire a kick to sidechain to make another sound dip on each beat.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound to turn down</dd>
+<dt>sidechain<small>signal</small></dt><dd>optional signal to listen to instead of the main sound</dd>
+<dt>threshold<small>signal</small></dt><dd>level in dB above which compression starts</dd>
+<dt>ratio<small>signal</small></dt><dd>at 4, each 4 dB above threshold becomes 1 dB. At 1 there is no compression</dd>
+<dt>attack<small>signal</small></dt><dd>seconds to respond to a louder sound</dd>
+<dt>release<small>signal</small></dt><dd>seconds to recover when it gets quieter</dd>
+<dt>makeup<small>signal</small></dt><dd>gain in dB after compression</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the compressed sound</dd>
+<dt>reduction<small>signal</small></dt><dd>how many dB are being taken off, before makeup. Try snapshot into view</dd>
+<dt class=group>settings</dt><dt>threshold</dt><dd>level in dB above which compression starts</dd>
+<dt>ratio</dt><dd>at 4, each 4 dB above threshold becomes 1 dB. At 1 there is no compression</dd>
+<dt>attack</dt><dd>seconds to respond to a louder sound</dd>
+<dt>release</dt><dd>seconds to recover when it gets quieter</dd>
+<dt>makeup</dt><dd>gain in dB after compression</dd>
+<dt>knee</dt><dd>soft brings the compression in more gradually</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="shift">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound to transpose"></span><span class="port" title="semitones: 12 raises an octave, -12 lowers one. Fractions work too"></span><span class="port" title="size: window length from 4 to 64 ms. Short follows attacks, long smooths sustained tones"></span></div><div class=title><a href="#shift">shift</a></div><div class=knob><span>12</span><span>semitones</span></div><div class=knob><span>0.8</span><span>size</span></div><div class="ports out"><span class="port" title="out: the shifted sound, with a short delay"></span></div></div>
+<div class=words><p>Changes pitch while the sound keeps its tempo. Mix the result with the original for a harmony.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound to transpose</dd>
+<dt>semitones<small>signal</small></dt><dd>12 raises an octave, -12 lowers one. Fractions work too</dd>
+<dt>size<small>signal</small></dt><dd>window length from 4 to 64 ms. Short follows attacks, long smooths sustained tones</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the shifted sound, with a short delay</dd>
+<dt class=group>settings</dt><dt>semitones</dt><dd>12 raises an octave, -12 lowers one. Fractions work too</dd>
+<dt>size</dt><dd>window length from 4 to 64 ms. Short follows attacks, long smooths sustained tones</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="decimate">
+<div class="box model"><div class="ports in"><span class="port" title="in: sound or modulation to sample"></span><span class="port" title="rate: samples per second. At 48000 the input passes through unchanged"></span></div><div class=title><a href="#decimate">decimate</a></div><div class=knob><span>8000</span><span>rate</span></div><div class="ports out"><span class="port" title="out: the signal held between samples"></span></div></div>
+<div class=words><p>Reduces the sample rate of a sound, or turns a smooth control signal into steps.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>sound or modulation to sample</dd>
+<dt>rate<small>signal</small></dt><dd>samples per second. At 48000 the input passes through unchanged</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the signal held between samples</dd>
+<dt class=group>settings</dt><dt>rate</dt><dd>samples per second. At 48000 the input passes through unchanged</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-sound-mixing-and-sums">sound: mixing and sums</h2>
+<section class="entry kind" id="gain">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal"></span><span class="port" title="gain: what to multiply by. A signal here is multiplied in as well"></span></div><div class=title><a href="#gain">gain</a></div><div class=knob><span>1</span><span>gain</span></div><div class="ports out"><span class="port" title="out: in times gain"></span></div></div>
+<div class=words><p>Multiplies. A volume control: 0.5 turns a signal down by half. With an envelope plugged into gain, it shapes each note.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal</dd>
+<dt>gain<small>signal</small></dt><dd>what to multiply by. A signal here is multiplied in as well</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>in times gain</dd>
+<dt class=group>settings</dt><dt>gain</dt><dd>what to multiply by. A signal here is multiplied in as well</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="sum">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal"></span><span class="port" title="add: what to add to it"></span></div><div class=title><a href="#sum">sum</a></div><div class=knob><span>0</span><span>add</span></div><div class="ports out"><span class="port" title="out: the total"></span></div></div>
+<div class=words><p>Adds two signals, or a number to a signal, which moves it all up or down.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal</dd>
+<dt>add<small>signal</small></dt><dd>what to add to it</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the total</dd>
+<dt class=group>settings</dt><dt>add</dt><dd>what to add to it</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="difference">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal"></span><span class="port" title="subtract: what to take away from it"></span></div><div class=title><a href="#difference">difference</a></div><div class=knob><span>0</span><span>subtract</span></div><div class="ports out"><span class="port" title="out: the difference"></span></div></div>
+<div class=words><p>Subtracts one signal from another, or a number from a signal.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal</dd>
+<dt>subtract<small>signal</small></dt><dd>what to take away from it</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the difference</dd>
+<dt class=group>settings</dt><dt>subtract</dt><dd>what to take away from it</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="mix">
+<div class="box model"><div class="ports in"><span class="port" title="1: sound number 1"></span><span class="port" title="2: sound number 2"></span><span class="port" title="3: sound number 3"></span><span class="port" title="4: sound number 4"></span></div><div class=title><a href="#mix">mix</a></div><div class=knob><span>0.5</span><span>level-1</span></div><div class=knob><span>0.5</span><span>level-2</span></div><div class=knob><span>0.5</span><span>level-3</span></div><div class=knob><span>0.5</span><span>level-4</span></div><div class="ports out"><span class="port" title="out: all of them together"></span></div></div>
+<div class=words><p>Adds up to four signals, each at its own level. (Several wires into any one port are added as well.)</p>
+<dl class=plugs><dt class=group>in</dt><dt>1<small>signal</small></dt><dd>sound number 1</dd>
+<dt>2<small>signal</small></dt><dd>sound number 2</dd>
+<dt>3<small>signal</small></dt><dd>sound number 3</dd>
+<dt>4<small>signal</small></dt><dd>sound number 4</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>all of them together</dd>
+<dt class=group>settings</dt><dt>level-1</dt><dd>how loud sound 1 is: 1 leaves it as it was</dd>
+<dt>level-2</dt><dd>how loud sound 2 is: 1 leaves it as it was</dd>
+<dt>level-3</dt><dd>how loud sound 3 is: 1 leaves it as it was</dd>
+<dt>level-4</dt><dd>how loud sound 4 is: 1 leaves it as it was</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="pan">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound"></span><span class="port" title="position: -1 is left, 0 the middle, and 1 right. A slow osc here makes it wander"></span></div><div class=title><a href="#pan">pan</a></div><div class=knob><span>0</span><span>position</span></div><div class="ports out"><span class="port" title="left: the left side"></span><span class="port" title="right: the right side"></span></div></div>
+<div class=words><p>Puts a sound somewhere between left and right.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound</dd>
+<dt>position<small>signal</small></dt><dd>-1 is left, 0 the middle, and 1 right. A slow osc here makes it wander</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>the left side</dd>
+<dt>right<small>signal</small></dt><dd>the right side</dd>
+<dt class=group>settings</dt><dt>position</dt><dd>-1 is left, 0 the middle, and 1 right. A slow osc here makes it wander</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="crossfade">
+<div class="box model"><div class="ports in"><span class="port" title="a: heard when position is 0"></span><span class="port" title="b: heard when position is 1"></span><span class="port" title="position: 0 is all a, and 1 is all b"></span></div><div class=title><a href="#crossfade">crossfade</a></div><div class=knob><span>0.5</span><span>position</span></div><div class="ports out"><span class="port" title="out: the two together"></span></div></div>
+<div class=words><p>Fades from one sound to another, or mixes an effect with the sound it came from.</p>
+<dl class=plugs><dt class=group>in</dt><dt>a<small>signal</small></dt><dd>heard when position is 0</dd>
+<dt>b<small>signal</small></dt><dd>heard when position is 1</dd>
+<dt>position<small>signal</small></dt><dd>0 is all a, and 1 is all b</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the two together</dd>
+<dt class=group>settings</dt><dt>position</dt><dd>0 is all a, and 1 is all b</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="scale">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal, from -1 to 1"></span><span class="port" title="low: what -1 becomes"></span><span class="port" title="high: what 1 becomes"></span></div><div class=title><a href="#scale">scale</a></div><div class=knob><span>0</span><span>low</span></div><div class=knob><span>1</span><span>high</span></div><div class="ports out"><span class="port" title="out: the result"></span></div></div>
+<div class=words><p>Stretches a signal that goes from -1 to 1 so that it goes from low to high. Between a slow osc and a filter's cutoff, it sweeps between two pitches.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal, from -1 to 1</dd>
+<dt>low<small>signal</small></dt><dd>what -1 becomes</dd>
+<dt>high<small>signal</small></dt><dd>what 1 becomes</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the result</dd>
+<dt class=group>settings</dt><dt>low</dt><dd>what -1 becomes</dd>
+<dt>high</dt><dd>what 1 becomes</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="limit">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal"></span><span class="port" title="low: the least it can be"></span><span class="port" title="high: the most it can be"></span></div><div class=title><a href="#limit">limit</a></div><div class=knob><span>-1</span><span>low</span></div><div class=knob><span>1</span><span>high</span></div><div class="ports out"><span class="port" title="out: the result"></span></div></div>
+<div class=words><p>Keeps a signal between two values, by cutting off whatever's beyond them. For a gentler kind, use clip.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal</dd>
+<dt>low<small>signal</small></dt><dd>the least it can be</dd>
+<dt>high<small>signal</small></dt><dd>the most it can be</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the result</dd>
+<dt class=group>settings</dt><dt>low</dt><dd>the least it can be</dd>
+<dt>high</dt><dd>the most it can be</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="smooth">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal, or numbers"></span><span class="port" title="seconds: how long it takes to arrive"></span></div><div class=title><a href="#smooth">smooth</a></div><div class=knob><span>0.1</span><span>seconds</span></div><div class="ports out"><span class="port" title="out: the smoothed signal"></span></div></div>
+<div class=words><p>Turns jumps into slides. Before an osc, it makes one note glide into the next.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal, or numbers</dd>
+<dt>seconds<small>signal</small></dt><dd>how long it takes to arrive</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the smoothed signal</dd>
+<dt class=group>settings</dt><dt>seconds</dt><dd>how long it takes to arrive</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-sound-listening">sound: listening</h2>
+<section class="entry kind" id="speaker">
+<div class="box model"><div class="ports in"><span class="port" title="left: the left speaker, or both"></span><span class="port" title="right: the right speaker"></span><span class="port" title="volume: 0 to 1"></span></div><div class=title><a href="#speaker">speaker</a></div><div class=knob><span>0.3</span><span>volume</span></div></div>
+<div class=words><p>Lets you hear a sound. If only one side is plugged in, it's played on both.</p>
+<dl class=plugs><dt class=group>in</dt><dt>left<small>signal</small></dt><dd>the left speaker, or both</dd>
+<dt>right<small>signal</small></dt><dd>the right speaker</dd>
+<dt>volume<small>signal</small></dt><dd>0 to 1</dd>
+<dt class=group>settings</dt><dt>volume</dt><dd>0 to 1</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="recorder">
+<div class="box model"><div class="ports in"><span class="port" title="left: the left side, or both"></span><span class="port" title="right: the right side"></span><span class="port" title="record: 1 starts recording, 0 stops, and a bang does whichever it isn't doing"></span></div><div class=title><a href="#recorder">recorder</a></div><div class=knob><span>recordings</span><span>folder</span></div></div>
+<div class=words><p>Records sound to a WAV file. Each recording is a new file, named after this box and the time.</p>
+<dl class=plugs><dt class=group>in</dt><dt>left<small>signal</small></dt><dd>the left side, or both</dd>
+<dt>right<small>signal</small></dt><dd>the right side</dd>
+<dt>record<small>any</small></dt><dd>1 starts recording, 0 stops, and a bang does whichever it isn't doing</dd>
+<dt class=group>settings</dt><dt>folder</dt><dd>where the files go</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="scope">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal"></span></div><div class=title><a href="#scope">scope</a></div><div class=knob><span>0.02</span><span>seconds</span></div><div class=knob><span>1</span><span>size</span></div><div class=knob><span>240</span><span>width</span></div><div class=knob><span>0</span><span>height</span></div></div>
+<div class=words><p>Draws a signal, like an oscilloscope.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal</dd>
+<dt class=group>settings</dt><dt>seconds</dt><dd>how much to show, up to 0.6</dd>
+<dt>size</dt><dd>the largest value that fits</dd>
+<dt>width</dt><dd>how wide it is on the canvas</dd>
+<dt>height</dt><dd>how tall it is, or 0 for the usual</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="follow">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound to listen to"></span></div><div class=title><a href="#follow">follow</a></div><div class="ports out"><span class="port" title="level: a smooth measure of loudness"></span><span class="port" title="bright: from 0 for low tones to 1 for high ones"></span></div></div>
+<div class=words><p>Follows how loud and bright a sound is. Try either output into snapshot and then view.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound to listen to</dd>
+<dt class=group>out</dt><dt>level<small>signal</small></dt><dd>a smooth measure of loudness</dd>
+<dt>bright<small>signal</small></dt><dd>from 0 for low tones to 1 for high ones</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="onset">
+<div class="box model"><div class="ports in"><span class="port" title="in: the sound to listen to"></span></div><div class=title><a href="#onset">onset</a></div><div class="ports out"><span class="port" title="hit: one sample at 1 for each attack, at least 50 ms apart"></span></div></div>
+<div class=words><p>Detects the start of a note or hit. Plug it into edge for a bang or straight into a drum.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the sound to listen to</dd>
+<dt class=group>out</dt><dt>hit<small>signal</small></dt><dd>one sample at 1 for each attack, at least 50 ms apart</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="snapshot">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal to read"></span><span class="port" title="rate: readings per second, 0 pauses"></span></div><div class=title><a href="#snapshot">snapshot</a></div><div class=knob><span>30</span><span>rate</span></div><div class="ports out"><span class="port" title="value: the latest sample"></span></div></div>
+<div class=words><p>Reads a signal at regular intervals and sends ordinary numbers. Only the latest reading matters.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal to read</dd>
+<dt>rate<small>signal</small></dt><dd>readings per second, 0 pauses</dd>
+<dt class=group>out</dt><dt>value<small>number</small></dt><dd>the latest sample</dd>
+<dt class=group>settings</dt><dt>rate</dt><dd>readings per second, 0 pauses</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="edge">
+<div class="box model"><div class="ports in"><span class="port" title="in: the signal to watch"></span><span class="port" title="threshold: cross above this level to fire"></span><span class="port" title="gap: how far below the threshold it must fall before firing again"></span></div><div class=title><a href="#edge">edge</a></div><div class=knob><span>0.5</span><span>threshold</span></div><div class=knob><span>0.2</span><span>gap</span></div><div class="ports out"><span class="port" title="bang: one bang per rising edge"></span></div></div>
+<div class=words><p>Sends a bang each time a signal rises above the threshold. Try onset into edge into counter.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in<small>signal</small></dt><dd>the signal to watch</dd>
+<dt>threshold<small>signal</small></dt><dd>cross above this level to fire</dd>
+<dt>gap<small>signal</small></dt><dd>how far below the threshold it must fall before firing again</dd>
+<dt class=group>out</dt><dt>bang<small>bang</small></dt><dd>one bang per rising edge</dd>
+<dt class=group>settings</dt><dt>threshold</dt><dd>cross above this level to fire</dd>
+<dt>gap</dt><dd>how far below the threshold it must fall before firing again</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-sound-samples">sound: samples</h2>
+<section class="entry kind" id="buffer">
+<div class="box model"><div class="ports in"><span class="port" title="data: a list, buffer, file name or a bang to send the current buffer again"></span></div><div class=title><a href="#buffer">buffer</a></div><div class=knob><span></span><span>file</span></div><div class="ports out"><span class="port" title="data: the buffer"></span><span class="port" title="frames: number of samples per channel"></span><span class="port" title="rate: sample rate in Hz"></span></div></div>
+<div class=words><p>Holds samples from a notebook or a WAV file. Enter a path relative to Glider and press Load.</p>
+<dl class=plugs><dt class=group>in</dt><dt>data<small>any</small></dt><dd>a list, buffer, file name or a bang to send the current buffer again</dd>
+<dt class=group>out</dt><dt>data<small>any</small></dt><dd>the buffer</dd>
+<dt>frames<small>number</small></dt><dd>number of samples per channel</dd>
+<dt>rate<small>number</small></dt><dd>sample rate in Hz</dd>
+<dt class=group>settings</dt><dt>file</dt><dd>path to a WAV file, loaded when this document opens</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="sample">
+<div class="box model"><div class="ports in"><span class="port" title="hit: a bang, positive number or rising gate starts again"></span><span class="port" title="speed: 1 for normal pitch, 0 to freeze, -1 to reverse"></span><span class="port" title="data: a buffer or list of samples"></span></div><div class=title><a href="#sample">sample</a></div><div class=knob><span>1</span><span>speed</span></div><div class=knob><span>once</span><span>mode</span></div><div class="ports out"><span class="port" title="left: first channel"></span><span class="port" title="right: second channel, or the first again for mono"></span></div></div>
+<div class=words><p>Plays a buffer when it arrives. Hit it to start again.</p>
+<dl class=plugs><dt class=group>in</dt><dt>hit<small>signal</small></dt><dd>a bang, positive number or rising gate starts again</dd>
+<dt>speed<small>signal</small></dt><dd>1 for normal pitch, 0 to freeze, -1 to reverse</dd>
+<dt>data<small>any</small></dt><dd>a buffer or list of samples</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>first channel</dd>
+<dt>right<small>signal</small></dt><dd>second channel, or the first again for mono</dd>
+<dt class=group>settings</dt><dt>speed</dt><dd>1 for normal pitch, 0 to freeze, -1 to reverse</dd>
+<dt>mode</dt><dd>play once or repeat</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="read">
+<div class="box model"><div class="ports in"><span class="port" title="frame: position in frames, starting at 0"></span><span class="port" title="data: a buffer or list of samples"></span></div><div class=title><a href="#read">read</a></div><div class=knob><span>0</span><span>frame</span></div><div class=knob><span>clamp</span><span>mode</span></div><div class="ports out"><span class="port" title="left: first channel"></span><span class="port" title="right: second channel, or the first again for mono"></span></div></div>
+<div class=words><p>Reads a buffer at a frame number. Fractional positions blend four nearby samples.</p>
+<dl class=plugs><dt class=group>in</dt><dt>frame<small>signal</small></dt><dd>position in frames, starting at 0</dd>
+<dt>data<small>any</small></dt><dd>a buffer or list of samples</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>first channel</dd>
+<dt>right<small>signal</small></dt><dd>second channel, or the first again for mono</dd>
+<dt class=group>settings</dt><dt>frame</dt><dd>position in frames, starting at 0</dd>
+<dt>mode</dt><dd>stop at the ends or wrap in either direction</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="write">
+<div class="box model"><div class="ports in"><span class="port" title="left: the sound or its left side"></span><span class="port" title="right: optional second channel"></span><span class="port" title="record: a bang records one take. Wait for it to finish before starting again"></span></div><div class=title><a href="#write">write</a></div><div class=knob><span>1</span><span>seconds</span></div><div class="ports out"><span class="port" title="data: the finished stereo buffer"></span></div></div>
+<div class=words><p>Records a fixed length of sound in memory and sends the finished buffer.</p>
+<dl class=plugs><dt class=group>in</dt><dt>left<small>signal</small></dt><dd>the sound or its left side</dd>
+<dt>right<small>signal</small></dt><dd>optional second channel</dd>
+<dt>record<small>bang</small></dt><dd>a bang records one take. Wait for it to finish before starting again</dd>
+<dt class=group>out</dt><dt>data<small>any</small></dt><dd>the finished stereo buffer</dd>
+<dt class=group>settings</dt><dt>seconds</dt><dd>length of the next take, up to 60 seconds</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="waveform">
+<div class="box model"><div class="ports in"><span class="port" title="data: a buffer or a list of samples"></span></div><div class=title><a href="#waveform">waveform</a></div><div class=knob><span>280</span><span>width</span></div><div class=knob><span>0</span><span>height</span></div></div>
+<div class=words><p>Shows a whole buffer, with the first two channels on separate lines.</p>
+<dl class=plugs><dt class=group>in</dt><dt>data<small>any</small></dt><dd>a buffer or a list of samples</dd>
+<dt class=group>settings</dt><dt>width</dt><dd>width of the waveform</dd>
+<dt>height</dt><dd>height, or 0 to choose automatically</dd>
+</dl>
+</div>
+</section>
+<h2 id="shelf-library">library</h2>
+<section class="entry kind" id="acid">
+<div class="box model"><div class="ports in"><span class="port" title="freq: each number plays a note at this pitch"></span><span class="port" title="cutoff: how open the filter is between notes, in Hz"></span><span class="port" title="sweep: how much further each note opens it, in Hz"></span><span class="port" title="squelch: the filter's resonance, from 0 to 1"></span></div><div class=title><a href="#acid">acid</a></div><div class=knob><span>0.3</span><span>length</span></div><div class=knob><span>0.04</span><span>slide</span></div><div class=knob><span>8</span><span>drive</span></div><div class=knob><span>110</span><span>freq</span></div><div class=knob><span>200</span><span>cutoff</span></div><div class=knob><span>2500</span><span>sweep</span></div><div class="ports out"><span class="port" title="out: the sound"></span></div></div>
+<div class=words><p>A squelchy bass synth. Send it pitches, in Hz.</p>
+<dl class=plugs><dt class=group>in</dt><dt>freq<small>signal</small></dt><dd>each number plays a note at this pitch</dd>
+<dt>cutoff<small>signal</small></dt><dd>how open the filter is between notes, in Hz</dd>
+<dt>sweep<small>signal</small></dt><dd>how much further each note opens it, in Hz</dd>
+<dt>squelch<small>signal</small></dt><dd>the filter's resonance, from 0 to 1</dd>
+<dt class=group>out</dt><dt>out<small>signal</small></dt><dd>the sound</dd>
+<dt class=group>settings</dt><dt>length</dt><dd>how long each note lasts, in seconds</dd>
+<dt>slide</dt><dd>how long it takes to glide to the next note, in seconds</dd>
+<dt>drive</dt><dd>how hard to push it at the end</dd>
+<dt>freq</dt><dd>each number plays a note at this pitch</dd>
+<dt>cutoff</dt><dd>how open the filter is between notes, in Hz</dd>
+<dt>sweep</dt><dd>how much further each note opens it, in Hz</dd>
+<dt>squelch</dt><dd>the filter's resonance, from 0 to 1</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="kaleidoscope">
+<div class="box model"><div class="ports in"><span class="port" title="picture: what to repeat"></span></div><div class=title><a href="#kaleidoscope">kaleidoscope</a></div><div class=knob><span>6</span><span>copies</span></div><div class=knob><span>300</span><span>size</span></div><div class="ports out"><span class="port" title="pattern: all the copies together"></span></div></div>
+<div class=words><p>Repeats a drawing round in a circle, like a kaleidoscope.</p>
+<dl class=plugs><dt class=group>in</dt><dt>picture<small>drawing</small></dt><dd>what to repeat</dd>
+<dt class=group>out</dt><dt>pattern<small>drawing</small></dt><dd>all the copies together</dd>
+<dt class=group>settings</dt><dt>copies</dt><dd>how many</dd>
+<dt>size</dt><dd>the width and height of the result</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="life">
+<div class="box model"><div class="ports in"><span class="port" title="go: one generation"></span><span class="port" title="seed: replaces all the cells"></span><span class="port quiet" title="rule: a rule to use instead: (lambda (alive n) ...), giving 1 or 0"></span></div><div class=title><a href="#life">life</a></div><div class=knob><span>64</span><span>size</span></div><div class="ports out"><span class="port" title="cells: the cells, each 0 or 1"></span></div></div>
+<div class=words><p>Conway's Game of Life, or any other automaton that counts its neighbours.</p>
+<dl class=plugs><dt class=group>in</dt><dt>go<small>bang</small></dt><dd>one generation</dd>
+<dt>seed<small>grid</small></dt><dd>replaces all the cells</dd>
+<dt>rule<small>any</small></dt><dd>a rule to use instead: (lambda (alive n) ...), giving 1 or 0</dd>
+<dt class=group>out</dt><dt>cells<small>grid</small></dt><dd>the cells, each 0 or 1</dd>
+<dt class=group>settings</dt><dt>size</dt><dd>cells along each side</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="scan">
+<div class="box model"><div class="ports in"><span class="port" title="step: move along one column"></span><span class="port quiet" title="cells: the grid to play"></span></div><div class=title><a href="#scan">scan</a></div><div class=knob><span>48</span><span>root</span></div><div class=knob><span>8</span><span>voices</span></div><div class="ports out"><span class="port" title="note: a MIDI note for each live cell"></span></div></div>
+<div class=words><p>Plays a grid as music: a playhead moves across it, and each live cell is a note.</p>
+<dl class=plugs><dt class=group>in</dt><dt>step<small>bang</small></dt><dd>move along one column</dd>
+<dt>cells<small>grid</small></dt><dd>the grid to play</dd>
+<dt class=group>out</dt><dt>note<small>number</small></dt><dd>a MIDI note for each live cell</dd>
+<dt class=group>settings</dt><dt>root</dt><dd>the lowest note</dd>
+<dt>voices</dt><dd>how many rows to listen to</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="sequencer">
+<div class="box model"><div class="ports in"><span class="port" title="step: move along one step"></span><span class="port" title="reset: back to the start"></span></div><div class=title><a href="#sequencer">sequencer</a></div><div class=knob><span>60</span><span>root</span></div><div class="ports out"><span class="port" title="note: a MIDI note for each square that is on"></span></div></div>
+<div class=words><p>A step sequencer. Click the squares to switch notes on and off.</p>
+<dl class=plugs><dt class=group>in</dt><dt>step<small>bang</small></dt><dd>move along one step</dd>
+<dt>reset<small>bang</small></dt><dd>back to the start</dd>
+<dt class=group>out</dt><dt>note<small>number</small></dt><dd>a MIDI note for each square that is on</dd>
+<dt class=group>settings</dt><dt>root</dt><dd>the bottom row, as a MIDI note; 60 is middle C</dd>
+<dt>pattern</dt><dd>the rows that are on, for each step</dd>
+</dl>
+</div>
+</section>
+<section class="entry kind" id="wah">
+<div class="box model"><div class="ports in"><span class="port" title="in-left: the sound, or its left side"></span><span class="port" title="in-right: its right side, if there is one"></span><span class="port" title="speed: sweeps per second"></span><span class="port" title="mix: 0 is the sound as it was, 1 is all wah"></span></div><div class=title><a href="#wah">wah</a></div><div class=knob><span>300</span><span>low</span></div><div class=knob><span>2500</span><span>high</span></div><div class=knob><span>0.5</span><span>speed</span></div><div class=knob><span>0.5</span><span>mix</span></div><div class="ports out"><span class="port" title="left: the left side"></span><span class="port" title="right: the right side"></span></div></div>
+<div class=words><p>Sweeps a filter up and down, like somebody rocking a wah pedal.</p>
+<dl class=plugs><dt class=group>in</dt><dt>in-left<small>signal</small></dt><dd>the sound, or its left side</dd>
+<dt>in-right<small>signal</small></dt><dd>its right side, if there is one</dd>
+<dt>speed<small>signal</small></dt><dd>sweeps per second</dd>
+<dt>mix<small>signal</small></dt><dd>0 is the sound as it was, 1 is all wah</dd>
+<dt class=group>out</dt><dt>left<small>signal</small></dt><dd>the left side</dd>
+<dt>right<small>signal</small></dt><dd>the right side</dd>
+<dt class=group>settings</dt><dt>low</dt><dd>where the sweep begins, in Hz</dd>
+<dt>high</dt><dd>and where it ends</dd>
+<dt>speed</dt><dd>sweeps per second</dd>
+<dt>mix</dt><dd>0 is the sound as it was, 1 is all wah</dd>
+</dl>
+</div>
+</section>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="scheme.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Scheme</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

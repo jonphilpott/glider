@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Sound - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html">Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html" aria-current=page>Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>sound</i></div>
+<h1>Sound</h1>
+<div class=jump><a class=pill href="#things-that-ring">Things that ring</a>
+<a class=pill href="#listening-to-sound">Listening to sound</a>
+<a class=pill href="#sound-as-data">Sound as data</a>
+<a class=pill href="#processing-a-sound">Processing a sound</a>
+<a class=pill href="#sounds-written-in-scheme">Sounds written in Scheme</a>
+</div>
+<p>Try <a href="examples.html#sound"><code>examples/sound.glider</code></a>. The smallest document that makes a noise is <a href="boxes.html#osc"><code>osc</code></a> into <a href="boxes.html#speaker"><code>speaker</code></a>.</p>
+<ul>
+<li>It works like a modular synthesizer. <strong>Thick wires carry sound</strong>, which flows all the
+time; the thin ones carry numbers and bangs, which arrive now and then. One thick wire is
+one channel, so stereo takes two. A <a href="boxes.html#speaker"><code>speaker</code></a>, <a href="boxes.html#chorus"><code>chorus</code></a> or <a href="boxes.html#reverb"><code>reverb</code></a> with only one side plugged in
+uses it for both.
+</li>
+<li><strong>Sound ports take numbers and bangs too.</strong> A number turns the knob of the same name, so
+a <a href="boxes.html#slider"><code>slider</code></a> can drive a filter. A sound is <em>added</em> to the knob: a slow <a href="boxes.html#osc"><code>osc</code></a>, made bigger
+with a <a href="boxes.html#gain"><code>gain</code></a>, moves a filter's cutoff up and down around where you've set it. The one
+exception is the second input of <a href="boxes.html#gain"><code>gain</code></a>, which multiplies.
+</li>
+<li><strong>Pitches are in Hz.</strong> For note numbers use the <a href="boxes.html#mtof"><code>mtof</code></a> box, or <code>(mtof 60)</code> in Scheme.
+<a href="scheme.html#ftom"><code>ftom</code></a> goes the other way.
+</li>
+<li><a href="boxes.html#pluck"><code>pluck</code></a> plays a note for each number that arrives, and up to eight can ring together, so
+a chord works. The others play one note at a time.
+</li>
+<li>For a synth voice: <a href="boxes.html#osc"><code>osc</code></a> into <a href="boxes.html#gain"><code>gain</code></a> into <a href="boxes.html#speaker"><code>speaker</code></a>, with an <a href="boxes.html#envelope"><code>envelope</code></a> plugged into the
+second input of <a href="boxes.html#gain"><code>gain</code></a>. Send the envelope a bang for a quick note, or 1 to hold and 0 to let go.
+</li>
+<li>Several wires into one port are added together. Loops are fine, with a delay of 64
+samples (about 1.3 ms) each time round.
+</li>
+<li>What you do by hand, such as pressing a button or turning a knob, is heard straight away.
+Anything triggered by a clock is always heard the same moment later (usually 27 ms), which
+is what keeps the rhythm exact.
+</li>
+<li>Plugging and unplugging fades over 10 ms, so it doesn't click.
+</li>
+<li>Set <a href="boxes.html#gain"><code>gain</code></a> to 0.5 to halve a signal. <a href="boxes.html#scale"><code>scale</code></a> stretches -1 to 1 into any
+range, so a slow <a href="boxes.html#osc"><code>osc</code></a> can sweep a filter from 200 to 2000. <a href="boxes.html#smooth"><code>smooth</code></a> turns jumps into
+slides. <a href="boxes.html#pan"><code>pan</code></a> and <a href="boxes.html#crossfade"><code>crossfade</code></a> can be moved by a signal too.
+</li>
+<li><strong>To record</strong>, wire the same things to a <a href="boxes.html#recorder"><code>recorder</code></a> as to the <a href="boxes.html#speaker"><code>speaker</code></a> and press its
+button. Each recording is a new WAV file in <code>recordings/</code>. It keeps the sound exactly, as
+32-bit floats, before the limiter. Its <code>record</code> input takes 1 to start and 0 to stop, so a
+<a href="boxes.html#toggle"><code>toggle</code></a> or a clock can do it. It carries on if the window is hidden.
+</li>
+<li>Sound can go in and out of groups. A limiter protects your ears if things get too loud.
+</li>
+<li>Older documents using <a href="scheme.html#*~"><code>*~</code></a>, <a href="scheme.html#%2B~"><code>+~</code></a>, <a href="scheme.html#-~"><code>-~</code></a> and <code>synth</code> open as <a href="boxes.html#gain"><code>gain</code></a>, <a href="boxes.html#sum"><code>sum</code></a>, <a href="boxes.html#difference"><code>difference</code></a> and <a href="boxes.html#play"><code>play</code></a>.
+</li>
+</ul>
+<h2 id="things-that-ring">Things that ring</h2>
+<p>Try <a href="examples.html#rain"><code>examples/rain.glider</code></a>. Follow the three sounds down the page.</p>
+<ul>
+<li>On the left, <a href="boxes.html#dust"><code>dust</code></a> sends random clicks into a <a href="boxes.html#resonator"><code>resonator</code></a>. Turn <strong>structure</strong> slowly
+from 0 to 1 to hear bells, strings and metal plates. Try a drum in place of the dust.
+The <a href="boxes.html#wander"><code>wander</code></a> above it glides between random values. Here it moves the brightness.
+</li>
+<li>In the middle, <a href="boxes.html#particle"><code>particle</code></a> makes its own pings. Set <strong>spread</strong> to 0 to hear one pitch,
+then try 12 to scatter the pings up to an octave above and below it.
+</li>
+<li>On the right, <a href="boxes.html#fold"><code>fold</code></a> bends a sine wave back on itself. The <a href="boxes.html#hold"><code>hold</code></a> changes the amount
+in random steps. A clock strikes the low-pass gate (<a href="boxes.html#lpg"><code>lpg</code></a>) so the bass gets quieter
+and darker after each beat. Try turning up <strong>decay</strong> to let the notes run together.
+</li>
+</ul>
+<p>All three feed a single <a href="boxes.html#chorus"><code>chorus</code></a>. Its two outputs carry slightly different copies of the
+sound. Turn <strong>amount</strong> down to 0 to hear the original.</p>
+<h2 id="listening-to-sound">Listening to sound</h2>
+<p>Open <a href="examples.html#listen"><code>examples/listen.glider</code></a>. Each time <a href="boxes.html#slope"><code>slope</code></a> reaches its peak, <a href="boxes.html#samplehold"><code>samplehold</code></a> takes
+a pitch control value from <a href="boxes.html#wander"><code>wander</code></a> and the low-pass gate lets a note through.
+Change the rate of <a href="boxes.html#slope"><code>slope</code></a> to change the tempo.</p>
+<p>The two branches below the gate listen to the result.</p>
+<ul>
+<li><a href="boxes.html#follow"><code>follow</code></a> sends two signals, level and brightness. Here <a href="boxes.html#snapshot"><code>snapshot</code></a> reads the level
+30 times a second and sends ordinary numbers to <a href="boxes.html#view"><code>view</code></a>. Try the brightness output
+instead, or use the number to control a drawing in a notebook. If several readings
+arrive between frames, only the latest goes out.
+</li>
+<li><a href="boxes.html#onset"><code>onset</code></a> sends a short pulse when it hears an attack. <a href="boxes.html#edge"><code>edge</code></a> turns each pulse into
+a bang and <a href="boxes.html#counter"><code>counter</code></a> counts them. It counts what the detector hears, so very soft
+attacks or notes close together may go uncounted. Try wiring the peak of <a href="boxes.html#slope"><code>slope</code></a>
+straight to <a href="boxes.html#edge"><code>edge</code></a> to count the triggers instead.
+</li>
+</ul>
+<p>Use <a href="boxes.html#edge"><code>edge</code></a> with any signal. It fires above <strong>threshold</strong> and waits for the signal to
+fall by <strong>gap</strong> below that threshold before firing again. Hits between frames keep
+their individual times. As with clocks, Glider skips old hits after a long pause.</p>
+<p>The <strong>mode</strong> of <a href="boxes.html#slope"><code>slope</code></a> can be <code>loop</code> for modulation, <code>audio</code> for a pitched wave,
+<code>ad</code> for a single rise and fall or <code>ar</code> to sustain until released. Its other two
+outputs are gates for the ends of the rise and fall. Use <a href="boxes.html#samplehold"><code>samplehold</code></a> to keep a
+signal steady between triggers, or <a href="boxes.html#hold"><code>hold</code></a> to generate random steps at a fixed rate.</p>
+<h2 id="sound-as-data">Sound as data</h2>
+<p>Open <a href="examples.html#waves"><code>examples/waves.glider</code></a> and press <strong>Run</strong>. Move <strong>morph</strong> to blend between
+the two cycles drawn on the left. The other notebook sets the strengths of six
+harmonics. Change a number and press Shift+Enter, then use <strong>position</strong> on
+<a href="boxes.html#crossfade"><code>crossfade</code></a> to compare the two sounds.</p>
+<ul>
+<li><a href="boxes.html#wavetable"><code>wavetable</code></a> repeats a cycle at <strong>freq</strong> Hz. A list of numbers is one cycle.
+A list of equal-length lists gives several cycles, one per channel. <strong>morph</strong>
+goes from the first at 0 to the last at 1. Each cycle is centred and normalised.
+</li>
+<li><a href="boxes.html#harmonic"><code>harmonic</code></a> adds up to 32 harmonics. The first weight controls <strong>freq</strong>, the next
+controls twice that frequency and so on. Try <code>(harmonic~ 220 '(0.6 0 0.2))</code>
+in a notebook connected to <a href="boxes.html#play"><code>play</code></a>.
+</li>
+</ul>
+<p>Open <a href="examples.html#samples"><code>examples/samples.glider</code></a> and press <strong>Run</strong>. The notebook makes a bell one
+sample at a time. Try <strong>speed</strong> at 0.5 and -1. Press <strong>Record</strong> on <a href="boxes.html#write"><code>write</code></a> to
+replace the bell with one second of the oscillator on the right.</p>
+<p>A buffer carries a sample rate and one or more channels. A frame is one sample
+from each channel at the same instant. Frames and channels both start at zero.
+A thin wire carries the whole buffer to as many boxes as you like.</p>
+<ul>
+<li><a href="boxes.html#buffer"><code>buffer</code></a> accepts lists, buffers and WAV paths. To load a recording, enter its
+path in <strong>file</strong> and press <strong>Load</strong>. The other two outputs give the frame
+count and sample rate. Paths are relative to the folder Glider started in.
+</li>
+<li><a href="boxes.html#sample"><code>sample</code></a> plays a new buffer at its original pitch. Send a bang to <strong>hit</strong> to
+start again or choose <strong>loop</strong> to keep going. Negative speed plays backwards.
+</li>
+<li><a href="boxes.html#read"><code>read</code></a> takes a frame number, including fractions. It interpolates between
+samples. Send a signal to <strong>frame</strong> to move through the buffer at any speed.
+The ends can clamp or wrap. Playback uses the first two channels, duplicating mono.
+</li>
+<li><a href="boxes.html#write"><code>write</code></a> records a fixed length of sound into a new stereo buffer, up to 60 seconds.
+Send a bang or press <strong>Record</strong>. It sends the buffer when the take finishes.
+Takes live in memory. Use <a href="boxes.html#recorder"><code>recorder</code></a> to keep a WAV file on disk.
+</li>
+<li><a href="boxes.html#waveform"><code>waveform</code></a> shows the first two channels over the whole duration. Drag its
+corner to resize it. Use <a href="boxes.html#scope"><code>scope</code></a> for a live signal.
+</li>
+</ul>
+<p>A saved document keeps the file path and notebook code. On reopening, the
+file is loaded again and <strong>Run</strong> regenerates any computed buffers. WAV loading
+accepts PCM and floating-point files up to 64 MiB. Buffers can have up to
+64 channels. Use 2 to 1,048,576 frames per wavetable cycle.</p>
+<p>In Scheme, try each expression in its own cell. Connect the notebook to
+<a href="boxes.html#play"><code>play</code></a> and its outputs to <a href="boxes.html#speaker"><code>speaker</code></a>.</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span><b>define</b> cycle <span class=p>(</span>buffer-build 256 <span class=p>(</span><b>lambda</b> <span class=p>(</span>i<span class=p>)</span> <span class=p>(</span>sin <span class=p>(</span>* tau <span class=p>(</span>/ i 256<span class=p>))))))</span>
+<span class=p>(</span>wavetable~ 220 cycle<span class=p>)</span>
+<span class=p>(</span>sample~ cycle #:mode 'loop #:speed -1<span class=p>)</span>
+<span class=p>(</span>read~ cycle <span class=p>(</span>scale~ <span class=p>(</span>slope~ 110<span class=p>)</span> 0 255<span class=p>))</span></pre></div>
+<p><code>(buffer '(0 1 0 -1) #:rate 8000)</code> constructs a short buffer directly.
+<code>(load-wav &quot;recordings/take.wav&quot;)</code> reads a file. Inspect it with
+<a href="scheme.html#buffer-length"><code>buffer-length</code></a>, <a href="scheme.html#buffer-rate"><code>buffer-rate</code></a>, <a href="scheme.html#buffer-channels"><code>buffer-channels</code></a> and <a href="scheme.html#buffer-ref"><code>buffer-ref</code></a>.
+<code>(buffer-set cycle 0 0.5)</code> returns an edited copy. Use <a href="scheme.html#buffer-build"><code>buffer-build</code></a> for
+a whole transformation, calling <a href="scheme.html#buffer-ref"><code>buffer-ref</code></a> inside the function.</p>
+<h2 id="processing-a-sound">Processing a sound</h2>
+<p>Open <a href="examples.html#effects"><code>examples/effects.glider</code></a>. A saw wave plays alongside a transposed copy.
+The kick briefly turns both down. Try these changes one at a time.</p>
+<ul>
+<li>Move <strong>position</strong> on <a href="boxes.html#crossfade"><code>crossfade</code></a> from 0 to 1 to hear the original and then the
+shifted voice. Set <strong>semitones</strong> on <a href="boxes.html#shift"><code>shift</code></a> to 7 for a fifth, 12 for an octave
+up or -12 for an octave down. It keeps the tempo. <strong>size</strong> changes the length
+of the little overlapping pieces of sound, from 4 to 64 ms. Short pieces
+follow attacks more closely. Longer ones tend to sound smoother.
+</li>
+<li>Turn <strong>rate</strong> on <a href="boxes.html#decimate"><code>decimate</code></a> up to 48000 to hear the unchanged signal, then
+down to 2000 to hear high tones fold back into lower ones. The rest of the
+document still runs at 48000 Hz. For stepped modulation try
+<code>(decimate~ (wander~ 1) 6)</code>.
+</li>
+<li>Turn <strong>level-2</strong> on <a href="boxes.html#mix"><code>mix</code></a> to 0. The kick goes quiet but its wire to the
+<strong>sidechain</strong> input of <a href="boxes.html#compressor"><code>compressor</code></a> still makes the saw dip on each beat.
+Watch the number in <a href="boxes.html#view"><code>view</code></a> to see how many dB it loses. Turn <strong>ratio</strong> to 1
+to stop the dips, or increase <strong>release</strong> to make them last longer.
+</li>
+</ul>
+<p>Without a sidechain the compressor listens to its own input. <strong>threshold</strong> is
+in dB relative to full scale. At a <strong>ratio</strong> of 4, each 4 dB above the threshold
+becomes 1 dB. <strong>attack</strong> and <strong>release</strong> are in seconds. A soft <strong>knee</strong> eases
+into compression. <strong>makeup</strong> adds gain in dB afterwards.</p>
+<p>In Scheme, give both stereo channels the same sidechain to make them dip together.
+Otherwise each channel follows its own level. This puts a kick and a sustained tone
+in the same mix, with the kick controlling the tone.</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span><b>let</b> <span class=p>((</span>beat <span class=p>(</span>kick~ <span class=p>(</span>slope~ 2 #:out 'peak<span class=p>))))</span>
+  <span class=p>(</span>+~ <span class=p>(</span>*~ 0.4 beat<span class=p>)</span>
+      <span class=p>(</span>compressor~ <span class=p>(</span>*~ 0.25 <span class=p>(</span>osc~ 165<span class=p>))</span>
+                   #:sidechain beat #:threshold -24 #:release 0.08<span class=p>)))</span></pre></div>
+<h2 id="sounds-written-in-scheme">Sounds written in Scheme</h2>
+<p>Try <a href="examples.html#drone"><code>examples/drone.glider</code></a>: a whole instrument on one page. Plug a notebook into <a href="boxes.html#play"><code>play</code></a>,
+and that into a <a href="boxes.html#speaker"><code>speaker</code></a>. Then type a sound into a live cell:</p>
+<div class=cell><button class=ring title="Copy" aria-label="Copy this code"></button><pre><span class=p>(</span><b>define</b> cutoff <span class=p>(</span>slider 100 5000 800<span class=p>))</span>   <span class=c>; in one cell</span>
+
+<span class=p>(</span>filter~ <span class=p>(</span>osc~ 110<span class=p>)</span> cutoff 0.5<span class=p>)</span>         <span class=c>; in a live one</span></pre></div>
+<ul>
+<li>A sound is a <strong>description</strong>, and a value like any other. The <a href="boxes.html#play"><code>play</code></a> box compares each new
+one with the last and changes only what's different, so moving a slider never restarts it.
+</li>
+<li>The names end in <code>~</code>, as in Pure Data: <a href="scheme.html#osc~"><code>osc~</code></a>, <a href="scheme.html#noise~"><code>noise~</code></a>, <a href="scheme.html#pluck~"><code>pluck~</code></a>, <a href="scheme.html#kick~"><code>kick~</code></a>, <a href="scheme.html#snare~"><code>snare~</code></a>,
+<a href="scheme.html#hihat~"><code>hihat~</code></a>, <a href="scheme.html#dust~"><code>dust~</code></a>, <a href="scheme.html#particle~"><code>particle~</code></a>, <a href="scheme.html#wander~"><code>wander~</code></a>, <a href="scheme.html#hold~"><code>hold~</code></a>, <a href="scheme.html#resonator~"><code>resonator~</code></a>, <a href="scheme.html#fold~"><code>fold~</code></a>, <a href="scheme.html#lpg~"><code>lpg~</code></a>, <a href="scheme.html#chorus~"><code>chorus~</code></a>,
+<a href="scheme.html#harmonic~"><code>harmonic~</code></a>, <a href="scheme.html#wavetable~"><code>wavetable~</code></a>, <a href="scheme.html#sample~"><code>sample~</code></a>, <a href="scheme.html#read~"><code>read~</code></a>, <a href="scheme.html#compressor~"><code>compressor~</code></a>, <a href="scheme.html#shift~"><code>shift~</code></a>, <a href="scheme.html#decimate~"><code>decimate~</code></a>,
+<a href="scheme.html#slope~"><code>slope~</code></a>, <a href="scheme.html#samplehold~"><code>samplehold~</code></a>, <a href="scheme.html#follow~"><code>follow~</code></a>, <a href="scheme.html#onset~"><code>onset~</code></a>, <a href="scheme.html#envelope~"><code>envelope~</code></a>, <a href="scheme.html#filter~"><code>filter~</code></a>, <a href="scheme.html#clip~"><code>clip~</code></a>, <a href="scheme.html#limit~"><code>limit~</code></a>, <a href="scheme.html#delay~"><code>delay~</code></a>, <a href="scheme.html#reverb~"><code>reverb~</code></a>, <a href="scheme.html#chaos~"><code>chaos~</code></a>.
+<code>(help filter~)</code> explains each one.
+</li>
+<li>Try <code>(chorus~ (resonator~ (dust~ 7) 220 #:bright (scale~ (wander~ 0.6) 0.4 0.8)))</code>
+for the left side of the rain example.
+</li>
+<li>To listen to a stereo input try <code>(follow~ in~ 'bright)</code>. To strike a drum at each
+peak try <code>(kick~ (slope~ 2 #:out 'peak))</code>. To get ordinary values or bangs, wire
+the output of <a href="boxes.html#play"><code>play</code></a> to a <a href="boxes.html#snapshot"><code>snapshot</code></a> or <a href="boxes.html#edge"><code>edge</code></a> box.
+</li>
+<li>The Scheme names for <a href="boxes.html#sum"><code>sum</code></a>, <a href="boxes.html#difference"><code>difference</code></a> and <a href="boxes.html#gain"><code>gain</code></a> are <a href="scheme.html#%2B~"><code>+~</code></a>, <a href="scheme.html#-~"><code>-~</code></a> and <a href="scheme.html#*~"><code>*~</code></a>.
+Adding mixes sounds. Anywhere that takes a
+number also takes a sound: <code>(osc~ (+~ 220 (*~ 5 (osc~ 6))))</code> is vibrato.
+</li>
+<li><a href="scheme.html#scale~"><code>scale~</code></a>, <a href="scheme.html#limit~"><code>limit~</code></a>, <a href="scheme.html#smooth~"><code>smooth~</code></a> and <a href="scheme.html#crossfade~"><code>crossfade~</code></a> are the same as the boxes.
+</li>
+<li><code>(pan~ sound -1)</code> and <code>(stereo~ left right)</code> make stereo, and everything after that works
+on both sides.
+</li>
+<li>To play notes, send Hz to the <code>freq</code> of the <a href="boxes.html#play"><code>play</code></a> box, or 1 and 0 to its <code>gate</code>, and use
+<a href="scheme.html#pitch~"><code>pitch~</code></a> and <a href="scheme.html#envelope~"><code>envelope~</code></a>: <code>(*~ (osc~ pitch~) (envelope~))</code>.
+</li>
+<li><a href="scheme.html#in~"><code>in~</code></a> is whatever sound arrives at <a href="boxes.html#play"><code>play</code></a>, so a notebook can be an effect: <code>(reverb~ in~)</code>.
+</li>
+<li>With several controls in one cell, each is labelled with the name you <a href="scheme.html#define"><code>define</code></a>.
+</li>
+</ul>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="working-with-data.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Working with data</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>

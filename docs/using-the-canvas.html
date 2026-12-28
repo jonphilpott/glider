@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<!-- Written by docs/make.cpp. Don't edit this: change what it came from, and run `make docs`. -->
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Using the canvas - Glider</title>
+<link rel=stylesheet href=style.css>
+<script>{ let t; try { t = localStorage.getItem('glider-docs-theme'); } catch {}
+document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }</script>
+</head>
+<body>
+<header class=bar>
+<a class=brand href=index.html><svg viewBox="0 0 3 3" aria-hidden=true><circle cx=1.5 cy=.5 r=.42 /><circle cx=2.5 cy=1.5 r=.42 /><circle cx=.5 cy=2.5 r=.42 /><circle cx=1.5 cy=2.5 r=.42 /><circle cx=2.5 cy=2.5 r=.42 /></svg>Glider</a>
+<a class="pill wide" href="start.html">First steps</a>
+<a class="pill wide" href="examples.html">Examples</a>
+<a class="pill wide" href="boxes.html">Boxes</a>
+<a class="pill wide" href="scheme.html">Scheme</a>
+<button class="pill narrow" id=subjects aria-expanded=false>Subjects</button>
+<button class=pill id=dark>Dark</button>
+</header>
+<div class=desk>
+<aside class=side>
+<input class=search id=search type=search placeholder="search  /" aria-label="Search the docs" autocomplete=off>
+<div id=found hidden></div>
+<nav>
+<b>Start here</b>
+<a href="start.html">First steps</a>
+<a href="examples.html">Examples</a>
+<b>Guides</b>
+<a href="using-the-canvas.html" aria-current=page>Using the canvas</a>
+<a href="notebooks.html">Notebooks</a>
+<a href="keys-for-writing.html">Keys for writing</a>
+<a href="writing-a-box-in-scheme.html">Writing a box in Scheme</a>
+<a href="sound.html">Sound</a>
+<a href="working-with-data.html">Working with data</a>
+<a href="inspecting-a-running-patch.html">Inspecting a running patch</a>
+<a href="the-listener-panel.html">The listener panel</a>
+<a href="how-documents-behave.html">How documents behave</a>
+<a href="if-glider-stops-suddenly.html">If Glider stops suddenly</a>
+<b>Reference</b>
+<a href="boxes.html">Boxes</a>
+<a href="scheme.html">Scheme</a>
+</nav>
+</aside>
+<main>
+<article class="box page">
+<div class="ports in"><span class=port></span></div>
+<div class=title>notebook <i>using-the-canvas</i></div>
+<h1>Using the canvas</h1>
+<ul>
+<li>Add a box: double-click or right-click empty space, type a name, press Enter.
+</li>
+<li>Connect: drag from one port to another. Outputs are at the bottom.
+</li>
+<li>Choose several boxes: hold Shift and drag round them, or Shift+click each one. Ctrl+A is
+all of them, and Escape or a click on empty space is none.
+</li>
+<li>Ctrl+Shift+D duplicates the selection. Ctrl+C copies it and Ctrl+V pastes at the
+pointer, even after opening another document in Glider. Only wires between chosen
+boxes come along. References in Scheme text and relative file paths stay as written.
+</li>
+<li>Ctrl+G puts the selection in a group. Wires crossing its boundary get ports.
+Leave the current group's ports, parameters and displayed face outside the selection.
+</li>
+<li>Drop an unconnected box by its title onto a wire, or double-click a wire and add
+a box. Glider uses the first compatible input and output. If either is missing,
+the original wire stays in place.
+</li>
+<li>Right-click a selection to align left or top, or distribute three or more boxes
+with equal gaps. Add a <a href="boxes.html#region"><code>region</code></a> for a named background. Right-click its title for
+colour, drag its corner to resize. Boxes over it move independently.
+</li>
+<li>Ctrl+F finds a box by name or type on this canvas. Home fits the canvas and
+Shift+Home fits the selection, within the usual zoom limits.
+</li>
+<li>Move boxes: drag by the title, or by any empty part. If several are chosen, they all move.
+</li>
+<li>Move the view: drag empty space, drag with the middle button, or turn the wheel (with
+Shift for sideways).
+</li>
+<li>Zoom the canvas: Ctrl and the wheel.
+</li>
+<li>Anything long in a <a href="boxes.html#notebook"><code>notebook</code></a> or <a href="boxes.html#view"><code>view</code></a> scrolls when the mouse is over it.
+</li>
+<li>Drag the bottom right corner of a <a href="boxes.html#notebook"><code>notebook</code></a>, <a href="boxes.html#note"><code>note</code></a>, <a href="boxes.html#view"><code>view</code></a>, <a href="boxes.html#waveform"><code>waveform</code></a> or <a href="boxes.html#scope"><code>scope</code></a> to resize it. Double-click
+the corner to let it choose its own height again.
+</li>
+<li>Delete: choose some boxes or a wire, press Delete.
+</li>
+<li>Open a group, a notebook or a library box: double-click its title.
+</li>
+<li>Box menu (right-click a box): rename, inspect its values, delete, save to library,
+detach, show on parent, restart (library boxes), folded and run all
+(notebooks). Some boxes keep a few settings there too, such as the options of a <a href="boxes.html#menu"><code>menu</code></a>.
+</li>
+<li>The Picture button saves the whole canvas as a PNG file in <code>pictures/</code>, including
+whatever is off the screen. So does <code>./glider --picture file.png document.glider</code>.
+</li>
+<li>Rest the mouse on a port or a box's title to see what it's for and its latest value.
+</li>
+<li>Ctrl+N, Ctrl+O, Ctrl+S: new, open, save.
+</li>
+<li>Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y): undo, redo.
+</li>
+<li>Ctrl and + or -, or the + and - buttons: make the whole interface bigger or smaller
+(remembered). Ctrl+0: normal size.
+</li>
+<li>F1, or the Help button: everything there is, to browse and search.
+</li>
+<li>Ctrl+L, or the Listener button: show or hide the listener panel.
+</li>
+<li>Ctrl+D, or the Dark button: switch between light and dark (remembered).
+</li>
+</ul>
+<div class="ports out"><span class=port></span></div>
+</article>
+<svg class=onward viewBox="0 0 100 90" preserveAspectRatio=none aria-hidden=true><path vector-effect=non-scaling-stroke d="M50 6C50 50 91 40 91 90" /></svg>
+<a class="box next" href="notebooks.html"><div class="ports in"><span class=port></span></div><small>next</small><span>Notebooks</span></a>
+</main>
+</div>
+<script src=search.js></script>
+<script src=glider.js></script>
+</body>
+</html>
