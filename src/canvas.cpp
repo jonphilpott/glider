@@ -19,6 +19,7 @@
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "inspector.hpp"
+#include "wire_info.hpp"
 #include "notebook.hpp"
 #include "theme.hpp"
 
@@ -417,6 +418,8 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
 
     if (hovered && port_hit)
         explain(port_hit->port->name, type_name_of(port_hit->port->type), port_hit->port->about, port_hit->now);
+    else if (hovered && !box_hit && wire_under_mouse && view.drag == View::Drag::None)
+        show_wire_info(group, *wire_under_mouse);
     else if (hovered && title_hit && view.drag == View::Drag::None)
         explain(title_hit->name, title_hit->type_name, title_hit->about, nullptr);
 

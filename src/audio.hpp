@@ -67,11 +67,19 @@ public:
     const std::vector<Knob> knobs;
     const int outs;
 
+    // The UI requests one short capture. A negative request hands the array
+    // back to the UI. The audio thread never waits or allocates.
+    static constexpr int preview_size = 256;
+    bool preview(int output, float* dest);
+
     // Put a knob straight to a value. Only for before the unit is first plugged in.
     void preset(int knob, float value) { now[knob] = target[knob] = value; }
 
 private:
     friend class Audio;
+    std::atomic<int> capture{-1};
+    int captured = -1, filled = 0;
+    float samples[preview_size]{};
     float now[most_knobs] = {}, target[most_knobs] = {};
     float made[most_outs][sound_block] = {};  // our output for this block
     bool known = false;                       // main thread: has the engine met us?

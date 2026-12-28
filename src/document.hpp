@@ -31,6 +31,7 @@ public:
     bool open(const std::string& file);
     bool save(const std::string& file);
     void step(double now);
+    Engine& runtime() { return engine; }
 
     // Tell the document that boxes, wires or settings in `where` were edited.
     void changed(Group& where);

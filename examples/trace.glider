@@ -1,0 +1,13 @@
+(document
+  (box 1 "note" (at 0 0) (set "width" 300) (set "colour" "blue") (set "cells" "((text \"# Step through time\\n\\nPress **F6** to pause. Hover over the dotted wire below to read the tick times. Press **F8** twice. Each press advances the clock by one tick.\\n\\nTry **Advance** with 1000 ms. How many ticks arrive together in that interval?\"))"))
+  (box 2 "clock" (name "ticks") (at 60 260) (set "seconds" 0.25))
+  (box 3 "counter" (name "timed") (at 60 430))
+  (box 4 "view" (at 60 580) (set "width" 120))
+  (box 5 "note" (at 390 0) (set "width" 300) (set "colour" "green") (set "cells" "((text \"# Step without time\\n\\nWhile paused, click **bang**. The count waits. Press **F7** to deliver the bang and update the view. Check the time in the header.\\n\\nHover over the lower wire to see which input triggered the count. Resume with **F6**.\"))"))
+  (box 6 "button" (name "tap") (at 450 260))
+  (box 7 "counter" (name "manual") (at 450 430))
+  (box 8 "view" (at 450 580) (set "width" 120))
+  (wire 2 0 3 0)
+  (wire 3 0 4 0)
+  (wire 6 0 7 0)
+  (wire 7 0 8 0))

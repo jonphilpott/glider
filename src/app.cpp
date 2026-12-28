@@ -362,6 +362,10 @@ void App::draw_header() {
     if (pill("Run")) doc.allow_code();
     ImGui::EndDisabled();
     ImGui::SameLine();
+    Engine& runtime = doc.runtime();
+    if (pill(runtime.paused ? "Resume" : "Pause")) runtime.paused = !runtime.paused;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("F6 pauses ordinary computation. Audio continues.");
+    ImGui::SameLine();
     if (pill("New")) start(Action::New);
     ImGui::SameLine();
     if (pill("Open...")) start(Action::Open);
@@ -411,6 +415,22 @@ void App::draw_header() {
     }
     ImGui::PopFont();
 
+    if (runtime.paused) {
+        ImGui::Text("Paused   %.4f s   wave %llu", runtime.now(), runtime.waves());
+        ImGui::SameLine();
+        if (pill("Wave")) runtime.request(Engine::Advance::Wave);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("F7. Process pending input and feedback once at the current time.");
+        ImGui::SameLine();
+        if (pill("Event")) runtime.request(Engine::Advance::Event);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("F8. Run pending controls or jump to the next scheduled time.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90 * s);
+        ImGui::DragInt("##milliseconds", &step_ms, 1, 1, 1000, "%d ms", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine();
+        if (pill("Advance")) runtime.request(Engine::Advance::Time, step_ms / 1000.);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run everything due in this interval. Audio continues independently.");
+    }
+
     // The rule under the header, right across the window.
     float y = ImGui::GetCursorScreenPos().y + 2;
     ImVec2 window = ImGui::GetWindowPos();
@@ -419,6 +439,12 @@ void App::draw_header() {
 }
 
 void App::frame(double now) {
+    auto& runtime = doc.runtime();
+    if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal)) runtime.paused = !runtime.paused;
+    if (runtime.paused) {
+        if (ImGui::Shortcut(ImGuiKey_F7, ImGuiInputFlags_RouteGlobal)) runtime.request(Engine::Advance::Wave);
+        if (ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_RouteGlobal)) runtime.request(Engine::Advance::Event);
+    }
     doc.step(now);
     // Before it's forgotten: F1 asks about whatever was being pointed at in the last frame.
     if (ImGui::Shortcut(ImGuiKey_F1, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_RouteOverActive)) toggle_help();

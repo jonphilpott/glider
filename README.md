@@ -67,6 +67,41 @@ Run it from this folder, as paths are relative to where you start it.
 - Ctrl+L, or the Listener button: show or hide the listener panel.
 - Ctrl+D, or the Dark button: switch between light and dark (remembered).
 
+## Inspecting a running patch
+
+Open `examples/trace.glider` to try the two counters side by side.
+
+**Rest the pointer on a wire** to see its source and destination, including the
+source inside a group. Numbers show a short history. Events show recent times in
+document seconds, newest first. A list of numbers, a grid or the first channel
+of a buffer has a small preview. A signal wire shows a live 256-sample scope.
+
+For an ordinary output the tooltip shows its latest value and the wave that
+produced it. When inputs arrived for that computation, it lists their sources
+and any numbers or bangs they carried. This records delivery, including through
+group boundaries. It cannot tell which inputs a Scheme expression actually used.
+**Ctrl+click** an ordinary wire to keep the value open in the inspector.
+The last 64 observations per output are kept in memory. Saving the document
+leaves the trace behind.
+
+**Pause** or **F6** stops ordinary computation. The extra row shows document
+time and the number of waves processed. A wave delivers pending values, runs
+the boxes they reach and holds feedback over until the next wave.
+
+- **Wave** or **F7** processes pending controls, listener sends and feedback
+  once without advancing time. With nothing pending it does nothing.
+- **Event** or **F8** processes pending controls first if there are any.
+  Otherwise it jumps to the next scheduled time. All boxes due together run
+  in one wave, preserving simultaneous events.
+- **Advance** runs everything due in an interval of 1 to 1000 milliseconds.
+  Drag the millisecond value to change it.
+- **Resume** or **F6** continues from the current document time.
+
+Audio keeps running while paused. Readings from audio converters during the
+pause are discarded so they won't play back as a burst on resume. You can
+still edit the canvas and explicitly run Scheme. Opening or creating a document
+starts it unpaused.
+
 ## Boxes so far
 
 - Controls: `button`, `toggle`, `number`, `slider`, `knob`, `pad` (two sliders in a square),
@@ -717,7 +752,7 @@ plain Scheme, and s7 couldn't interrupt some endless loops.
   buffer conversions, history, plots and editable curves. Implemented.
 - **Phase 9 · Inspecting a running patch** — Hover over a wire to see recent numbers,
   event times, a small scope or a buffer or grid preview. Trace a value to its source.
-  Pause ordinary computation and advance by time, event or propagation wave.
+  Pause ordinary computation and advance by time, event or propagation wave. Implemented.
 - **Phase 10 · Annotated experiments** — Pair runnable patches with notebook notes
   that explain what to change and what to observe. Start with Fourier editing,
   sonified Life and a strange attractor. Keep specialised behaviours in Scheme.

@@ -115,7 +115,8 @@ bool GroupBox::draw_face(float zoom) {
 }
 
 // Look back along a wire, through the edges of any groups, for an output that passes `test`.
-static bool comes_from(const Group& group, const Wire& wire, bool (*test)(const Port&), int depth) {
+template<class Test>
+static bool comes_from(const Group& group, const Wire& wire, const Test& test, int depth) {
     if (depth > 64) return false;  // a loop made only of group ports
     Box* from = group.find(wire.from_box);
     if (!from) return false;
@@ -136,13 +137,30 @@ static bool comes_from(const Group& group, const Wire& wire, bool (*test)(const 
         return false;
     }
     const Port* port = find_port(from->outputs, wire.from_key);
-    return port && test(*port);
+    return port && test(*from, *port);
 }
+std::string output_path(const Box& box, int key) {
+    std::string name = box.name;
+    for (auto* g = box.home; g && g->owner; g = g->owner->parent)
+        name = g->owner->name + "/" + name;
+    if (const Port* port = find_port(box.outputs, key)) name += "." + port->name;
+    return name;
+}
+
+std::vector<WireSource> wire_sources(const Group& group, const Wire& wire) {
+    std::vector<WireSource> sources;
+    comes_from(group, wire, [&](Box& box, const Port& port) {
+        sources.push_back({&box, &port});
+        return false;  // include every source feeding a shared boundary port
+    }, 0);
+    return sources;
+}
+
 bool carries_events(const Group& group, const Wire& wire) {
-    return comes_from(group, wire, [](const Port& p) { return p.flow == Flow::Event; }, 0);
+    return comes_from(group, wire, [](Box&, const Port& p) { return p.flow == Flow::Event; }, 0);
 }
 bool carries_signal(const Group& group, const Wire& wire) {
-    return comes_from(group, wire, [](const Port& p) { return p.type == Type::Signal; }, 0);
+    return comes_from(group, wire, [](Box&, const Port& p) { return p.type == Type::Signal; }, 0);
 }
 
 bool same_setting(const Value& a, const Value& b) {

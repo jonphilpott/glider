@@ -1,6 +1,7 @@
 // engine.hpp - decides which boxes run, in what order, and at what time.
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <utility>
@@ -15,6 +16,15 @@ public:
     void rebuild(Group& root);
     // Bring everything up to date with the real time `now`, in seconds.
     void step(double now);
+    enum class Advance { None, Wave, Event, Time };
+    bool paused = false;
+    void request(Advance how, double seconds = 0) {
+        paused = true;
+        advance = how;
+        interval = std::clamp(seconds, 0.001, 1.0);
+    }
+    double now() const { return time; }
+    unsigned long long waves() const { return sequence; }
     // Send a value to one input, as though down a wire. It arrives at the next step.
     void send(Group& p, int box, int in_key, const Value& v);
 
@@ -27,19 +37,25 @@ private:
         int in_key;
         bool delayed = false;  // part of a loop: delivered in the NEXT wave
     };
+    struct Incoming {
+        Value value;
+        std::string source;
+    };
     struct Node {
         std::vector<Edge> edges;
         int rank = 0;   // lower ranks run first
         int visit = 0;  // used while sorting: 0 new, 1 in progress, 2 done
         // What has arrived in this wave but not been processed yet:
         std::set<int> values;                     // inputs with a new value
-        std::map<int, std::vector<Value>> events; // queued events, per input
+        std::map<int, std::string> origins;
+        std::map<int, std::vector<Incoming>> events; // queued events, per input
     };
     struct Delivery {
         Box* to;
         int in_key;
         Value value;
         bool event;
+        std::string source;
     };
     class Run;  // the Context handed to boxes
 
@@ -55,6 +71,9 @@ private:
     std::vector<Connection> sounds;
     void connect_sounds();
 
+    Advance advance = Advance::None;
+    double interval = 0;
+    unsigned long long sequence = 0;
     bool started = false;
     double last_real = 0;  // real time at the previous step
     double time = 0;       // document time: how far we have got
@@ -62,7 +81,7 @@ private:
     void collect(Group& p);
     void resolve(Group& p, const Wire& w, std::vector<Edge>& out, int out_key, std::set<std::pair<Box*, int>>& seen);
     void visit(Box* b, std::vector<Box*>& finished);
-    void deliver(Box* to, int in_key, const Value& v, bool event);
+    void deliver(Box* to, int in_key, const Value& v, bool event, const std::string& source);
     using Readings = std::vector<std::pair<Box*, Value>>;
     void wave(double at, double end, const std::vector<Box*>& woken, bool by_hand, const Readings& readings = {});
     void run_box(Box* b, Run& run);

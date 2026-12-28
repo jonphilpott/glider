@@ -40,6 +40,7 @@ Document::~Document() {
 }
 
 void Document::clear() {
+    engine = Engine{};
     root = std::make_unique<Group>();
     path.clear();
     error.clear();
@@ -60,8 +61,8 @@ void Document::step(double now) {
         if (code_allowed) rouse_notebooks();  // any that are new
         stale = false;
     }
-    last_time = now;
     engine.step(now);
+    last_time = engine.now();
     // Has a notebook just become a box, or a different one? Then its ports are new.
     if (notebooks_reshaped(*root)) reload_scripts();
     audio().tidy();
@@ -516,6 +517,7 @@ bool Document::open(const std::string& file) {
         on_disk = std::move(old_disk);
         return false;  // the current document is untouched
     }
+    engine = Engine{};
     root = std::move(loaded);
     path = file;
     report_warnings();

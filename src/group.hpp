@@ -64,8 +64,11 @@ public:
     bool draw_face(float zoom) override;
 };
 
-// Does this wire carry events? Looks through group boundaries to find out.
-// (Only used for drawing: event cables are dotted.)
+// Follow a wire upstream through group boundaries.
+std::string output_path(const Box& box, int key);
+struct WireSource { Box* box; const Port* port; };
+std::vector<WireSource> wire_sources(const Group& group, const Wire& wire);
+
 bool carries_events(const Group& group, const Wire& wire);
 
 // Does this wire carry sound? (Drawn as a thicker cable.)

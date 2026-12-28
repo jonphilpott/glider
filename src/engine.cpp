@@ -43,23 +43,36 @@ public:
             if (p.key == output_key) flow = p.flow;
         bool event = flow == Flow::Event || (flow == Flow::Auto && by_event);
 
+        auto& trace = current->traces[output_key];
+        if (trace.recent.size() == 64) trace.recent.pop_front();
+        trace.recent.push_back({time, engine.sequence, event, v.number() ? std::optional<double>(*v.number()) : std::nullopt});
+        auto& node = engine.nodes[current];
+        trace.inputs.clear();
+        for (int key : current->arrived) {
+            auto& origin = trace.inputs[key];
+            origin = node.origins[key];
+            const Value* input = current->input(key);
+            if (input && (input->number() || input->is_bang())) origin += "  (" + brief(*input) + ")";
+        }
+        const auto source = output_path(*current, output_key);
         current->last_out[output_key] = v;
-        for (const Edge& e : engine.nodes[current].edges) {
+        for (const Edge& e : node.edges) {
             if (e.out_key != output_key) continue;
             if (e.delayed)
-                engine.later.push_back({e.to, e.in_key, v, event});
+                engine.later.push_back({e.to, e.in_key, v, event, source});
             else
-                engine.deliver(e.to, e.in_key, v, event);
+                engine.deliver(e.to, e.in_key, v, event, source);
         }
     }
 };
 
-void Engine::deliver(Box* to, int in_key, const Value& v, bool event) {
+void Engine::deliver(Box* to, int in_key, const Value& v, bool event, const std::string& source) {
     Node& node = nodes[to];
     if (event) {
-        node.events[in_key].push_back(v);  // join the queue
+        node.events[in_key].push_back({v, source});  // join the queue
     } else {
         to->held[in_key] = v;  // replace whatever was there
+        node.origins[in_key] = source;
         node.values.insert(in_key);
     }
     for (const Port& p : to->inputs)
@@ -190,7 +203,7 @@ void Engine::rebuild(Group& root) {
             for (const Port& p : from->outputs)
                 if (p.key == e.out_key) event = p.flow == Flow::Event;
             if (!known.count(link) && !event && last != from->last_out.end() && !last->second.is_bang())
-                later.push_back({e.to, e.in_key, last->second, false});
+                later.push_back({e.to, e.in_key, last->second, false, output_path(*from, e.out_key)});
         }
     }
     known = std::move(current);
@@ -215,7 +228,7 @@ void Engine::send(Group& p, int box, int in_key, const Value& v) {
     std::vector<Edge> edges;
     std::set<std::pair<Box*, int>> seen;
     resolve(p, Wire{0, 0, box, in_key}, edges, 0, seen);
-    for (const Edge& e : edges) later.push_back({e.to, e.in_key, v, v.is_bang()});
+    for (const Edge& e : edges) later.push_back({e.to, e.in_key, v, v.is_bang(), "listener"});
 }
 
 void Engine::step(double now) {
@@ -229,6 +242,9 @@ void Engine::step(double now) {
     double end = time + std::clamp(now - last_real, 0.0, longest_gap);
     last_real = now;
 
+    const Advance action = std::exchange(advance, Advance::None);
+    if (paused) end = time + (action == Advance::Time ? interval : 0);
+
     // Use one sample boundary for all converters. A hit heard between frames
     // belongs in the same timeline as the clocks, even if several hits arrived.
     std::map<double, Readings> readings;
@@ -239,12 +255,25 @@ void Engine::step(double now) {
         long long sample;
         Value v;
         while (b->read_sound(until, sample, v)) {
+            if (paused) continue;  // drain the live inbox without accumulating a backlog
             const double at = end - (position - sample) / sound_rate;
             if (end - at > longest_gap) continue;  // don't replay hits from before a pause
             readings[std::max(time, at)].emplace_back(b, v);
         }
     }
 
+    if (paused && action == Advance::None) return;
+    const bool one_event = paused && action == Advance::Event;
+    if (one_event) {
+        // Apply pending user input before jumping to a future clock tick.
+        bool edited = std::any_of(order.begin(), order.end(), [](Box* b) { return b->fire; });
+        if (!edited && !wakes.empty()) {
+            auto first = std::min_element(wakes.begin(), wakes.end(),
+                [](const auto& a, const auto& b) { return a.second < b.second; });
+            end = std::max(time, first->second);
+        }
+    }
+    const auto before = sequence;
     // 1. Everything that was due since last time, earliest first.
     while (true) {
         bool found = !readings.empty();
@@ -267,16 +296,19 @@ void Engine::step(double now) {
         auto batch = readings.extract(due);
         if (batch.empty()) wave(std::max(due, time), end, woken, false);
         else wave(std::max(due, time), end, woken, false, batch.mapped());
+        if (one_event) break;
     }
 
     // 2. Then anything the user just did, which is happening right now.
     std::vector<Box*> fired;
-    for (Box* b : order)
-        if (b->fire) {
-            b->fire = false;
-            fired.push_back(b);
-        }
-    if (!fired.empty() || !later.empty()) wave(end, end, fired, true);
+    if (!one_event || sequence == before) {
+        for (Box* b : order)
+            if (b->fire) {
+                b->fire = false;
+                fired.push_back(b);
+            }
+        if (!fired.empty() || !later.empty()) wave(end, end, fired, true);
+    }
     time = end;
 
     // 3. If a synth has been given something new to play, tell the sound engine.
@@ -289,13 +321,14 @@ void Engine::step(double now) {
 }
 
 void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by_hand, const Readings& readings) {
+    ++sequence;
     time = at;
     Run run(*this, at, end, by_hand);
 
     // 1. Deliver anything a loop held over from the last wave.
     std::vector<Delivery> arriving = std::move(later);
     later.clear();
-    for (auto& d : arriving) deliver(d.to, d.in_key, d.value, d.event);
+    for (auto& d : arriving) deliver(d.to, d.in_key, d.value, d.event, d.source);
 
     // 2. Let the sources speak.
     for (const auto& reading : readings) {
@@ -320,7 +353,7 @@ void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by
     // 4. Events left at "store only" inputs never ran anything: keep the last.
     for (auto& entry : nodes) {
         for (auto& queue : entry.second.events)
-            if (!queue.second.empty()) entry.first->held[queue.first] = queue.second.back();
+            if (!queue.second.empty()) entry.first->held[queue.first] = queue.second.back().value;
         entry.second.events.clear();
         entry.second.values.clear();
     }
@@ -334,7 +367,7 @@ void Engine::wave(double at, double end, const std::vector<Box*>& woken, bool by
 void Engine::run_box(Box* b, Run& run) {
     Node& node = nodes[b];
     std::set<int> values = std::move(node.values);
-    std::map<int, std::vector<Value>> events = std::move(node.events);
+    auto events = std::move(node.events);
     node.values.clear();
     node.events.clear();
 
@@ -348,7 +381,8 @@ void Engine::run_box(Box* b, Run& run) {
         run.by_event = false;
         for (auto& queue : events) {
             if (i >= queue.second.size()) continue;
-            b->held[queue.first] = queue.second[i];
+            b->held[queue.first] = queue.second[i].value;
+            node.origins[queue.first] = queue.second[i].source;
             b->arrived.insert(queue.first);
             run.by_event = true;
         }
@@ -358,5 +392,5 @@ void Engine::run_box(Box* b, Run& run) {
     b->arrived.clear();
     // A "store only" input may have had more events than we had runs.
     for (auto& queue : events)
-        if (queue.second.size() > runs) b->held[queue.first] = queue.second.back();
+        if (queue.second.size() > runs) b->held[queue.first] = queue.second.back().value;
 }

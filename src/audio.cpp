@@ -19,6 +19,14 @@ Unit::Unit(std::vector<Knob> k, int o) : knobs(std::move(k)), outs(o) {
     for (size_t i = 0; i < knobs.size(); ++i) preset((int)i, knobs[i].start);
 }
 
+bool Unit::preview(int output, float* dest) {
+    if (output < 0 || output >= outs || capture.load(std::memory_order_acquire) >= 0) return false;
+    bool ready = captured == output;
+    if (ready) std::copy_n(samples, preview_size, dest);
+    capture.store(output, std::memory_order_release);
+    return ready;
+}
+
 struct Audio::Master {
     pt::DcBlocker steady[2];  // a cone pushed to one side and held there does no good at all
     pt::Limiter limiter;      // turns things down smoothly when they get too loud
@@ -367,6 +375,17 @@ void Audio::run(long long first, int count, float* left, float* right) {
         if (!sane) {
             for (auto& made : u.made) std::fill(made, made + sound_block, 0.0f);
             u.reset();
+        }
+        int port = u.capture.load(std::memory_order_acquire);
+        if (port >= 0) {
+            int n = std::min(count, Unit::preview_size - u.filled);
+            std::copy_n(u.made[port], n, u.samples + u.filled);
+            u.filled += n;
+            if (u.filled == Unit::preview_size) {
+                u.filled = 0;
+                u.captured = port;
+                u.capture.store(-1, std::memory_order_release);
+            }
         }
     }
 

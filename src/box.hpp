@@ -7,6 +7,7 @@
 //   4. add it to the list in boxes.cpp
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -98,6 +99,18 @@ public:
     std::map<int, Value> held;      // latest value seen on each input
     std::set<int> arrived;          // inputs that got something for THIS process() call
     std::map<int, Value> last_out;  // latest value sent from each output
+    // Keep only lightweight observations. Large values live in last_out alone.
+    struct Observation {
+        double time;
+        unsigned long long wave;
+        bool event;
+        std::optional<double> number;
+    };
+    struct Trace {
+        std::deque<Observation> recent;
+        std::map<int, std::string> inputs;  // origin at delivery, even if later rewired
+    };
+    std::map<int, Trace> traces;
     bool fire = false;              // "please call my wake() soon". Set by the UI, and
                                     // whenever a setting is changed from outside.
 

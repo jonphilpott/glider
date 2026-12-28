@@ -154,6 +154,8 @@ static void test_groups_library_and_files() {
     d.step(0);
     d.step(1);
     CHECK(held(view) == 105);
+    auto sources = wire_sources(p, p.wires.back());
+    CHECK(sources.size() == 1 && sources.front().box->type_name == "add");
 
     // Save and load again.
     CHECK(d.save("build/test.glider"));
@@ -234,6 +236,57 @@ struct Chord : Box {
 };
 using Numbers = std::vector<double>;
 
+static void test_stepping() {
+    Document d("build/test-lib");
+    Engine& runtime = d.runtime();
+    Group& g = *d.root;
+    Box* clock = put(g, "clock");
+    Box* second = put(g, "clock");
+    Box* counter = put(g, "counter");
+    Box* sink = put(g, "view");
+    CHECK(g.connect({clock->id, 0, counter->id, 0}));
+    CHECK(g.connect({counter->id, 0, sink->id, 0}));
+    d.changed(g);
+    d.step(0);
+    runtime.paused = true;
+    d.step(50);
+    CHECK(runtime.now() == 0 && !sink->input(0));
+    auto before = runtime.waves();
+    runtime.request(Engine::Advance::Event);
+    d.step(51);
+    CHECK(runtime.waves() == before + 1 && held(sink) == 1);
+    CHECK(runtime.now() == 0.0005 && second->last_out.count(0));
+    CHECK(counter->traces[0].inputs.count(0) && counter->traces[0].recent.back().event);
+    CHECK(counter->traces[0].inputs.at(0) == "clock-1.bang  (bang)");
+    runtime.request(Engine::Advance::Time, 1);
+    d.step(52);
+    CHECK(held(sink) == 3 && runtime.waves() == before + 3);
+    d.step(100);
+    CHECK(held(sink) == 3);
+    runtime.paused = false;
+    d.step(100.01);
+    CHECK(std::abs(runtime.now() - 1.0105) < 1e-8);
+    d.clear();
+    CHECK(!runtime.paused && !runtime.waves());
+    Box* button = put(*d.root, "button");
+    Box* loop = put(*d.root, "counter");
+    CHECK(d.root->connect({button->id, 0, loop->id, 0}));
+    CHECK(d.root->connect({loop->id, 0, loop->id, 0}));
+    runtime.paused = true;
+    button->fire = true;
+    d.step(0);
+    CHECK(loop->last_out.empty());
+    for (int i = 1; i <= 80; ++i) {
+        runtime.request(Engine::Advance::Wave);
+        d.step(i);
+        CHECK(runtime.now() == 0 && runtime.waves() == (unsigned)i);
+        CHECK(loop->last_out[0].number() && *loop->last_out[0].number() == i);
+        d.step(i + 0.5);
+    }
+    const auto& recent = loop->traces[0].recent;
+    CHECK(recent.size() == 64 && recent.front().number == 17 && recent.back().wave == 80);
+}
+
 static void test_events() {
     Document d("build/test-lib");
     Group& p = *d.root;
@@ -261,6 +314,7 @@ static void test_events() {
     up->second.clear();
     button->fire = true;
     d.step(0.1);
+    CHECK(chord->traces[0].recent.size() == 3 && chord->traces[0].recent.back().time == 0.1);
     CHECK((direct->got == Numbers{60, 64, 67}));  // every note, in order
     CHECK((up->got == Numbers{72, 76, 79}));      // and through an ordinary box
     CHECK((up->second == Numbers{60, 64, 67}));   // paired up with the originals
@@ -3098,6 +3152,18 @@ static void test_effects() {
 static void test_sound_boxes() {
     {
         Studio s;
+        Box* osc = s.add("osc");
+        CHECK(s.wire(osc, 0, s.add("speaker"), 0));
+        s.play(0.2);
+        float samples[Unit::preview_size];
+        CHECK(!osc->unit->preview(0, samples));
+        s.d.runtime().paused = true;
+        s.play(0.1);
+        CHECK(osc->unit->preview(0, samples));
+        CHECK(*std::max_element(std::begin(samples), std::end(samples)) > 0.1 && s.peak() > 0.001);
+    }
+    {
+        Studio s;
         CHECK(s.d.open("examples/rain.glider") && s.d.error.empty());
         s.play(2);
         CHECK(s.peak() > 0.01 && s.left != s.right);
@@ -3310,6 +3376,26 @@ static void test_interface() {
         if (p.wires.size() != 1)
             std::printf("origin %g,%g  n %g,%g v %g,%g  out %g,%g  in %g,%g\n", origin.x, origin.y, n->x, n->y, v->x, v->y, out.x, out.y, in.x, in.y);
         CHECK(p.wires.size() == 1);
+        wait();
+
+        // Hover the midpoint of the cable. Pausing leaves it inspectable.
+        move({(out.x + in.x) / 2, (out.y + in.y) / 2});
+        auto function_key = [&](ImGuiKey key) {
+            io.AddKeyEvent(key, true);
+            frame();
+            io.AddKeyEvent(key, false);
+            frame();
+        };
+        function_key(ImGuiKey_F6);
+        CHECK(app.doc.runtime().paused);
+        auto tick = app.doc.runtime().waves();
+        n->fire = true;
+        frame();
+        CHECK(app.doc.runtime().waves() == tick);
+        function_key(ImGuiKey_F7);
+        CHECK(app.doc.runtime().waves() == tick + 1);
+        function_key(ImGuiKey_F6);
+        CHECK(!app.doc.runtime().paused);
         wait();
 
         // Select the box and press Delete.
@@ -4505,6 +4591,7 @@ int main(int argc, char** argv) {
         test_run_once();
         test_types_and_loops();
         test_groups_library_and_files();
+        test_stepping();
         test_events();
         test_time();
         test_library_edits();

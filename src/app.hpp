@@ -64,6 +64,7 @@ private:
     void start(Action a);
     void perform(Action a);
     void draw_header();
+    int step_ms = 10;
     void save();
     void save_as();
     void open_tab(std::vector<int> route, int page = 0);
