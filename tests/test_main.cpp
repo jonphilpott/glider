@@ -18,6 +18,7 @@
 #include "images.hpp"
 #include "markdown.hpp"
 #include "notebook.hpp"
+#include "png.hpp"
 #include "recovery.hpp"
 #include "syntax.hpp"
 #include "synth.hpp"
@@ -1943,6 +1944,24 @@ static void test_images() {
     CHECK(png_size(pretend_png(300, 200), w, h) && w == 300 && h == 200);
     CHECK(!png_size("", w, h) && !png_size("GIF89a.....................", w, h) && !png_size(pretend_png(300, 200).substr(0, 20), w, h));
     CHECK(!png_size(pretend_png(0, 5), w, h) && !png_size(pretend_png(29000, 29000), w, h) && !png_size(pretend_png(-1, 5), w, h));
+
+    // 0. A picture comes back from its file just as it went in, see-through parts and all.
+    //    It isn't square, so mixing up across and down would show.
+    {
+        Pixels before, after;
+        before.width = 31;
+        before.height = 17;
+        for (int i = 0; i < 31 * 17 * 4; ++i) before.bytes.push_back((unsigned char)(i * 37 + i / 50));
+        CHECK(save_png("build/test.png", before));
+        std::ifstream in("build/test.png", std::ios::binary);
+        std::ostringstream all;
+        all << in.rdbuf();
+        const std::string png = all.str();
+        CHECK(png_size(png, w, h) && w == 31 && h == 17);
+        CHECK(unpack_png(png, after) && after.width == 31 && after.height == 17 && after.bytes == before.bytes);
+        CHECK(!unpack_png(png.substr(0, png.size() / 2), after) && !unpack_png("", after) && !unpack_png(pretend_png(3, 2), after));
+        CHECK(!save_png("build/no such folder/test.png", before));
+    }
 
     // 1. An image is on a line of its own, and may have brackets in its name.
     auto found = images_in("words ![no](a.png)\n![](b.png)\n  ![some words](c (1).png)  \n![](d.png) no\n[link](e.png)\n![](\n![]()\n!");

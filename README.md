@@ -8,6 +8,7 @@ the canvas.
 ## Running it
 
     sudo apt install g++ make libsdl3-dev guile-3.0-dev
+    sudo apt install fonts-noto-core fonts-noto-mono fonts-urw-base35  # optional: the fonts it's designed for
     make
     ./glider examples/automata.glider # rule 30, Life and Langton's ant, from one function
     ./glider examples/life.glider     # Life and a sequencer, playing notes
@@ -806,5 +807,5 @@ can live in the library as groups or Scheme.
 
 ## Outside code
 
-Dear ImGui and partials are copied in (see `third_party/VERSIONS.txt`). SDL3 and Guile come from the
-system's packages.
+Dear ImGui, partials and two files from stb, for PNG images, are copied in (see
+`third_party/VERSIONS.txt`). SDL3 (3.2 or later) and Guile come from the system's packages.

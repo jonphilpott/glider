@@ -1,4 +1,4 @@
-// desktop.cpp - the clipboard, PNG files and your browser, by way of SDL.
+// desktop.cpp - the clipboard, images and your browser, by way of SDL.
 // Like sound.cpp, it's kept apart so that the tests can do without SDL.
 #include "desktop.hpp"
 
@@ -8,32 +8,44 @@
 #include <cstring>
 
 #include "images.hpp"
+#include "png.hpp"
 
-static bool read_png(const std::string& png, Pixels& out) {
-    SDL_Surface* picture = SDL_LoadPNG_IO(SDL_IOFromConstMem(png.data(), png.size()), true);
-    if (!picture) return false;
-    // 1. No page is wider than this, and graphics cards have a limit, so shrink a huge one.
-    const int most = 2048, longest = std::max(picture->w, picture->h);
-    if (longest > most) {
-        const float s = (float)most / longest;
-        SDL_Surface* small = SDL_ScaleSurface(picture, std::max(1, (int)(picture->w * s)), std::max(1, (int)(picture->h * s)), SDL_SCALEMODE_LINEAR);
-        SDL_DestroySurface(picture);
-        picture = small;
-    }
-    // 2. PNGs store colours in several ways. Turn them all into the same one.
+// SDL calls an image a "surface". It may keep its colours in several ways, so turn it into ours.
+static bool to_pixels(SDL_Surface* picture, Pixels& out) {
     SDL_Surface* plain = picture ? SDL_ConvertSurface(picture, SDL_PIXELFORMAT_RGBA32) : nullptr;
-    SDL_DestroySurface(picture);
     if (!plain) return false;
-    // 3. Copy it a row at a time, as SDL may leave a gap at the end of each ("pitch" is the
-    //    distance from one row to the next).
     out.width = plain->w;
     out.height = plain->h;
+    // Copy it a row at a time, as SDL may leave a gap at the end of each ("pitch" is the
+    // distance from one row to the next).
     const size_t row = (size_t)plain->w * 4;
     out.bytes.resize(row * plain->h);
     for (int y = 0; y < plain->h; ++y)
         std::memcpy(&out.bytes[row * y], (const char*)plain->pixels + (size_t)plain->pitch * y, row);
     SDL_DestroySurface(plain);
     return true;
+}
+
+static bool read_png(const std::string& png, Pixels& out) {
+    if (!unpack_png(png, out)) return false;
+    // No page is wider than this, and graphics cards have a limit, so shrink a huge one.
+    const int most = 2048, longest = std::max(out.width, out.height);
+    if (longest <= most) return true;
+    const float s = (float)most / longest;
+    // This surface borrows our bytes instead of copying them, so `out` has to stay as it is
+    // until SDL has finished with it.
+    SDL_Surface* large = SDL_CreateSurfaceFrom(out.width, out.height, SDL_PIXELFORMAT_RGBA32, out.bytes.data(), out.width * 4);
+    SDL_Surface* small = !large ? nullptr : SDL_ScaleSurface(large, std::max(1, (int)(out.width * s)), std::max(1, (int)(out.height * s)), SDL_SCALEMODE_LINEAR);
+    SDL_DestroySurface(large);
+    const bool ok = to_pixels(small, out);
+    SDL_DestroySurface(small);
+    return ok;
+}
+
+std::string save_surface(SDL_Surface* picture, const std::string& file) {
+    Pixels pixels;
+    if (!to_pixels(picture, pixels)) return SDL_GetError();
+    return save_png(file, pixels) ? "" : "couldn't write " + file;
 }
 
 static std::string copied_png() {

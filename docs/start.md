@@ -10,6 +10,12 @@ make
 ./glider
 ```
 
+It looks best with the fonts it was designed for. Without them it uses DejaVu, and some letters don't line up as well:
+
+```
+sudo apt install fonts-noto-core fonts-noto-mono fonts-urw-base35
+```
+
 You get an empty canvas. Press **New** at the top whenever you want another.
 
 ### 1. Make a sound

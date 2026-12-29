@@ -74,7 +74,8 @@ static std::string take_picture(SDL_Renderer* renderer, App& app) {
         const std::filesystem::path folder = std::filesystem::path(app.picture_file).parent_path();
         if (!folder.empty()) std::filesystem::create_directories(folder, ec);
         pixels = SDL_RenderReadPixels(renderer, nullptr);
-        if (!pixels || !SDL_SavePNG(pixels, app.picture_file.c_str())) problem = std::string("picture: ") + SDL_GetError();
+        problem = pixels ? save_surface(pixels, app.picture_file) : SDL_GetError();
+        if (!problem.empty()) problem = "picture: " + problem;
     }
     SDL_DestroySurface(pixels);
     SDL_SetRenderTarget(renderer, nullptr);  // back to the window
@@ -198,8 +199,8 @@ int main(int argc, char** argv) {
 
             if (!screenshot.empty() && frames == 30) {
                 SDL_Surface* picture = SDL_RenderReadPixels(renderer, nullptr);
-                if (!picture || !SDL_SavePNG(picture, screenshot.c_str()))
-                    std::fprintf(stderr, "screenshot: %s\n", SDL_GetError());
+                const std::string problem = picture ? save_surface(picture, screenshot) : SDL_GetError();
+                if (!problem.empty()) std::fprintf(stderr, "screenshot: %s\n", problem.c_str());
                 SDL_DestroySurface(picture);
                 app.quit = true;
             }
