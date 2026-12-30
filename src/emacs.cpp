@@ -159,7 +159,7 @@ static bool pressed(ImGuiKeyChord mods, ImGuiKey key) {
     return ImGui::GetIO().KeyMods == mods && ImGui::IsKeyPressed(key);
 }
 
-int emacs_line() { return pressed(ImGuiMod_Ctrl, ImGuiKey_N) - pressed(ImGuiMod_Ctrl, ImGuiKey_P); }
+int emacs_line() { return pressed(emacs_ctrl(), ImGuiKey_N) - pressed(emacs_ctrl(), ImGuiKey_P); }
 bool emacs_selecting(ImGuiID field) { return now.selecting && now.field == field; }
 
 // Not just "is a field active?". Ctrl+N at the end of a cell leads into the next one, and for a
@@ -167,6 +167,11 @@ bool emacs_selecting(ImGuiID field) { return now.selecting && now.field == field
 bool emacs_writing() { return ImGui::GetFrameCount() - last_written <= 10; }
 
 bool emacs_stray(unsigned int letter) {
+    // On a Mac, Option changes what a key types: Option+F is a "florin" sign rather than f.
+    // These are what our Option keys produce (US and UK layouts): f b d y w < > and space.
+    if (ImGui::GetIO().ConfigMacOSXBehaviors && ImGui::GetIO().KeyAlt)
+        for (unsigned int typed : {0x192, 0x222B, 0x2202, 0xA5, 0x2211, 0xAF, 0x2D8, 0xA0})
+            if (letter == typed) return true;
     // Only plain letters, as on many keyboards Alt Gr is how you type things like @ and é.
     return ImGui::GetIO().KeyAlt && letter < 128 && (std::isalpha((int)letter) || std::strchr(" <>", (int)letter));
 }
@@ -193,7 +198,7 @@ void emacs_before(ImGuiID field, bool scheme, bool leaving) {
     // The field has its own ideas about these two (select everything, and redo). ImGui gives
     // each shortcut to whoever asks most insistently, so ask on behalf of nobody in particular.
     const ImGuiInputFlags insist = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_RouteOverActive;
-    for (ImGuiKey key : {ImGuiKey_A, ImGuiKey_Y}) ImGui::SetShortcutRouting(ImGuiMod_Ctrl | key, insist, ImHashStr("emacs"));
+    for (ImGuiKey key : {ImGuiKey_A, ImGuiKey_Y}) ImGui::SetShortcutRouting(emacs_ctrl() | key, insist, ImHashStr("emacs"));
 
     const std::string text(state->GetText(), state->TextLen);
     const int size = (int)text.size(), at = state->GetCursorPos();
@@ -201,7 +206,7 @@ void emacs_before(ImGuiID field, bool scheme, bool leaving) {
     const bool some = state->HasSelection();
     const int low = some ? std::min(state->GetSelectionStart(), state->GetSelectionEnd()) : at;
     const int high = some ? std::max(state->GetSelectionStart(), state->GetSelectionEnd()) : at;
-    const ImGuiKeyChord ctrl = ImGuiMod_Ctrl, alt = ImGuiMod_Alt, both = ImGuiMod_Ctrl | ImGuiMod_Alt;
+    const ImGuiKeyChord ctrl = emacs_ctrl(), alt = ImGuiMod_Alt, both = ctrl | alt;
 
     // --- What the keys can do ---
     auto acted = [&](Did what = Did::Nothing) {

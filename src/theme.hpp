@@ -7,6 +7,13 @@
 
 #include "imgui.h"
 
+// What to call the shortcut key in labels. (ImGui makes ImGuiMod_Ctrl mean Cmd on a Mac.)
+#ifdef __APPLE__
+#define SHORTCUT_KEY "Cmd"
+#else
+#define SHORTCUT_KEY "Ctrl"
+#endif
+
 struct Theme {
     ImU32 paper;  // background
     ImU32 ink;    // text, outlines, wires

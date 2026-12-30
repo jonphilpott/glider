@@ -257,7 +257,7 @@ struct FilterUnit : Unit {
         for (int i = 0; i < s.count; ++i) {
             const float hz = limit(s.in[Cutoff][i], 10, 20000), r = limit(s.in[Resonance][i], 0, 1);
             // | and not ||, so that both are always noted.
-            const bool changed = cutoff.changed(hz) | resonance.changed(r);
+            const bool changed = (int)cutoff.changed(hz) | (int)resonance.changed(r);  // (int) tells clang we mean it
             const float in = s.in[In][i];
             if (kind == 3) {
                 if (changed) moog.set(hz, r);

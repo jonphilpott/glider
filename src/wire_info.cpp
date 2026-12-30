@@ -127,7 +127,7 @@ void explain_source(Box& box, const Port& port) {
             if (origin != trace.inputs.end()) ImGui::Text("%s from %s", p.name.c_str(), origin->second.c_str());
         }
     }
-    ImGui::TextDisabled("Ctrl+click to inspect a copy");
+    ImGui::TextDisabled(SHORTCUT_KEY "+click to inspect a copy");
 }
 } // namespace
 

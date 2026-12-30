@@ -1,4 +1,5 @@
 // Tests run without a window:  make test
+#include <unistd.h>
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
@@ -24,6 +25,13 @@
 #include "synth.hpp"
 #include "theme.hpp"
 #include "imgui_internal.h"  // lets the test ask what the mouse is over
+
+// The pretend keyboard presses Ctrl, so have ImGui treat it as Ctrl on a Mac too, rather than
+// swapping it with Cmd.
+static void new_context() {
+    ImGui::CreateContext();
+    ImGui::GetIO().ConfigMacOSXBehaviors = false;
+}
 
 static int failures = 0;
 #define CHECK(x) \
@@ -1657,7 +1665,7 @@ static void test_notebook_cells() {
     CHECK(f.save("build/note.glider") && f.open("build/note.glider") && !f.code_waiting());
     CHECK(f.root->boxes[0]->str("colour") == "pink" && f.root->boxes[0]->num("height") == 90);
     for (bool dark : {false, true}) {
-        ImGui::CreateContext();
+        new_context();
         set_dark(dark);
         CHECK(paper_colour("pink") != theme().paper && paper_colour("white") == theme().paper);
         CHECK(paper_colour("no such colour") == theme().paper);
@@ -2029,7 +2037,7 @@ static void test_recovery() {
         for (auto& e : fs::directory_iterator(copies, ec)) n += fs::exists(e.path());
         return n;
     };
-    ImGui::CreateContext();
+    new_context();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(1000, 700);
@@ -2329,7 +2337,7 @@ static void test_panel() {
 // the same words both ways and compare the corners of every letter.
 // Fonts that share a sentence must have letters as tall as each other, on the same line.
 static void test_fonts_match() {
-    ImGui::CreateContext();
+    new_context();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().DisplaySize = ImVec2(800, 600);
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -2351,7 +2359,7 @@ static void test_fonts_match() {
 }
 
 static void test_letters_line_up() {
-    ImGui::CreateContext();
+    new_context();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(800, 600);
@@ -2494,7 +2502,7 @@ static void test_drawing() {
     CHECK(std::count(svg.begin(), svg.end(), 'Z') >= 3);
 
     // 9. Painting. Nothing may upset ImGui, however silly.
-    ImGui::CreateContext();
+    new_context();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(900, 900);
@@ -3635,7 +3643,7 @@ static void test_sound_boxes() {
 }
 
 static void test_interface() {
-    ImGui::CreateContext();
+    new_context();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(1000, 700);

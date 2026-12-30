@@ -1,5 +1,6 @@
 // images.cpp - see images.hpp.
 #include "images.hpp"
+#include "emacs.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -172,8 +173,10 @@ bool png_size(const std::string& png, int& width, int& height) {
 
 std::string pasted_image() {
     const ImGuiIO& io = ImGui::GetIO();
-    if (!io.KeyCtrl || io.KeyShift || io.KeyAlt) return "";
-    if (!ImGui::IsKeyPressed(ImGuiKey_V, false) && !ImGui::IsKeyPressed(ImGuiKey_Y, false)) return "";  // Y as in Emacs
+    if (io.KeyShift || io.KeyAlt) return "";
+    // Ctrl+V (Cmd+V on a Mac), or Ctrl+Y as in Emacs.
+    if (!(io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) &&
+        !((io.KeyMods & emacs_ctrl()) && ImGui::IsKeyPressed(ImGuiKey_Y, false))) return "";
     // Some programs copy words and a picture of them. The words are what you'd want.
     const char* words = ImGui::GetClipboardText();
     if ((words && *words) || !desktop.copied_png || !files.keep) return "";

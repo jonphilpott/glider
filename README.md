@@ -7,8 +7,12 @@ the canvas.
 
 ## Running it
 
+    # Debian or Ubuntu
     sudo apt install g++ make libsdl3-dev guile-3.0-dev
     sudo apt install fonts-noto-core fonts-noto-mono fonts-urw-base35  # optional: the fonts it's designed for
+    # macOS (needs the Xcode command line tools; it uses the fonts that come with the system)
+    brew install sdl3 guile pkgconf
+
     make
     ./glider examples/automata.glider # rule 30, Life and Langton's ant, from one function
     ./glider examples/life.glider     # Life and a sequencer, playing notes
@@ -37,6 +41,9 @@ the canvas.
 Run it from this folder, as paths are relative to where you start it.
 
 ## Using the canvas
+
+On a Mac, read Ctrl below as Cmd. The exception is the Emacs editing keys in text fields,
+which stay on Ctrl, with Option for Alt.
 
 - Add a box: double-click or right-click empty space, type a name, press Enter.
 - Connect: drag from one port to another. Outputs are at the bottom.

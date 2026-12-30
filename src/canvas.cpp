@@ -853,9 +853,9 @@ int draw_canvas(Document& doc, Group& group, View& view, bool still) {
                     edited = true;
                 }
             }
-            if (ImGui::MenuItem("duplicate", "Ctrl+Shift+D")) duplicate = true;
-            if (ImGui::MenuItem("copy", "Ctrl+C")) copy = true;
-            if (ImGui::MenuItem("group selection", "Ctrl+G")) group_selection = true;
+            if (ImGui::MenuItem("duplicate", SHORTCUT_KEY "+Shift+D")) duplicate = true;
+            if (ImGui::MenuItem("copy", SHORTCUT_KEY "+C")) copy = true;
+            if (ImGui::MenuItem("group selection", SHORTCUT_KEY "+G")) group_selection = true;
             if (view.selected.size() > 1 && ImGui::BeginMenu("arrange")) {
                 for (int axis : {0, 1}) {
                     if (ImGui::Selectable(axis ? "align top" : "align left")) {

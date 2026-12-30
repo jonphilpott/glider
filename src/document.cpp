@@ -16,6 +16,8 @@
 #include "audio.hpp"
 #include "notebook.hpp"
 
+#include <unistd.h>  // mkdtemp: on macOS it lives here
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>

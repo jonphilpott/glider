@@ -12,6 +12,9 @@
 
 #include "drawing.hpp"
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>  // _NSGetExecutablePath
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -99,7 +102,15 @@ TimeLimit::~TimeLimit() { deadline = 0; }
 // relative to the program, so it doesn't matter where we were started from.
 static std::string compiled_half(const std::string& name) {
     std::error_code ec;
-    fs::path here = fs::read_symlink("/proc/self/exe", ec).parent_path();  // Linux: "which program am I?"
+    // "Which program am I?" Every system answers this its own way.
+#ifdef __APPLE__
+    char self[4096];
+    uint32_t size = sizeof self;
+    // It may hand back a symbolic link or a path with ".." in it, so tidy it up.
+    fs::path here = _NSGetExecutablePath(self, &size) == 0 ? fs::canonical(self, ec).parent_path() : fs::path();
+#else
+    fs::path here = fs::read_symlink("/proc/self/exe", ec).parent_path();
+#endif
     for (fs::path folder : {here / "build/scheme", here / "scheme", fs::path("build/scheme")})
         if (fs::exists(folder / name, ec)) return (folder / name).string();
     return "";

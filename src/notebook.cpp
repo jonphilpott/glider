@@ -838,7 +838,7 @@ bool edit_source(std::string& text, float width, bool scheme, bool focus, int* l
         const float size = ImGui::GetFontSize();
         ImFont* font = fonts().italic ? fonts().italic : ImGui::GetFont();
         ImGui::GetWindowDrawList()->AddText(font, size, ImVec2(at.x + padding.x + size, at.y + padding.y), theme().ink3,
-                                            scheme ? "Ctrl+T for text" : "Ctrl+T for Scheme");
+                                            scheme ? SHORTCUT_KEY "+T for text" : SHORTCUT_KEY "+T for Scheme");
     }
     return edited;
 }

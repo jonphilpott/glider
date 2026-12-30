@@ -15,6 +15,11 @@
 
 #include "imgui.h"
 
+// The modifier for Emacs keys: the one printed "Ctrl" on the keyboard. On macOS, ImGui swaps
+// Cmd and Ctrl, so that its ImGuiMod_Ctrl means Cmd and shortcuts such as Cmd+S work as Mac
+// users expect. The real Ctrl key then shows up as ImGuiMod_Super.
+inline ImGuiKeyChord emacs_ctrl() { return ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl; }
+
 void emacs_before(ImGuiID field, bool scheme, bool leaving);
 void emacs_change(ImGuiInputTextCallbackData* data);
 void emacs_after(ImGuiID field, bool edited);

@@ -60,12 +60,14 @@
   (set! *library* folder)
   (set! *native-cards* (map (lambda (n) (apply make-card (append n '(#f)))) natives)))
 
+;; As in glider-read-page: the new line works round a Guile bug with a last-line comment.
+(define (open-source text) (open-input-string (string-append text "\n")))
+
 (define (read-forms string)
-  (call-with-input-string string
-    (lambda (port)
-      (let loop ((forms '()))
-        (let ((form (read port)))
-          (if (eof-object? form) (reverse forms) (loop (cons form forms))))))))
+  (let ((port (open-source string)))
+    (let loop ((forms '()))
+      (let ((form (read port)))
+        (if (eof-object? form) (reverse forms) (loop (cons form forms)))))))
 
 (define (file->string file) (call-with-input-file file get-string-all #:encoding "UTF-8"))
 
@@ -881,7 +883,7 @@
 ;; Every form in the text, as (form . its-source), where the source includes any comments
 ;; just before it.
 (define (forms-with-source text)
-  (let ((port (open-input-string text)) (bytes (string->utf8 text)))
+  (let ((port (open-source text)) (bytes (string->utf8 text)))
     (let loop ((from 0) (found '()))
       (let ((form (read port)))
         (if (eof-object? form)
@@ -933,7 +935,7 @@
           ((every (lambda (l) (string-prefix? ";;" l)) chunk)
            (cons (cons #t (string-join (map (lambda (l) (string-trim (string-trim l #\;) #\space)) (reverse chunk)) "\n")) cells))
           (else (cons (cons #f (string-join (reverse chunk) "\n")) cells))))
-  (let ((port (open-input-string text)))
+  (let ((port (open-source text)))
     (let loop ()
       (let ((form (read-syntax port)))
         (unless (eof-object? form)

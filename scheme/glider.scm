@@ -1908,10 +1908,14 @@
     (_ #f)))
 (define (declaration? form) (glider-declaration? (syntax->datum form)))
 
+;; Guile 3.0.12 has a bug: if the text ends in a ; comment with no new line after it, the
+;; reader hands back a stray #t instead of saying it has reached the end. So we add one.
+(define (open-source text) (open-input-string (string-append text "\n")))
+
 ;; Read every form in some text, noting which line of `file` each came from. If there's a
 ;; (box ...) round some of them, take it off.
 (define (glider-read-page text file)
-  (let ((port (open-input-string text)))
+  (let ((port (open-source text)))
     (set-port-filename! port file)
     (let loop ((forms '()))
       (let ((form (read-syntax port)))
